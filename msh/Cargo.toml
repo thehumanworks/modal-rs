@@ -1,0 +1,11 @@
+[package]
+name = "msh"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+
+[dependencies]
+modal-rs = { path = "../crates/modal-rs" }
+anyhow.workspace = true
+tokio.workspace = true
+tonic.workspace = true
