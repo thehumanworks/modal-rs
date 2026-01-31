@@ -7,5 +7,16 @@ publish = false
 [dependencies]
 modal-rs = { path = "../crates/modal-rs" }
 anyhow.workspace = true
+clap.workspace = true
+crossterm = { version = "0.28", features = ["event-stream"] }
+ratatui = "0.30"
+serde.workspace = true
+serde_json = "1"
 tokio.workspace = true
+tokio-stream.workspace = true
 tonic.workspace = true
+walkdir = "2"
+
+[[bin]]
+name = "msh"
+path = "src/main.rs"

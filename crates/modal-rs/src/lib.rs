@@ -62,6 +62,7 @@ pub(crate) use modal::task_command_router;
 
 pub mod app;
 pub mod client;
+pub mod config;
 pub mod error;
 pub mod image;
 pub mod sandbox;

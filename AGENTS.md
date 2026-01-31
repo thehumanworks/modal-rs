@@ -76,3 +76,8 @@ and adding follow-up tasks when necessary.
 ## Knowledge
 
 - Ratatui 0.30 notes for TUI scaffolding: `.codex/knowledge/ratatui-0.30-notes.md`
+
+## Specs & Automation
+
+- CLI parity specs live under `specs/` (see `specs/README.md`).
+- Codex automation loop: `codex-loop.sh` consumes `specs/task-queue.md`.

@@ -374,8 +374,8 @@ fn map_secret_required_keys_error(status: tonic::Status) -> Error {
 
 #[cfg(test)]
 mod tests {
-    use super::{SecretInfo, SecretListOptions, secret_info_from_item};
     use super::map_secret_required_keys_error;
+    use super::{SecretInfo, SecretListOptions, secret_info_from_item};
     use crate::api::{CreationInfo, SecretListItem, SecretMetadata};
     use crate::error::Error;
 

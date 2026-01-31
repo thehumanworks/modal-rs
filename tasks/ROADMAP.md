@@ -222,6 +222,7 @@ Implemented already (not exhaustive):
 - [~] SAN-002 SandboxCreate options parity + validation. Files: `crates/modal-rs/src/sandbox.rs`. DoD:
   - Match Go/JS `SandboxCreateParams` fields: cpu/cpu_limit/memory/memory_limit/gpu, timeout/idle timeout (seconds only), workdir absolute, command, env+secrets merge, volume mounts, cloud bucket mounts, PTY, ports (encrypted/h2/unencrypted), block network vs cidr allowlist, cloud/regions placement, verbose, proxy, name, experimental options.
   - Validate constraints (e.g., block_network vs allowlist, timeout whole seconds).
+  - [x] Support `name` on create (maps to `Sandbox.name`).
   - [ref: R-SANDBOX-PARITY], [ref: R-JS-EXPORTS], [ref: R-GO-OVERVIEW], [ref: R-DOC-SANDBOX]
 
 - [ ] SAN-003 Sandbox list parity. Files: `crates/modal-rs/src/sandbox.rs`. DoD:

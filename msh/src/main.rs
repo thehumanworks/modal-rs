@@ -1,50 +1,35 @@
-use modal_rs::{AppOptions, ModalClient, SandboxOptions, SandboxVolumeMount, VolumeFromNameOptions, VolumeUploadFile, VolumeUploadOptions};
+mod cli;
+#[cfg(test)]
+mod cli_tests;
+mod commands;
+mod tui;
+
+use anyhow::Result;
+use clap::Parser;
+use cli::{Cli, Commands};
 
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    let mut client = ModalClient::connect().await?;
-    let app = client.app().from_name("boxed","main", AppOptions::create_if_missing()).await?;
-    let image = client.image().from_id("im-WvQtea3MvL6X7KP65Rtv3n").await?;
+async fn main() -> Result<()> {
+    let cli = Cli::parse();
 
-    let volume = client.volumes().from_name("modal-rs", "main", VolumeFromNameOptions::create_if_missing().with_version(modal_rs::VolumeFsVersion::V2)).await?;
-    
-    let vuf = VolumeUploadFile::new("Cargo.toml", std::fs::read("Cargo.toml")?);
-    client.volumes().upload(&volume, vec![vuf], VolumeUploadOptions::overwrite()).await?;
-
-    let n = 10;
-
-    // Spawn N sandbox creates concurrently.
-    // (Rayon + `async` won't run/await these futures; use Tokio tasks instead.)
-    let mut join_set = tokio::task::JoinSet::new();
-    for _ in 0..n {
-        // Clone per-iteration so we don't move captured values into a `Fn` closure.
-        let mut client_i = client.clone();
-        let app_i = app.clone();
-        let image_i = image.clone();
-        let volume_i = volume.clone();
-
-        join_set.spawn(async move {
-            let sandbox = client_i
-                .sandbox()
-                .create(
-                    &app_i,
-                    &image_i,
-                    SandboxOptions::default()
-                        .with_workdir("/workdir")
-                        .with_volumes(vec![SandboxVolumeMount::new(volume_i.id(), "/workdir")])
-                        .with_timeout(86400)
-                        .with_idle_timeout(3600),
-                )
-                .await?;
-            println!("Sandbox ID: {}", sandbox.id());
-            anyhow::Ok(())
-        });
+    match cli.command {
+        Commands::App(args) => commands::app::run(args).await,
+        Commands::Config(args) => commands::config::run(args).await,
+        Commands::Container(args) => commands::container::run(args).await,
+        Commands::Deploy(args) => commands::deploy::run(args, cli.env).await,
+        Commands::Dict(args) => commands::dict::run(args, cli.env).await,
+        Commands::Environment(args) => commands::environment::run(args).await,
+        Commands::Launch(args) => commands::launch::run(args, cli.env).await,
+        Commands::Profile(args) => commands::profile::run(args).await,
+        Commands::Queue(args) => commands::queue::run(args, cli.env).await,
+        Commands::Run(args) => commands::run::run(args, cli.env).await,
+        Commands::Secret(args) => commands::secret::run(args, cli.env).await,
+        Commands::Serve(args) => commands::serve::run(args, cli.env).await,
+        Commands::Setup(args) => commands::setup::run(args).await,
+        Commands::Shell(args) => commands::shell::run(args, cli.env).await,
+        Commands::Token(args) => commands::token::run(args).await,
+        Commands::Tui => tui::run(),
+        Commands::Volume(args) => commands::volume::run(args, cli.env).await,
+        Commands::Sandbox(args) => commands::sandbox::run(args, cli.env).await,
     }
-
-    while let Some(res) = join_set.join_next().await {
-        // JoinError (panic/cancel) and task error (anyhow)
-        res??;
-    }
-
-    Ok(())
 }

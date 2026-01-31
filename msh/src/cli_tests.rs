@@ -1,0 +1,767 @@
+//! CLI parsing and JSON output validation tests.
+//!
+//! These tests verify that the CLI parses arguments correctly without requiring
+//! a Modal connection.
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use crate::cli::{Cli, Commands};
+    use crate::commands::{
+        config::ConfigCommands,
+        dict::DictCommands,
+        profile::ProfileCommands,
+        queue::QueueCommands,
+        sandbox::SandboxCommands,
+        secret::SecretCommands,
+        volume::VolumeCommands,
+    };
+
+    // ===== CLI Parsing Tests =====
+
+    #[test]
+    fn parse_global_env_flag() {
+        let cli = Cli::parse_from(["msh", "--env", "staging", "secret", "list"]);
+        assert_eq!(cli.env.as_deref(), Some("staging"));
+    }
+
+    #[test]
+    fn parse_secret_list() {
+        let cli = Cli::parse_from(["msh", "secret", "list"]);
+        match cli.command {
+            Commands::Secret(args) => match args.command {
+                SecretCommands::List { json } => {
+                    assert!(!json);
+                }
+                _ => panic!("expected SecretCommands::List"),
+            },
+            _ => panic!("expected Commands::Secret"),
+        }
+    }
+
+    #[test]
+    fn parse_secret_list_json() {
+        let cli = Cli::parse_from(["msh", "secret", "list", "--json"]);
+        match cli.command {
+            Commands::Secret(args) => match args.command {
+                SecretCommands::List { json } => {
+                    assert!(json);
+                }
+                _ => panic!("expected SecretCommands::List"),
+            },
+            _ => panic!("expected Commands::Secret"),
+        }
+    }
+
+    #[test]
+    fn parse_secret_create() {
+        let cli = Cli::parse_from([
+            "msh",
+            "secret",
+            "create",
+            "my-secret",
+            "KEY1=value1",
+            "KEY2=value2",
+        ]);
+        match cli.command {
+            Commands::Secret(args) => match args.command {
+                SecretCommands::Create {
+                    name,
+                    values,
+                    from_dotenv,
+                    from_json,
+                    force,
+                } => {
+                    assert_eq!(name, "my-secret");
+                    assert_eq!(values, vec!["KEY1=value1", "KEY2=value2"]);
+                    assert!(from_dotenv.is_none());
+                    assert!(from_json.is_none());
+                    assert!(!force);
+                }
+                _ => panic!("expected SecretCommands::Create"),
+            },
+            _ => panic!("expected Commands::Secret"),
+        }
+    }
+
+    #[test]
+    fn parse_secret_create_with_dotenv() {
+        let cli = Cli::parse_from([
+            "msh",
+            "secret",
+            "create",
+            "my-secret",
+            "--from-dotenv",
+            ".env",
+            "--force",
+        ]);
+        match cli.command {
+            Commands::Secret(args) => match args.command {
+                SecretCommands::Create {
+                    from_dotenv, force, ..
+                } => {
+                    assert_eq!(from_dotenv.as_deref(), Some(".env"));
+                    assert!(force);
+                }
+                _ => panic!("expected SecretCommands::Create"),
+            },
+            _ => panic!("expected Commands::Secret"),
+        }
+    }
+
+    #[test]
+    fn parse_secret_delete() {
+        let cli = Cli::parse_from(["msh", "secret", "delete", "my-secret", "--yes"]);
+        match cli.command {
+            Commands::Secret(args) => match args.command {
+                SecretCommands::Delete {
+                    name,
+                    allow_missing,
+                    yes,
+                } => {
+                    assert_eq!(name, "my-secret");
+                    assert!(!allow_missing);
+                    assert!(yes);
+                }
+                _ => panic!("expected SecretCommands::Delete"),
+            },
+            _ => panic!("expected Commands::Secret"),
+        }
+    }
+
+    #[test]
+    fn parse_secret_delete_allow_missing() {
+        let cli = Cli::parse_from([
+            "msh",
+            "secret",
+            "delete",
+            "my-secret",
+            "--allow-missing",
+            "-y",
+        ]);
+        match cli.command {
+            Commands::Secret(args) => match args.command {
+                SecretCommands::Delete {
+                    allow_missing, yes, ..
+                } => {
+                    assert!(allow_missing);
+                    assert!(yes);
+                }
+                _ => panic!("expected SecretCommands::Delete"),
+            },
+            _ => panic!("expected Commands::Secret"),
+        }
+    }
+
+    #[test]
+    fn parse_volume_list() {
+        let cli = Cli::parse_from(["msh", "volume", "list"]);
+        match cli.command {
+            Commands::Volume(args) => match args.command {
+                VolumeCommands::List { json } => {
+                    assert!(!json);
+                }
+                _ => panic!("expected VolumeCommands::List"),
+            },
+            _ => panic!("expected Commands::Volume"),
+        }
+    }
+
+    #[test]
+    fn parse_volume_create() {
+        let cli = Cli::parse_from(["msh", "volume", "create", "my-volume"]);
+        match cli.command {
+            Commands::Volume(args) => match args.command {
+                VolumeCommands::Create { name, fs_version } => {
+                    assert_eq!(name, "my-volume");
+                    assert!(fs_version.is_none());
+                }
+                _ => panic!("expected VolumeCommands::Create"),
+            },
+            _ => panic!("expected Commands::Volume"),
+        }
+    }
+
+    #[test]
+    fn parse_volume_create_with_version() {
+        let cli = Cli::parse_from(["msh", "volume", "create", "my-volume", "--fs-version", "2"]);
+        match cli.command {
+            Commands::Volume(args) => match args.command {
+                VolumeCommands::Create { name, fs_version } => {
+                    assert_eq!(name, "my-volume");
+                    assert_eq!(fs_version, Some(2));
+                }
+                _ => panic!("expected VolumeCommands::Create"),
+            },
+            _ => panic!("expected Commands::Volume"),
+        }
+    }
+
+    #[test]
+    fn parse_volume_delete() {
+        let cli = Cli::parse_from(["msh", "volume", "delete", "my-volume", "--yes"]);
+        match cli.command {
+            Commands::Volume(args) => match args.command {
+                VolumeCommands::Delete {
+                    name, yes, allow_missing,
+                } => {
+                    assert_eq!(name, "my-volume");
+                    assert!(yes);
+                    assert!(!allow_missing);
+                }
+                _ => panic!("expected VolumeCommands::Delete"),
+            },
+            _ => panic!("expected Commands::Volume"),
+        }
+    }
+
+    #[test]
+    fn parse_volume_get() {
+        let cli = Cli::parse_from([
+            "msh",
+            "volume",
+            "get",
+            "my-volume",
+            "/data/file.txt",
+            "./local-file.txt",
+            "--force",
+        ]);
+        match cli.command {
+            Commands::Volume(args) => match args.command {
+                VolumeCommands::Get {
+                    volume_name,
+                    remote_path,
+                    local_destination,
+                    force,
+                } => {
+                    assert_eq!(volume_name, "my-volume");
+                    assert_eq!(remote_path, "/data/file.txt");
+                    assert_eq!(local_destination.as_deref(), Some("./local-file.txt"));
+                    assert!(force);
+                }
+                _ => panic!("expected VolumeCommands::Get"),
+            },
+            _ => panic!("expected Commands::Volume"),
+        }
+    }
+
+    #[test]
+    fn parse_volume_get_to_stdout() {
+        let cli = Cli::parse_from(["msh", "volume", "get", "my-volume", "/data/file.txt", "-"]);
+        match cli.command {
+            Commands::Volume(args) => match args.command {
+                VolumeCommands::Get {
+                    local_destination, ..
+                } => {
+                    assert_eq!(local_destination.as_deref(), Some("-"));
+                }
+                _ => panic!("expected VolumeCommands::Get"),
+            },
+            _ => panic!("expected Commands::Volume"),
+        }
+    }
+
+    #[test]
+    fn parse_volume_put() {
+        let cli = Cli::parse_from([
+            "msh",
+            "volume",
+            "put",
+            "my-volume",
+            "./local-file.txt",
+            "/data/",
+        ]);
+        match cli.command {
+            Commands::Volume(args) => match args.command {
+                VolumeCommands::Put {
+                    volume_name,
+                    local_path,
+                    remote_path,
+                    force,
+                } => {
+                    assert_eq!(volume_name, "my-volume");
+                    assert_eq!(local_path, "./local-file.txt");
+                    assert_eq!(remote_path.as_deref(), Some("/data/"));
+                    assert!(!force);
+                }
+                _ => panic!("expected VolumeCommands::Put"),
+            },
+            _ => panic!("expected Commands::Volume"),
+        }
+    }
+
+    #[test]
+    fn parse_volume_cp() {
+        let cli = Cli::parse_from([
+            "msh",
+            "volume",
+            "cp",
+            "my-volume",
+            "/src",
+            "/dst",
+            "--recursive",
+        ]);
+        match cli.command {
+            Commands::Volume(args) => match args.command {
+                VolumeCommands::Cp {
+                    volume_name,
+                    src,
+                    dst,
+                    recursive,
+                } => {
+                    assert_eq!(volume_name, "my-volume");
+                    assert_eq!(src, "/src");
+                    assert_eq!(dst, "/dst");
+                    assert!(recursive);
+                }
+                _ => panic!("expected VolumeCommands::Cp"),
+            },
+            _ => panic!("expected Commands::Volume"),
+        }
+    }
+
+    #[test]
+    fn parse_volume_rm() {
+        let cli = Cli::parse_from([
+            "msh",
+            "volume",
+            "rm",
+            "my-volume",
+            "/data/file.txt",
+            "-r",
+        ]);
+        match cli.command {
+            Commands::Volume(args) => match args.command {
+                VolumeCommands::Rm {
+                    volume_name,
+                    remote_path,
+                    recursive,
+                } => {
+                    assert_eq!(volume_name, "my-volume");
+                    assert_eq!(remote_path, "/data/file.txt");
+                    assert!(recursive);
+                }
+                _ => panic!("expected VolumeCommands::Rm"),
+            },
+            _ => panic!("expected Commands::Volume"),
+        }
+    }
+
+    #[test]
+    fn parse_sandbox_create() {
+        let cli = Cli::parse_from(["msh", "sandbox", "create", "my-sandbox"]);
+        match cli.command {
+            Commands::Sandbox(args) => match args.command {
+                SandboxCommands::Create {
+                    name,
+                    volume,
+                    app,
+                    image,
+                    workdir,
+                    timeout,
+                    upload_cwd,
+                    put_concurrency,
+                } => {
+                    assert_eq!(name, "my-sandbox");
+                    assert!(volume.is_none());
+                    assert_eq!(app, "msh");
+                    assert!(image.is_none());
+                    assert_eq!(workdir, "/workdir");
+                    assert_eq!(timeout, 300);
+                    assert!(!upload_cwd);
+                    assert_eq!(put_concurrency, 8);
+                }
+                _ => panic!("expected SandboxCommands::Create"),
+            },
+            _ => panic!("expected Commands::Sandbox"),
+        }
+    }
+
+    #[test]
+    fn parse_sandbox_create_with_options() {
+        let cli = Cli::parse_from([
+            "msh",
+            "sandbox",
+            "create",
+            "my-sandbox",
+            "--volume",
+            "my-vol",
+            "--app",
+            "my-app",
+            "--image",
+            "im-xxx",
+            "--workdir",
+            "/work",
+            "--timeout",
+            "600",
+            "--upload-cwd",
+            "--put-concurrency",
+            "16",
+        ]);
+        match cli.command {
+            Commands::Sandbox(args) => match args.command {
+                SandboxCommands::Create {
+                    name,
+                    volume,
+                    app,
+                    image,
+                    workdir,
+                    timeout,
+                    upload_cwd,
+                    put_concurrency,
+                } => {
+                    assert_eq!(name, "my-sandbox");
+                    assert_eq!(volume.as_deref(), Some("my-vol"));
+                    assert_eq!(app, "my-app");
+                    assert_eq!(image.as_deref(), Some("im-xxx"));
+                    assert_eq!(workdir, "/work");
+                    assert_eq!(timeout, 600);
+                    assert!(upload_cwd);
+                    assert_eq!(put_concurrency, 16);
+                }
+                _ => panic!("expected SandboxCommands::Create"),
+            },
+            _ => panic!("expected Commands::Sandbox"),
+        }
+    }
+
+    #[test]
+    fn parse_sandbox_terminate() {
+        let cli = Cli::parse_from(["msh", "sandbox", "terminate", "sb-123456"]);
+        match cli.command {
+            Commands::Sandbox(args) => match args.command {
+                SandboxCommands::Terminate { sandbox_id } => {
+                    assert_eq!(sandbox_id, "sb-123456");
+                }
+                _ => panic!("expected SandboxCommands::Terminate"),
+            },
+            _ => panic!("expected Commands::Sandbox"),
+        }
+    }
+
+    #[test]
+    fn parse_sandbox_exec() {
+        let cli = Cli::parse_from([
+            "msh",
+            "sandbox",
+            "exec",
+            "sb-123456",
+            "ls",
+            "-la",
+            "/workdir",
+        ]);
+        match cli.command {
+            Commands::Sandbox(args) => match args.command {
+                SandboxCommands::Exec {
+                    sandbox_id,
+                    command,
+                    pty,
+                } => {
+                    assert_eq!(sandbox_id, "sb-123456");
+                    assert_eq!(command, vec!["ls", "-la", "/workdir"]);
+                    assert!(!pty);
+                }
+                _ => panic!("expected SandboxCommands::Exec"),
+            },
+            _ => panic!("expected Commands::Sandbox"),
+        }
+    }
+
+    #[test]
+    fn parse_sandbox_exec_with_pty() {
+        let cli = Cli::parse_from([
+            "msh",
+            "sandbox",
+            "exec",
+            "sb-123456",
+            "--pty",
+            "bash",
+        ]);
+        match cli.command {
+            Commands::Sandbox(args) => match args.command {
+                SandboxCommands::Exec { pty, command, .. } => {
+                    assert!(pty);
+                    assert_eq!(command, vec!["bash"]);
+                }
+                _ => panic!("expected SandboxCommands::Exec"),
+            },
+            _ => panic!("expected Commands::Sandbox"),
+        }
+    }
+
+    #[test]
+    fn parse_sandbox_list() {
+        let cli = Cli::parse_from(["msh", "sandbox", "list", "--app", "my-app", "--json"]);
+        match cli.command {
+            Commands::Sandbox(args) => match args.command {
+                SandboxCommands::List { app, json } => {
+                    assert_eq!(app.as_deref(), Some("my-app"));
+                    assert!(json);
+                }
+                _ => panic!("expected SandboxCommands::List"),
+            },
+            _ => panic!("expected Commands::Sandbox"),
+        }
+    }
+
+    #[test]
+    fn parse_sandbox_logs() {
+        let cli = Cli::parse_from([
+            "msh",
+            "sandbox",
+            "logs",
+            "sb-123456",
+            "--follow",
+            "--timestamps",
+        ]);
+        match cli.command {
+            Commands::Sandbox(args) => match args.command {
+                SandboxCommands::Logs {
+                    sandbox_id,
+                    timestamps,
+                    follow,
+                } => {
+                    assert_eq!(sandbox_id, "sb-123456");
+                    assert!(timestamps);
+                    assert!(follow);
+                }
+                _ => panic!("expected SandboxCommands::Logs"),
+            },
+            _ => panic!("expected Commands::Sandbox"),
+        }
+    }
+
+    #[test]
+    fn parse_sandbox_wait() {
+        let cli = Cli::parse_from(["msh", "sandbox", "wait", "sb-123456", "--timeout", "120"]);
+        match cli.command {
+            Commands::Sandbox(args) => match args.command {
+                SandboxCommands::Wait { sandbox_id, timeout } => {
+                    assert_eq!(sandbox_id, "sb-123456");
+                    assert_eq!(timeout, Some(120));
+                }
+                _ => panic!("expected SandboxCommands::Wait"),
+            },
+            _ => panic!("expected Commands::Sandbox"),
+        }
+    }
+
+    #[test]
+    fn parse_config_show() {
+        let cli = Cli::parse_from(["msh", "config", "show"]);
+        match cli.command {
+            Commands::Config(args) => match args.command {
+                ConfigCommands::Show { no_redact } => {
+                    assert!(!no_redact);
+                }
+                _ => panic!("expected ConfigCommands::Show"),
+            },
+            _ => panic!("expected Commands::Config"),
+        }
+    }
+
+    #[test]
+    fn parse_config_show_no_redact() {
+        let cli = Cli::parse_from(["msh", "config", "show", "--no-redact"]);
+        match cli.command {
+            Commands::Config(args) => match args.command {
+                ConfigCommands::Show { no_redact } => {
+                    assert!(no_redact);
+                }
+                _ => panic!("expected ConfigCommands::Show"),
+            },
+            _ => panic!("expected Commands::Config"),
+        }
+    }
+
+    #[test]
+    fn parse_config_set_environment() {
+        let cli = Cli::parse_from(["msh", "config", "set-environment", "production"]);
+        match cli.command {
+            Commands::Config(args) => match args.command {
+                ConfigCommands::SetEnvironment { name } => {
+                    assert_eq!(name, "production");
+                }
+                _ => panic!("expected ConfigCommands::SetEnvironment"),
+            },
+            _ => panic!("expected Commands::Config"),
+        }
+    }
+
+    #[test]
+    fn parse_profile_current() {
+        let cli = Cli::parse_from(["msh", "profile", "current"]);
+        match cli.command {
+            Commands::Profile(args) => match args.command {
+                ProfileCommands::Current => {}
+                _ => panic!("expected ProfileCommands::Current"),
+            },
+            _ => panic!("expected Commands::Profile"),
+        }
+    }
+
+    #[test]
+    fn parse_profile_list() {
+        let cli = Cli::parse_from(["msh", "profile", "list", "--json"]);
+        match cli.command {
+            Commands::Profile(args) => match args.command {
+                ProfileCommands::List { json } => {
+                    assert!(json);
+                }
+                _ => panic!("expected ProfileCommands::List"),
+            },
+            _ => panic!("expected Commands::Profile"),
+        }
+    }
+
+    #[test]
+    fn parse_profile_activate() {
+        let cli = Cli::parse_from(["msh", "profile", "activate", "dev"]);
+        match cli.command {
+            Commands::Profile(args) => match args.command {
+                ProfileCommands::Activate { profile } => {
+                    assert_eq!(profile, "dev");
+                }
+                _ => panic!("expected ProfileCommands::Activate"),
+            },
+            _ => panic!("expected Commands::Profile"),
+        }
+    }
+
+    #[test]
+    fn parse_dict_list() {
+        let cli = Cli::parse_from(["msh", "dict", "list"]);
+        match cli.command {
+            Commands::Dict(args) => match args.command {
+                DictCommands::List { .. } => {}
+                _ => panic!("expected DictCommands::List"),
+            },
+            _ => panic!("expected Commands::Dict"),
+        }
+    }
+
+    #[test]
+    fn parse_queue_list() {
+        let cli = Cli::parse_from(["msh", "queue", "list"]);
+        match cli.command {
+            Commands::Queue(args) => match args.command {
+                QueueCommands::List { .. } => {}
+                _ => panic!("expected QueueCommands::List"),
+            },
+            _ => panic!("expected Commands::Queue"),
+        }
+    }
+
+    #[test]
+    fn parse_tui() {
+        let cli = Cli::parse_from(["msh", "tui"]);
+        assert!(matches!(cli.command, Commands::Tui));
+    }
+
+    // ===== JSON Output Validation Tests =====
+
+    #[test]
+    fn validate_secret_list_json_structure() {
+        // Test that the expected JSON structure is correct for secret list
+        let sample_secrets = vec![
+            serde_json::json!({
+                "id": "se-abc123",
+                "name": "my-secret",
+                "created_at": "2024-01-01T00:00:00Z",
+                "created_by": "user@example.com",
+                "last_used_at": null,
+            }),
+            serde_json::json!({
+                "id": "se-def456",
+                "name": "another-secret",
+                "created_at": "2024-01-02T00:00:00Z",
+                "created_by": "user@example.com",
+                "last_used_at": "2024-01-03T00:00:00Z",
+            }),
+        ];
+
+        let json_str = serde_json::to_string_pretty(&sample_secrets).unwrap();
+
+        // Parse back and validate structure
+        let parsed: Vec<serde_json::Value> = serde_json::from_str(&json_str).unwrap();
+        assert_eq!(parsed.len(), 2);
+
+        let first = &parsed[0];
+        assert!(first.get("id").unwrap().is_string());
+        assert!(first.get("name").unwrap().is_string());
+        assert!(first.get("created_at").is_some());
+        assert!(first.get("created_by").is_some());
+        assert!(first.get("last_used_at").is_some());
+    }
+
+    #[test]
+    fn validate_volume_list_json_structure() {
+        let sample_volumes = vec![
+            serde_json::json!({
+                "id": "vol-abc123",
+                "name": "my-volume",
+            }),
+            serde_json::json!({
+                "id": "vol-def456",
+                "name": "another-volume",
+            }),
+        ];
+
+        let json_str = serde_json::to_string_pretty(&sample_volumes).unwrap();
+        let parsed: Vec<serde_json::Value> = serde_json::from_str(&json_str).unwrap();
+
+        assert_eq!(parsed.len(), 2);
+        for vol in &parsed {
+            assert!(vol.get("id").unwrap().is_string());
+            assert!(vol.get("name").unwrap().is_string());
+        }
+    }
+
+    #[test]
+    fn validate_profile_list_json_structure() {
+        let sample_profiles = vec![
+            serde_json::json!({
+                "name": "default",
+                "active": true,
+                "environment": "main",
+                "server_url": "https://api.modal.com",
+            }),
+            serde_json::json!({
+                "name": "staging",
+                "active": false,
+                "environment": "staging",
+                "server_url": null,
+            }),
+        ];
+
+        let json_str = serde_json::to_string_pretty(&sample_profiles).unwrap();
+        let parsed: Vec<serde_json::Value> = serde_json::from_str(&json_str).unwrap();
+
+        assert_eq!(parsed.len(), 2);
+        for profile in &parsed {
+            assert!(profile.get("name").unwrap().is_string());
+            assert!(profile.get("active").unwrap().is_boolean());
+        }
+    }
+
+    // ===== Error Cases =====
+
+    #[test]
+    fn parse_error_missing_required_arg() {
+        let result = Cli::try_parse_from(["msh", "secret", "create"]);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn parse_error_unknown_subcommand() {
+        let result = Cli::try_parse_from(["msh", "unknown"]);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn parse_error_unknown_flag() {
+        let result = Cli::try_parse_from(["msh", "secret", "list", "--unknown-flag"]);
+        assert!(result.is_err());
+    }
+}

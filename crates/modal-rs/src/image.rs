@@ -6,8 +6,8 @@ use std::collections::HashMap;
 
 use crate::api::generic_result::GenericStatus;
 use crate::api::{
-    BaseImage, GpuConfig, Image as ImageProto, ImageFromIdRequest, ImageGetOrCreateRequest,
-    ImageDeleteRequest, ImageJoinStreamingRequest,
+    BaseImage, GpuConfig, Image as ImageProto, ImageDeleteRequest, ImageFromIdRequest,
+    ImageGetOrCreateRequest, ImageJoinStreamingRequest,
 };
 use crate::app::App;
 use crate::client::ModalClient;

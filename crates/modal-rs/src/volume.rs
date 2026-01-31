@@ -1149,7 +1149,10 @@ mod tests {
     use crate::VolumeFsVersion;
     use crate::api::volume_put_files2_response::MissingBlock;
     use std::collections::HashMap;
-    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
     use tokio::sync::watch;
     use tokio::time::Duration;
 

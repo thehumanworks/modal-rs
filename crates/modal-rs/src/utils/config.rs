@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 
@@ -32,22 +32,25 @@ pub struct ModalConfig {
     pub task_command_router_insecure: bool,
 }
 
-#[derive(Deserialize, Debug, Clone, Default)]
-struct ModalProfile {
-    #[serde(alias = "tokenId")]
-    token_id: Option<String>,
-    #[serde(alias = "tokenSecret")]
-    token_secret: Option<String>,
-    #[serde(alias = "serverUrl")]
-    server_url: Option<String>,
-    environment: Option<String>,
-    #[serde(alias = "imageBuilderVersion")]
-    image_builder_version: Option<String>,
-    #[serde(alias = "logLevel")]
-    loglevel: Option<String>,
-    #[serde(alias = "taskCommandRouterInsecure")]
-    task_command_router_insecure: Option<bool>,
-    active: Option<bool>,
+/// Profile entry in the Modal config file.
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct ModalProfile {
+    #[serde(alias = "tokenId", skip_serializing_if = "Option::is_none")]
+    pub token_id: Option<String>,
+    #[serde(alias = "tokenSecret", skip_serializing_if = "Option::is_none")]
+    pub token_secret: Option<String>,
+    #[serde(alias = "serverUrl", skip_serializing_if = "Option::is_none")]
+    pub server_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
+    #[serde(alias = "imageBuilderVersion", skip_serializing_if = "Option::is_none")]
+    pub image_builder_version: Option<String>,
+    #[serde(alias = "logLevel", skip_serializing_if = "Option::is_none")]
+    pub loglevel: Option<String>,
+    #[serde(alias = "taskCommandRouterInsecure", skip_serializing_if = "Option::is_none")]
+    pub task_command_router_insecure: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active: Option<bool>,
 }
 
 /// Read and resolve Modal configuration.
@@ -70,7 +73,9 @@ pub fn read_modal_config() -> Result<ModalConfig> {
 
     let profiles = parse_profiles(&content)?;
     if profiles.is_empty() {
-        return Err(Error::Config("No profiles found in .modal.toml".to_string()));
+        return Err(Error::Config(
+            "No profiles found in .modal.toml".to_string(),
+        ));
     }
 
     let requested_profile = env_string("MODAL_PROFILE");
@@ -105,10 +110,7 @@ pub fn read_modal_config() -> Result<ModalConfig> {
             .clone()
             .filter(|v| !v.trim().is_empty())
             .ok_or_else(|| Error::Config("Missing token_secret in Modal config".to_string()))?,
-        environment: profile
-            .environment
-            .clone()
-            .filter(|v| !v.trim().is_empty()),
+        environment: profile.environment.clone().filter(|v| !v.trim().is_empty()),
         image_builder_version: profile
             .image_builder_version
             .clone()
@@ -246,6 +248,104 @@ fn env_bool(key: &str) -> Result<Option<bool>> {
     }
 }
 
+/// Get the resolved config file path.
+pub fn get_config_path() -> Result<PathBuf> {
+    resolve_config_path()
+}
+
+/// List all profiles from the config file.
+pub fn list_profiles() -> Result<Vec<(String, ModalProfile)>> {
+    let path = resolve_config_path()?;
+    let content = std::fs::read_to_string(&path).map_err(|err| {
+        Error::Config(format!(
+            "failed to read Modal config at {}: {}",
+            path.display(),
+            err
+        ))
+    })?;
+    parse_profiles(&content)
+}
+
+/// Get the name of the currently active profile.
+pub fn get_active_profile_name() -> Result<String> {
+    let profiles = list_profiles()?;
+    let requested_profile = env_string("MODAL_PROFILE");
+    select_profile_name(&profiles, requested_profile.as_deref())
+}
+
+/// Activate a profile by setting `active = true` and deactivating others.
+pub fn activate_profile(profile_name: &str) -> Result<()> {
+    let path = resolve_config_path()?;
+    let content = std::fs::read_to_string(&path).map_err(|err| {
+        Error::Config(format!(
+            "failed to read Modal config at {}: {}",
+            path.display(),
+            err
+        ))
+    })?;
+
+    let mut profiles = parse_profiles(&content)?;
+    
+    if !profiles.iter().any(|(name, _)| name == profile_name) {
+        return Err(Error::Config(format!(
+            "Profile '{}' not found in config",
+            profile_name
+        )));
+    }
+
+    for (name, profile) in &mut profiles {
+        profile.active = Some(name == profile_name);
+    }
+
+    write_profiles(&path, &profiles)
+}
+
+/// Set the default environment for the active profile.
+pub fn set_default_environment(environment: &str) -> Result<()> {
+    let path = resolve_config_path()?;
+    let content = std::fs::read_to_string(&path).map_err(|err| {
+        Error::Config(format!(
+            "failed to read Modal config at {}: {}",
+            path.display(),
+            err
+        ))
+    })?;
+
+    let mut profiles = parse_profiles(&content)?;
+    let active_name = get_active_profile_name()?;
+
+    for (name, profile) in &mut profiles {
+        if name == &active_name {
+            profile.environment = Some(environment.to_string());
+            break;
+        }
+    }
+
+    write_profiles(&path, &profiles)
+}
+
+fn write_profiles(path: &Path, profiles: &[(String, ModalProfile)]) -> Result<()> {
+    let mut doc = toml::map::Map::new();
+    for (name, profile) in profiles {
+        let value = toml::Value::try_from(profile.clone()).map_err(|err| {
+            Error::Config(format!("Failed to serialize profile '{}': {}", name, err))
+        })?;
+        doc.insert(name.clone(), value);
+    }
+
+    let content = toml::to_string_pretty(&toml::Value::Table(doc)).map_err(|err| {
+        Error::Config(format!("Failed to serialize config: {}", err))
+    })?;
+
+    std::fs::write(path, content).map_err(|err| {
+        Error::Config(format!(
+            "Failed to write config to {}: {}",
+            path.display(),
+            err
+        ))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ModalConfig, env_bool, parse_profiles, read_modal_config, select_profile_name};
@@ -346,13 +446,22 @@ active = true
         let env = EnvSnapshot::new(&["MODAL_TASK_COMMAND_ROUTER_INSECURE"]);
 
         env.set_var("MODAL_TASK_COMMAND_ROUTER_INSECURE", "true");
-        assert_eq!(env_bool("MODAL_TASK_COMMAND_ROUTER_INSECURE").unwrap(), Some(true));
+        assert_eq!(
+            env_bool("MODAL_TASK_COMMAND_ROUTER_INSECURE").unwrap(),
+            Some(true)
+        );
 
         env.set_var("MODAL_TASK_COMMAND_ROUTER_INSECURE", "0");
-        assert_eq!(env_bool("MODAL_TASK_COMMAND_ROUTER_INSECURE").unwrap(), Some(false));
+        assert_eq!(
+            env_bool("MODAL_TASK_COMMAND_ROUTER_INSECURE").unwrap(),
+            Some(false)
+        );
 
         env.remove_var("MODAL_TASK_COMMAND_ROUTER_INSECURE");
-        assert_eq!(env_bool("MODAL_TASK_COMMAND_ROUTER_INSECURE").unwrap(), None);
+        assert_eq!(
+            env_bool("MODAL_TASK_COMMAND_ROUTER_INSECURE").unwrap(),
+            None
+        );
     }
 
     #[test]

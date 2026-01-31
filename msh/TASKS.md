@@ -14,9 +14,9 @@ Legend: [x] done, [~] in progress, [ ] not started
 
 ## Phase 0 — Core Scaffolding (Ratatui + CLI spine)
 
-- [ ] MSH-000 Ratatui app scaffold: `app.rs` state, `ui.rs` renderer, `main.rs` entry using `ratatui::run`.
-- [ ] MSH-001 Event loop: key handling on press, resize handling, tick/render separation, and idle CPU throttling.
-- [ ] MSH-002 CLI spine: parse args for `--list`, `--run`, `--help` with subcommands for sandboxes/volumes.
+- [x] MSH-000 Ratatui app scaffold: `app.rs` state, `ui.rs` renderer, `main.rs` entry using `ratatui::run`.
+- [x] MSH-001 Event loop: key handling on press, resize handling, tick/render separation, and idle CPU throttling.
+- [x] MSH-002 CLI spine: parse args for `--list`, `--run`, `--help` with subcommands for sandboxes/volumes.
 
 ## Phase 1 — Modal Operations (data layer + task runner)
 

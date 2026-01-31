@@ -4,7 +4,9 @@
 
 use crate::api::sandbox::OpenPortsOneof;
 use crate::api::{
-    PortSpec, PortSpecs, Sandbox as SandboxProto, SandboxCreateRequest, SandboxGetFromNameRequest, SandboxGetTaskIdRequest, SandboxTerminateRequest, SandboxWaitRequest, TaskGetCommandRouterAccessRequest, TunnelType
+    PortSpec, PortSpecs, Sandbox as SandboxProto, SandboxCreateRequest, SandboxGetFromNameRequest,
+    SandboxGetTaskIdRequest, SandboxTerminateRequest, SandboxWaitRequest,
+    TaskGetCommandRouterAccessRequest, TunnelType,
 };
 use crate::app::App;
 use crate::client::ModalClient;
@@ -32,6 +34,8 @@ const DEFAULT_SANDBOX_TASK_ID_TIMEOUT_SECS: f32 = 55.0;
 pub struct SandboxOptions {
     /// Timeout in seconds (default: 300)
     pub timeout_secs: u32,
+    /// Optional name for the sandbox.
+    pub name: Option<String>,
     /// Entrypoint command arguments
     pub entrypoint_args: Vec<String>,
     /// Encrypted ports to open in the sandbox.
@@ -56,6 +60,7 @@ impl Default for SandboxOptions {
     fn default() -> Self {
         Self {
             timeout_secs: 300,
+            name: None,
             entrypoint_args: vec!["sleep".to_string(), "infinity".to_string()],
             encrypted_ports: None,
             unencrypted_ports: None,
@@ -73,6 +78,12 @@ impl SandboxOptions {
     /// Create options with a custom timeout.
     pub fn with_timeout(mut self, secs: u32) -> Self {
         self.timeout_secs = secs;
+        self
+    }
+
+    /// Set a name for the sandbox.
+    pub fn with_name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
         self
     }
 
@@ -114,8 +125,8 @@ impl SandboxOptions {
 
     /// Attach a volume to the sandbox at the given mount path.
     pub fn with_volume(mut self, volume: &Volume, mount_path: impl Into<String>) -> Self {
-        let mount = SandboxVolumeMount::new(volume.id(), mount_path)
-            .with_read_only(volume.is_read_only());
+        let mount =
+            SandboxVolumeMount::new(volume.id(), mount_path).with_read_only(volume.is_read_only());
         self.volume_mounts.push(mount);
         self
     }
@@ -506,27 +517,43 @@ async fn create_sandbox_inner(
 
     let mut open_ports = Vec::new();
     if let Some(encrypted_ports) = options.encrypted_ports {
-        open_ports.extend(encrypted_ports.iter().map(|port| PortSpec{ port: *port, unencrypted: false, tunnel_type: Some(TunnelType::Unspecified as i32) }))
-    };
-    
-    if let Some(unencrypted_ports) = options.unencrypted_ports {
-        open_ports.extend(unencrypted_ports.iter().map(|port| PortSpec{ port: *port, unencrypted: true, tunnel_type: None }))
-    };
-    
-    if let Some(h2_ports) = options.h2_ports {
-        open_ports.extend(h2_ports.iter().map(|port| PortSpec{ port: *port, unencrypted: false, tunnel_type: Some(TunnelType::H2 as i32) }))
+        open_ports.extend(encrypted_ports.iter().map(|port| PortSpec {
+            port: *port,
+            unencrypted: false,
+            tunnel_type: Some(TunnelType::Unspecified as i32),
+        }))
     };
 
+    if let Some(unencrypted_ports) = options.unencrypted_ports {
+        open_ports.extend(unencrypted_ports.iter().map(|port| PortSpec {
+            port: *port,
+            unencrypted: true,
+            tunnel_type: None,
+        }))
+    };
+
+    if let Some(h2_ports) = options.h2_ports {
+        open_ports.extend(h2_ports.iter().map(|port| PortSpec {
+            port: *port,
+            unencrypted: false,
+            tunnel_type: Some(TunnelType::H2 as i32),
+        }))
+    };
 
     let sandbox_definition = SandboxProto {
         image_id: image_id.to_string(),
         entrypoint_args: options.entrypoint_args,
         timeout_secs: options.timeout_secs,
+        name: options.name,
         secret_ids,
         workdir: options.workdir,
         idle_timeout_secs: options.idle_timeout_secs,
         volume_mounts,
-        open_ports_oneof: if open_ports.is_empty() { None } else { Some(OpenPortsOneof::OpenPorts(PortSpecs { ports: open_ports }))},
+        open_ports_oneof: if open_ports.is_empty() {
+            None
+        } else {
+            Some(OpenPortsOneof::OpenPorts(PortSpecs { ports: open_ports }))
+        },
         ..Default::default()
     };
 
@@ -891,7 +918,10 @@ mod tests {
 
     #[test]
     fn normalize_command_router_url_defaults_to_https() {
-        assert_eq!(normalize_command_router_url("example.com:123", false), "https://example.com:123");
+        assert_eq!(
+            normalize_command_router_url("example.com:123", false),
+            "https://example.com:123"
+        );
         assert_eq!(
             normalize_command_router_url("http://example.com:123", false),
             "http://example.com:123"
@@ -900,7 +930,10 @@ mod tests {
 
     #[test]
     fn normalize_command_router_url_insecure_forces_http() {
-        assert_eq!(normalize_command_router_url("example.com:123", true), "http://example.com:123");
+        assert_eq!(
+            normalize_command_router_url("example.com:123", true),
+            "http://example.com:123"
+        );
         assert_eq!(
             normalize_command_router_url("https://example.com:123", true),
             "http://example.com:123"

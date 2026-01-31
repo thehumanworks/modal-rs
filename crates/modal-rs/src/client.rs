@@ -102,8 +102,9 @@ impl ModalClient {
         config.server_url = normalize_server_url(&config.server_url);
 
         // Connect to Modal API.
-        let mut endpoint = Channel::from_shared(config.server_url.clone())
-            .map_err(|err| crate::error::Error::Invalid(format!("invalid Modal server url: {}", err)))?;
+        let mut endpoint = Channel::from_shared(config.server_url.clone()).map_err(|err| {
+            crate::error::Error::Invalid(format!("invalid Modal server url: {}", err))
+        })?;
         if config.server_url.starts_with("https://") {
             endpoint = endpoint.tls_config(tls)?;
         }
@@ -203,6 +204,11 @@ impl ModalClient {
     /// This mirrors libmodal-js `task_command_router_insecure` behavior.
     pub fn task_command_router_insecure(&self) -> bool {
         self.config.task_command_router_insecure
+    }
+
+    /// Get the default environment from the resolved config, if set.
+    pub fn environment(&self) -> Option<&str> {
+        self.config.environment.as_deref()
     }
 
     /// Get the underlying gRPC client for low-level operations.
