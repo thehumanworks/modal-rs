@@ -22,6 +22,7 @@ Each ID below is referenced from `tasks/ROADMAP.md` tasks as `[ref: <ID>]`.
 
 - `R-CLIENT-PARITY` — Client/config/auth/retry/header parity notes. See `tasks/resources/client-parity.md`
 - `R-ERRORS-PARITY` — Typed errors + mapping notes. See `tasks/resources/errors-parity.md`
+- `R-DICTS-PARITY` — Dict API + encoding + timeout semantics. See `tasks/resources/dicts-parity.md`
 - `R-QUEUES-PARITY` — Queue API + encoding + timeout semantics. See `tasks/resources/queues-parity.md`
 - `R-VOLUMES-PARITY` — Volume API + ephemeral/readOnly + mount semantics. See `tasks/resources/volumes-parity.md`
 - `R-RETRIES-PARITY` — Function/Cls retry policy object parity (`Retries`). See `tasks/resources/retries-parity.md`

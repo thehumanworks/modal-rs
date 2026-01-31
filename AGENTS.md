@@ -72,6 +72,7 @@ and adding follow-up tasks when necessary.
 ## msh notes
 
 - Modal shell task list: `msh/TASKS.md`
+- msh `secret create` currently uses `modal_rs::SecretService::from_map`, which creates an *ephemeral* secret; named secret creation still needs SDK support.
 
 ## Knowledge
 

@@ -1,36 +1,36 @@
 # msh Modal Shell Task List
 
-Last updated: 2026-01-30
+Last updated: 2026-01-31
 
 Legend: [x] done, [~] in progress, [ ] not started
 
 ## Current Prototype Flow (source: `msh/src/main.rs`)
 
-- Connect to Modal.
-- Resolve app + image by name/id.
-- Ensure named volume (v2) and upload a file.
-- Create N sandboxes with a volume mount.
-- (Missing) Terminate sandboxes and clean up.
+- Parse a `modal`-compatible CLI (`msh/src/cli.rs`) and dispatch (`msh/src/main.rs`).
+- Implemented: `config`, `profile`, `secret`, `volume` (partial), `sandbox` (partial), `tui`.
+- Not implemented (stubs): `app`, `deploy`, `run`, `serve`, `shell`, `launch`, `container`, `environment`, `token`, `setup`.
 
 ## Phase 0 — Core Scaffolding (Ratatui + CLI spine)
 
 - [x] MSH-000 Ratatui app scaffold: `app.rs` state, `ui.rs` renderer, `main.rs` entry using `ratatui::run`.
 - [x] MSH-001 Event loop: key handling on press, resize handling, tick/render separation, and idle CPU throttling.
-- [x] MSH-002 CLI spine: parse args for `--list`, `--run`, `--help` with subcommands for sandboxes/volumes.
+- [x] MSH-002 CLI spine: `modal`-compatible subcommand tree and dispatch wiring.
+- [x] MSH-003 CLI parsing + JSON output validation tests (`msh/src/cli_tests.rs`).
 
 ## Phase 1 — Modal Operations (data layer + task runner)
 
-- [ ] MSH-010 Config resolution: env/CLI overrides for app/env/image/volume/workdir/timeouts/concurrency.
-- [ ] MSH-011 Volume operations: create/from_name, upload file(s), upload directory tree, overwrite policy.
-- [ ] MSH-012 Sandbox operations: create, list, terminate, exec; include name + app scoping.
-- [ ] MSH-013 Lifecycle tracking: capture created sandbox IDs and add explicit cleanup/terminate task.
-- [ ] MSH-014 Concurrency controls: limit concurrent sandbox creates + volume uploads.
+- [x] MSH-010 Config/profile commands implemented (`msh/src/commands/config.rs`, `msh/src/commands/profile.rs`).
+- [x] MSH-011 Secrets commands implemented (`msh/src/commands/secret.rs`).
+- [~] MSH-012 Volume commands (missing `rm`) (`msh/src/commands/volume.rs`).
+- [~] MSH-013 Sandbox commands (missing `list/logs/wait`) (`msh/src/commands/sandbox.rs`).
+- [ ] MSH-014 Dict commands (blocked by SDK) (`msh/src/commands/dict.rs`).
+- [ ] MSH-015 Queue commands (blocked by SDK) (`msh/src/commands/queue.rs`).
 
 ## Phase 2 — TUI Screens (task-driven UX)
 
-- [ ] MSH-020 Shell dashboard: header/body/footer layout, status bar, key hints.
-- [ ] MSH-021 Sandboxes screen: list + filters + terminate/exec actions.
-- [ ] MSH-022 Volumes screen: browse, upload progress, copy/delete actions.
+- [x] MSH-020 TUI scaffold + navigation (`msh/src/tui/`).
+- [ ] MSH-021 Sandboxes screen: list + filters + terminate/exec actions (needs SDK list + wait/logs).
+- [ ] MSH-022 Volumes screen: browse + upload progress + copy/delete actions.
 - [ ] MSH-023 Logs + output: streaming stdout/stderr with paging and export.
 
 ## Phase 3 — CLI Parity + Missing Features vs `modal` CLI

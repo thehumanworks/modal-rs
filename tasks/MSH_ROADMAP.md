@@ -1,0 +1,90 @@
+# msh (Modal Rust CLI) Integration Roadmap
+
+Last updated: 2026-01-31
+
+Legend: [x] done, [~] in progress, [ ] not started
+
+This roadmap tracks **msh** (the Rust `modal`-compatible CLI + TUI in `msh/`) and the
+SDK work in `crates/modal-rs/` required to make the CLI features real.
+
+For completed work, see `tasks/archive/msh-completed-2026-01-31.md`.
+
+## Current State (from `handoff.md`)
+
+Implemented:
+- CLI: `config`, `profile`, `secret`, `volume` (partial), `sandbox` (partial), `tui`
+- Tests: CLI parsing + JSON output validation (`msh/src/cli_tests.rs`)
+- TUI scaffold: 5 screens + event loop (`msh/src/tui/`)
+
+Known gaps:
+- `msh volume rm` (SDK missing file removal wrapper)
+- `msh sandbox list/logs/wait` (SDK missing list/wait/log streaming wrappers)
+- `msh dict *` and `msh queue *` (SDK missing Dict/Queue services)
+- Many `modal`-style command groups are still stubs (`msh/src/commands/*` uses `not_implemented`)
+
+## Priority 0 — SDK Blockers (Unblock msh)
+
+- [ ] MSH-SDK-001 Sandboxes: implement list + wait + log streaming in Rust SDK.
+  - Files: `crates/modal-rs/src/sandbox.rs` (+ optional new `crates/modal-rs/src/streams.rs`)
+  - Roadmap refs: `SAN-003`, `SAN-004`, `SAN-004A` in `tasks/ROADMAP.md`
+  - Unblocks: `msh sandbox list`, `msh sandbox wait`, `msh sandbox logs`
+
+- [ ] MSH-SDK-002 Queues: implement Queue service + operations in Rust SDK.
+  - Files: `crates/modal-rs/src/queue.rs` (new), `crates/modal-rs/src/client.rs`
+  - Roadmap refs: `QUE-001`, `QUE-002` in `tasks/ROADMAP.md`
+  - Unblocks: `msh queue *`
+
+- [ ] MSH-SDK-003 Dicts: implement Dict service + operations in Rust SDK.
+  - Files: `crates/modal-rs/src/dict.rs` (new), `crates/modal-rs/src/client.rs`
+  - Roadmap refs: `DCT-001`, `DCT-002` in `tasks/ROADMAP.md`
+  - Unblocks: `msh dict *`
+
+- [ ] MSH-SDK-004 Volumes: implement file removal wrapper(s) in Rust SDK (v1 + v2).
+  - Files: `crates/modal-rs/src/volume.rs`
+  - Roadmap refs: `VOL-EXTRA-002` in `tasks/ROADMAP.md`
+  - Unblocks: `msh volume rm`
+
+## Priority 1 — CLI: Wire Subcommands To SDK
+
+- [ ] MSH-CLI-001 Implement `msh sandbox list` output + `--json`.
+  - File: `msh/src/commands/sandbox.rs`
+
+- [ ] MSH-CLI-002 Implement `msh sandbox logs` streaming (timestamps + follow).
+  - File: `msh/src/commands/sandbox.rs`
+
+- [ ] MSH-CLI-003 Implement `msh sandbox wait` (timeout + exit code handling).
+  - File: `msh/src/commands/sandbox.rs`
+
+- [ ] MSH-CLI-004 Implement `msh volume rm` (recursive).
+  - File: `msh/src/commands/volume.rs`
+
+- [ ] MSH-CLI-005 Implement `msh dict *`:
+  - create, list (`--json`), clear (`--yes`), delete (`--allow-missing`, `--yes`), get, items (`--all`, `--repr`, `--json`)
+  - File: `msh/src/commands/dict.rs`
+
+- [ ] MSH-CLI-006 Implement `msh queue *`:
+  - create, delete (`--allow-missing`, `--yes`), list (`--json`), clear (`--partition`, `--all`, `--yes`), peek, len
+  - File: `msh/src/commands/queue.rs`
+
+## Priority 2 — Quality (Tests + UX)
+
+- [ ] MSH-QA-001 Add SDK unit tests for Sandboxes/Volumes/Queues/Dicts.
+  - Files: `crates/modal-rs/src/{sandbox.rs,volume.rs,queue.rs,dict.rs}`
+
+- [ ] MSH-QA-002 Add credentialed integration tests (ignored or feature-gated).
+  - Files: `msh/tests/*` or `crates/modal-rs/tests/*`
+
+- [ ] MSH-UX-001 Ensure `--json` output schema is stable across all implemented subcommands.
+  - Files: `msh/src/commands/*.rs`, `msh/src/cli_tests.rs`
+
+## Priority 3 — TUI: Real Data
+
+- [ ] MSH-TUI-001 Sandboxes screen uses live sandbox list + terminate + exec.
+  - Files: `msh/src/tui/app.rs`, `msh/src/tui/ui.rs`
+
+- [ ] MSH-TUI-002 Volumes screen uses live volume list + browse + upload progress.
+  - Files: `msh/src/tui/app.rs`, `msh/src/tui/ui.rs`
+
+- [ ] MSH-TUI-003 Logs screen streams stdout/stderr and supports paging/export.
+  - Files: `msh/src/tui/app.rs`, `msh/src/tui/ui.rs`
+

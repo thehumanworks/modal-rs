@@ -1,6 +1,6 @@
 # Modal Rust SDK Parity Roadmap (libmodal-go + libmodal-js)
 
-Last updated: 2026-01-30
+Last updated: 2026-01-31
 
 Legend: [x] done, [~] in progress, [ ] not started
 
@@ -25,6 +25,7 @@ Primary references:
 - [ref: R-ERRORS-PARITY] `tasks/resources/errors-parity.md`
 - [ref: R-SANDBOX-PARITY] `tasks/resources/sandbox-parity.md`
 - [ref: R-FUNCTIONS-PARITY] `tasks/resources/functions-parity.md`
+- [ref: R-DICTS-PARITY] `tasks/resources/dicts-parity.md`
 - [ref: R-QUEUES-PARITY] `tasks/resources/queues-parity.md`
 - [ref: R-VOLUMES-PARITY] `tasks/resources/volumes-parity.md`
 - [ref: R-CLS-PARITY] `tasks/resources/cls-parity.md`
@@ -43,6 +44,7 @@ The items below point you to the right part of this roadmap *and* the right refe
 - Images: `IMG-*`. [ref: R-IMAGES-PARITY], [ref: R-DOC-IMAGES]
 - Secrets: `SEC-*`. [ref: R-JS-EXPORTS], [ref: R-GO-OVERVIEW], [ref: R-DOC-SECRETS]
 - Volumes: `VOL-*`. [ref: R-VOLUMES-PARITY], [ref: R-DOC-VOLUMES], [ref: R-PY-NOTES]
+- Dicts: `DCT-*`. [ref: R-DICTS-PARITY], [ref: R-DOC-DICTS]
 - Queues: `QUE-*`. [ref: R-QUEUES-PARITY], [ref: R-DOC-QUEUES]
 - Cloud bucket mounts: `CBT-*`. [ref: R-JS-EXPORTS], [ref: R-GO-OVERVIEW], [ref: R-DOC-CLOUD-BUCKETS]
 - Proxies: `PRX-*`. [ref: R-JS-EXPORTS], [ref: R-GO-OVERVIEW], [ref: R-DOC-TUNNELS-PROXY]
@@ -183,6 +185,23 @@ Implemented already (not exhaustive):
 - [x] VOL-EXTRA-001 v2 upload/download/copy (Python-parity extra). Files: `crates/modal-rs/src/volume.rs`. DoD:
   - Upload via `VolumePutFiles2` + HTTP PUT; download via `VolumeGetFile2` URLs; copy via `VolumeCopyFiles2`.
   - Fail fast on v1 volumes with clear guidance. [ref: R-PY-NOTES]
+
+- [ ] VOL-EXTRA-002 Volume file removal (v1 + v2). Files: `crates/modal-rs/src/volume.rs`. DoD:
+  - Add a `remove_file` API that calls `VolumeRemoveFile` / `VolumeRemoveFile2` based on volume version.
+  - Support `recursive` deletes.
+  - Map NotFound-style cases into a typed error when possible. [ref: R-VOLUMES-PARITY], [ref: R-ERRORS-PARITY], [ref: R-DOC-VOLUMES]
+
+### Dicts
+
+- [ ] DCT-001 Dict service + ephemeral. Files: `crates/modal-rs/src/dict.rs` (new), `crates/modal-rs/src/client.rs`. DoD:
+  - `DictService::from_name`, `DictService::ephemeral`, `DictService::delete` (allow_missing), `DictService::list`.
+  - Heartbeat manager for ephemeral dicts.
+  - [ref: R-DICTS-PARITY], [ref: R-DOC-DICTS]
+
+- [ ] DCT-002 Dict operations parity. Files: `crates/modal-rs/src/dict.rs`. DoD:
+  - Core operations: `get`, `update/put`, `pop`, `clear`, `len`, `contains`.
+  - Contents streaming for keys/values/items (maps to `DictContents` streaming RPC).
+  - Value encoding parity: cloudpickle/pickle where feasible; provide raw-bytes escape hatch. [ref: R-DICTS-PARITY], [ref: R-DOC-DICTS]
 
 ### Queues
 
