@@ -16,7 +16,7 @@ pub mod shell;
 pub mod token;
 pub mod volume;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use modal_rs::ModalClient;
 
 pub fn not_implemented(command: &str) -> Result<()> {

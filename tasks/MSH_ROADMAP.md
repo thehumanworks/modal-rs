@@ -18,13 +18,12 @@ Implemented:
 
 Known gaps:
 - `msh volume rm` (SDK missing file removal wrapper)
-- `msh sandbox list/logs/wait` (SDK missing list/wait/log streaming wrappers)
 - `msh dict *` and `msh queue *` (SDK missing Dict/Queue services)
 - Many `modal`-style command groups are still stubs (`msh/src/commands/*` uses `not_implemented`)
 
 ## Priority 0 — SDK Blockers (Unblock msh)
 
-- [ ] MSH-SDK-001 Sandboxes: implement list + wait + log streaming in Rust SDK.
+- [x] MSH-SDK-001 Sandboxes: implement list + wait + log streaming in Rust SDK.
   - Files: `crates/modal-rs/src/sandbox.rs` (+ optional new `crates/modal-rs/src/streams.rs`)
   - Roadmap refs: `SAN-003`, `SAN-004`, `SAN-004A` in `tasks/ROADMAP.md`
   - Unblocks: `msh sandbox list`, `msh sandbox wait`, `msh sandbox logs`
@@ -46,13 +45,13 @@ Known gaps:
 
 ## Priority 1 — CLI: Wire Subcommands To SDK
 
-- [ ] MSH-CLI-001 Implement `msh sandbox list` output + `--json`.
+- [x] MSH-CLI-001 Implement `msh sandbox list` output + `--json`.
   - File: `msh/src/commands/sandbox.rs`
 
-- [ ] MSH-CLI-002 Implement `msh sandbox logs` streaming (timestamps + follow).
+- [x] MSH-CLI-002 Implement `msh sandbox logs` streaming (timestamps + follow).
   - File: `msh/src/commands/sandbox.rs`
 
-- [ ] MSH-CLI-003 Implement `msh sandbox wait` (timeout + exit code handling).
+- [x] MSH-CLI-003 Implement `msh sandbox wait` (timeout + exit code handling).
   - File: `msh/src/commands/sandbox.rs`
 
 - [ ] MSH-CLI-004 Implement `msh volume rm` (recursive).
@@ -87,4 +86,3 @@ Known gaps:
 
 - [ ] MSH-TUI-003 Logs screen streams stdout/stderr and supports paging/export.
   - Files: `msh/src/tui/app.rs`, `msh/src/tui/ui.rs`
-

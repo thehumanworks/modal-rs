@@ -63,8 +63,14 @@ fn list(json: bool) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&items)?);
     } else {
         for (name, profile) in &profiles {
-            let marker = if active.as_ref() == Some(name) { " *" } else { "" };
-            let env_info = profile.environment.as_ref()
+            let marker = if active.as_ref() == Some(name) {
+                " *"
+            } else {
+                ""
+            };
+            let env_info = profile
+                .environment
+                .as_ref()
                 .map(|e| format!(" (env: {})", e))
                 .unwrap_or_default();
             println!("{}{}{}", name, marker, env_info);

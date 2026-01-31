@@ -7,7 +7,7 @@ Legend: [x] done, [~] in progress, [ ] not started
 ## Current Prototype Flow (source: `msh/src/main.rs`)
 
 - Parse a `modal`-compatible CLI (`msh/src/cli.rs`) and dispatch (`msh/src/main.rs`).
-- Implemented: `config`, `profile`, `secret`, `volume` (partial), `sandbox` (partial), `tui`.
+- Implemented: `config`, `profile`, `secret`, `volume` (partial), `sandbox`, `tui`.
 - Not implemented (stubs): `app`, `deploy`, `run`, `serve`, `shell`, `launch`, `container`, `environment`, `token`, `setup`.
 
 ## Phase 0 — Core Scaffolding (Ratatui + CLI spine)
@@ -22,14 +22,14 @@ Legend: [x] done, [~] in progress, [ ] not started
 - [x] MSH-010 Config/profile commands implemented (`msh/src/commands/config.rs`, `msh/src/commands/profile.rs`).
 - [x] MSH-011 Secrets commands implemented (`msh/src/commands/secret.rs`).
 - [~] MSH-012 Volume commands (missing `rm`) (`msh/src/commands/volume.rs`).
-- [~] MSH-013 Sandbox commands (missing `list/logs/wait`) (`msh/src/commands/sandbox.rs`).
+- [x] MSH-013 Sandbox commands (`msh/src/commands/sandbox.rs`).
 - [ ] MSH-014 Dict commands (blocked by SDK) (`msh/src/commands/dict.rs`).
 - [ ] MSH-015 Queue commands (blocked by SDK) (`msh/src/commands/queue.rs`).
 
 ## Phase 2 — TUI Screens (task-driven UX)
 
 - [x] MSH-020 TUI scaffold + navigation (`msh/src/tui/`).
-- [ ] MSH-021 Sandboxes screen: list + filters + terminate/exec actions (needs SDK list + wait/logs).
+- [ ] MSH-021 Sandboxes screen: list + filters + terminate/exec actions.
 - [ ] MSH-022 Volumes screen: browse + upload progress + copy/delete actions.
 - [ ] MSH-023 Logs + output: streaming stdout/stderr with paging and export.
 

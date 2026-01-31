@@ -1,10 +1,8 @@
 use std::collections::HashMap;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
-use modal_rs::{
-    ModalClient, SecretDeleteOptions, SecretFromMapOptions, SecretListOptions,
-};
+use modal_rs::{ModalClient, SecretDeleteOptions, SecretFromMapOptions, SecretListOptions};
 
 use crate::commands::env_name;
 

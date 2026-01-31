@@ -201,11 +201,11 @@ impl Image {
                         if !item.entry_id.is_empty() {
                             last_entry_id = item.entry_id.clone();
                         }
-                        if let Some(item_result) = item.result {
-                            if item_result.status != 0 {
-                                result = Some(item_result);
-                                break;
-                            }
+                        if let Some(item_result) = item.result
+                            && item_result.status != 0
+                        {
+                            result = Some(item_result);
+                            break;
                         }
                     }
 

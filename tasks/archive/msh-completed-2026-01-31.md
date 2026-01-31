@@ -38,7 +38,11 @@ can stay focused on what remains.
   - [x] `sandbox create` (volume mount + optional cwd upload)
   - [x] `sandbox terminate`
   - [x] `sandbox exec`
-  - [ ] `sandbox list` (needs Rust SDK Sandbox list)
-  - [ ] `sandbox logs` (needs Rust SDK log streaming)
-  - [ ] `sandbox wait` (needs Rust SDK wait w/ exit code)
+  - [x] `sandbox list` (implemented SDK list + CLI)
+  - [x] `sandbox logs` (implemented SDK log streaming + CLI)
+  - [x] `sandbox wait` (implemented SDK wait + CLI)
 
+## Newly Completed (2026-01-31)
+
+- [x] MSH-SDK-001 Sandboxes list/wait/logs implemented in `crates/modal-rs/src/sandbox.rs`.
+- [x] MSH-CLI-001/002/003 sandbox list/logs/wait wired in `msh/src/commands/sandbox.rs`.

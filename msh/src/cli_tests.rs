@@ -9,13 +9,8 @@ mod tests {
 
     use crate::cli::{Cli, Commands};
     use crate::commands::{
-        config::ConfigCommands,
-        dict::DictCommands,
-        profile::ProfileCommands,
-        queue::QueueCommands,
-        sandbox::SandboxCommands,
-        secret::SecretCommands,
-        volume::VolumeCommands,
+        config::ConfigCommands, dict::DictCommands, profile::ProfileCommands, queue::QueueCommands,
+        sandbox::SandboxCommands, secret::SecretCommands, volume::VolumeCommands,
     };
 
     // ===== CLI Parsing Tests =====
@@ -204,7 +199,9 @@ mod tests {
         match cli.command {
             Commands::Volume(args) => match args.command {
                 VolumeCommands::Delete {
-                    name, yes, allow_missing,
+                    name,
+                    yes,
+                    allow_missing,
                 } => {
                     assert_eq!(name, "my-volume");
                     assert!(yes);
@@ -323,14 +320,7 @@ mod tests {
 
     #[test]
     fn parse_volume_rm() {
-        let cli = Cli::parse_from([
-            "msh",
-            "volume",
-            "rm",
-            "my-volume",
-            "/data/file.txt",
-            "-r",
-        ]);
+        let cli = Cli::parse_from(["msh", "volume", "rm", "my-volume", "/data/file.txt", "-r"]);
         match cli.command {
             Commands::Volume(args) => match args.command {
                 VolumeCommands::Rm {
@@ -470,14 +460,7 @@ mod tests {
 
     #[test]
     fn parse_sandbox_exec_with_pty() {
-        let cli = Cli::parse_from([
-            "msh",
-            "sandbox",
-            "exec",
-            "sb-123456",
-            "--pty",
-            "bash",
-        ]);
+        let cli = Cli::parse_from(["msh", "sandbox", "exec", "sb-123456", "--pty", "bash"]);
         match cli.command {
             Commands::Sandbox(args) => match args.command {
                 SandboxCommands::Exec { pty, command, .. } => {
@@ -537,7 +520,10 @@ mod tests {
         let cli = Cli::parse_from(["msh", "sandbox", "wait", "sb-123456", "--timeout", "120"]);
         match cli.command {
             Commands::Sandbox(args) => match args.command {
-                SandboxCommands::Wait { sandbox_id, timeout } => {
+                SandboxCommands::Wait {
+                    sandbox_id,
+                    timeout,
+                } => {
                     assert_eq!(sandbox_id, "sb-123456");
                     assert_eq!(timeout, Some(120));
                 }

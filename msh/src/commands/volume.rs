@@ -1,7 +1,7 @@
 use std::io::{self, Write};
 use std::path::Path;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
 use modal_rs::{
     ModalClient, VolumeCopyOptions, VolumeCreateOptions, VolumeDeleteOptions,
@@ -234,10 +234,7 @@ async fn get(
         });
 
         if Path::new(&dest).exists() && !force {
-            bail!(
-                "File '{}' already exists. Use --force to overwrite.",
-                dest
-            );
+            bail!("File '{}' already exists. Use --force to overwrite.", dest);
         }
 
         use tokio_stream::StreamExt;
@@ -276,8 +273,8 @@ async fn put(
     let files = if local.is_dir() {
         collect_upload_files(local, remote_path.as_deref().unwrap_or(""))?
     } else {
-        let data = std::fs::read(local)
-            .with_context(|| format!("Failed to read file: {}", local_path))?;
+        let data =
+            std::fs::read(local).with_context(|| format!("Failed to read file: {}", local_path))?;
         let remote = remote_path.unwrap_or_else(|| {
             local
                 .file_name()
@@ -315,11 +312,14 @@ fn collect_upload_files(root: &Path, base_remote: &str) -> Result<Vec<VolumeUplo
         let remote = if base_remote.is_empty() {
             rel.to_string_lossy().to_string()
         } else {
-            format!("{}/{}", base_remote.trim_end_matches('/'), rel.to_string_lossy())
+            format!(
+                "{}/{}",
+                base_remote.trim_end_matches('/'),
+                rel.to_string_lossy()
+            )
         };
 
-        let data = std::fs::read(path)
-            .with_context(|| format!("read file {}", path.display()))?;
+        let data = std::fs::read(path).with_context(|| format!("read file {}", path.display()))?;
         files.push(VolumeUploadFile::new(remote, data));
     }
 

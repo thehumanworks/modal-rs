@@ -244,15 +244,15 @@ Implemented already (not exhaustive):
   - [x] Support `name` on create (maps to `Sandbox.name`).
   - [ref: R-SANDBOX-PARITY], [ref: R-JS-EXPORTS], [ref: R-GO-OVERVIEW], [ref: R-DOC-SANDBOX]
 
-- [ ] SAN-003 Sandbox list parity. Files: `crates/modal-rs/src/sandbox.rs`. DoD:
+- [x] SAN-003 Sandbox list parity. Files: `crates/modal-rs/src/sandbox.rs`. DoD:
   - Provide a list API with pagination or streaming that maps to Go/JS list behavior.
   - [ref: R-SANDBOX-PARITY], [ref: R-JS-EXPORTS], [ref: R-GO-OVERVIEW]
 
-- [ ] SAN-004 Sandbox wait parity. Files: `crates/modal-rs/src/sandbox.rs`. DoD:
+- [x] SAN-004 Sandbox wait parity. Files: `crates/modal-rs/src/sandbox.rs`. DoD:
   - `Sandbox::wait()` returns exit code; supports timeout; map timeout to typed SandboxTimeout error.
   - [ref: R-SANDBOX-PARITY], [ref: R-ERRORS-PARITY], [ref: R-JS-EXPORTS], [ref: R-GO-OVERVIEW]
 
-- [ ] SAN-004A Sandbox stdio (stdin writer + stdout/stderr log streams) parity. Files: `crates/modal-rs/src/sandbox.rs` (+ new `streams.rs`). DoD:
+- [x] SAN-004A Sandbox stdio (stdin writer + stdout/stderr log streams) parity. Files: `crates/modal-rs/src/sandbox.rs` (+ new `streams.rs`). DoD:
   - Expose sandbox `stdin` (write + close/EOF) via `SandboxStdinWrite`.
   - Expose sandbox `stdout`/`stderr` log streams via `SandboxGetLogs` with `last_entry_id` resume and timeout polling.
   - Support ignore/pipe behaviors matching Go/JS defaults.

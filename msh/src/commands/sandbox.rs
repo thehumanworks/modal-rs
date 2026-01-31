@@ -1,11 +1,13 @@
 use std::path::Path;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
 use modal_rs::{
-    AppOptions, ModalClient, SandboxExecOptions, SandboxOptions, SandboxVolumeMount,
-    VolumeFromNameOptions, VolumeFsVersion, VolumeUploadFile, VolumeUploadOptions,
+    AppOptions, ModalClient, SandboxExecOptions, SandboxListOptions, SandboxLogFileDescriptor,
+    SandboxLogsOptions, SandboxOptions, SandboxVolumeMount, VolumeFromNameOptions, VolumeFsVersion,
+    VolumeUploadFile, VolumeUploadOptions,
 };
+use tokio::time::{Duration, sleep};
 use walkdir::WalkDir;
 
 use crate::commands::env_name;
@@ -28,7 +30,11 @@ pub enum SandboxCommands {
         app: String,
         #[arg(long, help = "Image ID")]
         image: Option<String>,
-        #[arg(long, default_value = "/workdir", help = "Working directory / mount path")]
+        #[arg(
+            long,
+            default_value = "/workdir",
+            help = "Working directory / mount path"
+        )]
         workdir: String,
         #[arg(long, help = "Timeout in seconds", default_value = "300")]
         timeout: u32,
@@ -101,21 +107,22 @@ pub async fn run(args: SandboxArgs, env: Option<String>) -> Result<()> {
             })
             .await
         }
-        SandboxCommands::List { .. } => {
-            bail!("sandbox list: not yet implemented (SDK missing SandboxService::list)")
-        }
+        SandboxCommands::List { app, json } => list(env, app, json).await,
         SandboxCommands::Terminate { sandbox_id } => terminate(env, &sandbox_id).await,
         SandboxCommands::Exec {
             sandbox_id,
             command,
             pty,
         } => exec(&sandbox_id, command, pty).await,
-        SandboxCommands::Logs { .. } => {
-            bail!("sandbox logs: not yet implemented (SDK missing log streaming)")
-        }
-        SandboxCommands::Wait { .. } => {
-            bail!("sandbox wait: not yet implemented (SDK missing wait with exit code)")
-        }
+        SandboxCommands::Logs {
+            sandbox_id,
+            timestamps,
+            follow,
+        } => logs(env, &sandbox_id, timestamps, follow).await,
+        SandboxCommands::Wait {
+            sandbox_id,
+            timeout,
+        } => wait(env, &sandbox_id, timeout).await,
     }
 }
 
@@ -185,8 +192,8 @@ async fn create(params: CreateParams) -> Result<()> {
             eprintln!("Uploaded current directory to volume '{}'", vol_name);
         }
 
-        sandbox_options = sandbox_options
-            .with_volumes(vec![SandboxVolumeMount::new(volume.id(), workdir)]);
+        sandbox_options =
+            sandbox_options.with_volumes(vec![SandboxVolumeMount::new(volume.id(), workdir)]);
     }
 
     let sandbox = client
@@ -198,13 +205,71 @@ async fn create(params: CreateParams) -> Result<()> {
     Ok(())
 }
 
+async fn list(env: Option<String>, app: Option<String>, json: bool) -> Result<()> {
+    let mut client = ModalClient::connect().await?;
+    let environment = env_name(&client, env)?;
+
+    let app_id = if let Some(app_name) = app {
+        let app = client
+            .app()
+            .from_name(&app_name, &environment, AppOptions::default())
+            .await?;
+        Some(app.id)
+    } else {
+        None
+    };
+
+    let sandboxes = client
+        .sandboxes()
+        .list(SandboxListOptions {
+            app_id,
+            environment_name: Some(environment),
+            include_finished: false,
+            ..SandboxListOptions::default()
+        })
+        .await?;
+
+    if json {
+        let items: Vec<serde_json::Value> = sandboxes
+            .iter()
+            .map(|s| {
+                serde_json::json!({
+                    "id": s.id,
+                    "name": s.name,
+                    "created_at": s.created_at,
+                    "app_id": s.app_id,
+                    "image_id": s.image_id,
+                    "timeout_secs": s.timeout_secs,
+                    "idle_timeout_secs": s.idle_timeout_secs,
+                })
+            })
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&items)?);
+    } else {
+        if sandboxes.is_empty() {
+            println!("No sandboxes found.");
+            return Ok(());
+        }
+        for sandbox in sandboxes {
+            let name = sandbox.name.as_deref().unwrap_or(&sandbox.id);
+            println!("{}", name);
+        }
+    }
+
+    Ok(())
+}
+
 fn collect_upload_files(root: &Path) -> Result<Vec<VolumeUploadFile>> {
     let mut files = Vec::new();
 
-    for entry in WalkDir::new(root).follow_links(false).into_iter().filter_entry(|e| {
-        let name = e.file_name().to_string_lossy();
-        name != ".git" && name != "target" && name != "node_modules"
-    }) {
+    for entry in WalkDir::new(root)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|e| {
+            let name = e.file_name().to_string_lossy();
+            name != ".git" && name != "target" && name != "node_modules"
+        })
+    {
         let entry = entry.context("walk directory")?;
         if entry.file_type().is_dir() {
             continue;
@@ -214,9 +279,11 @@ fn collect_upload_files(root: &Path) -> Result<Vec<VolumeUploadFile>> {
             .strip_prefix(root)
             .with_context(|| format!("path {} is not under {}", path.display(), root.display()))?;
 
-        let data = std::fs::read(path)
-            .with_context(|| format!("read file {}", path.display()))?;
-        files.push(VolumeUploadFile::new(rel.to_string_lossy().to_string(), data));
+        let data = std::fs::read(path).with_context(|| format!("read file {}", path.display()))?;
+        files.push(VolumeUploadFile::new(
+            rel.to_string_lossy().to_string(),
+            data,
+        ));
     }
 
     if files.is_empty() {
@@ -232,6 +299,112 @@ async fn terminate(_env: Option<String>, sandbox_id: &str) -> Result<()> {
     client.sandboxes().terminate(&sandbox).await?;
     println!("Terminated sandbox {}", sandbox_id);
     Ok(())
+}
+
+async fn logs(
+    _env: Option<String>,
+    sandbox_id: &str,
+    timestamps: bool,
+    follow: bool,
+) -> Result<()> {
+    let mut client = ModalClient::connect().await?;
+    let sandbox = client.sandboxes().from_id(sandbox_id).await?;
+    let mut last_entry_id: Option<String> = None;
+
+    loop {
+        let options = SandboxLogsOptions {
+            file_descriptor: SandboxLogFileDescriptor::Unspecified,
+            timeout_secs: 2.0,
+            last_entry_id: last_entry_id.clone(),
+        };
+
+        let mut stream = client.sandboxes().logs(&sandbox, options).await?;
+        let mut saw_entries = false;
+        let mut reached_eof = false;
+
+        while let Some(batch) = stream.next_batch().await? {
+            if let Some(entry_id) = batch.entry_id {
+                last_entry_id = Some(entry_id);
+            }
+            if batch.eof {
+                reached_eof = true;
+            }
+
+            for entry in batch.entries {
+                match entry.file_descriptor {
+                    SandboxLogFileDescriptor::Info => continue,
+                    SandboxLogFileDescriptor::Stderr => {
+                        write_log(&mut std::io::stderr(), &entry, timestamps)?;
+                    }
+                    _ => {
+                        write_log(&mut std::io::stdout(), &entry, timestamps)?;
+                    }
+                }
+                saw_entries = true;
+            }
+        }
+
+        if !follow || reached_eof {
+            break;
+        }
+
+        if !saw_entries {
+            sleep(Duration::from_millis(250)).await;
+        }
+    }
+
+    Ok(())
+}
+
+fn write_log(
+    writer: &mut dyn std::io::Write,
+    entry: &modal_rs::SandboxLogEntry,
+    timestamps: bool,
+) -> Result<()> {
+    if timestamps {
+        let ts = entry
+            .timestamp_ns
+            .map(|ns| format!("{:.6}", ns as f64 / 1_000_000_000.0))
+            .unwrap_or_else(|| format!("{:.3}", entry.timestamp));
+        write!(writer, "[{}] ", ts)?;
+    }
+    write!(writer, "{}", entry.message)?;
+    writer.flush()?;
+    Ok(())
+}
+
+async fn wait(_env: Option<String>, sandbox_id: &str, timeout: Option<u32>) -> Result<()> {
+    let mut client = ModalClient::connect().await?;
+    let sandbox = client.sandboxes().from_id(sandbox_id).await?;
+    let result = client
+        .sandboxes()
+        .wait(&sandbox, timeout.map(|t| t as f32))
+        .await?;
+
+    if result.exit_code == 0 && result.status == "Success" {
+        println!("Sandbox exited successfully");
+        return Ok(());
+    }
+
+    if result.exit_code != 0 {
+        if let Some(exception) = result.exception {
+            eprintln!("{}", exception);
+        }
+        eprintln!(
+            "Sandbox exited with code {} ({})",
+            result.exit_code, result.status
+        );
+        std::process::exit(result.exit_code);
+    }
+
+    if let Some(exception) = result.exception {
+        bail!(
+            "Sandbox finished with status {}: {}",
+            result.status,
+            exception
+        );
+    }
+    bail!("Sandbox finished with status {}", result.status)
 }
 
 async fn exec(sandbox_id: &str, command: Vec<String>, _pty: bool) -> Result<()> {

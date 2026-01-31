@@ -12,8 +12,7 @@ use ratatui::DefaultTerminal;
 
 pub fn run() -> Result<()> {
     let app = App::default();
-    ratatui::run(|terminal| run_app(terminal, app))
-        .map_err(|e| anyhow::anyhow!("TUI error: {}", e))
+    ratatui::run(|terminal| run_app(terminal, app)).map_err(|e| anyhow::anyhow!("TUI error: {}", e))
 }
 
 fn run_app(terminal: &mut DefaultTerminal, mut app: App) -> std::io::Result<()> {

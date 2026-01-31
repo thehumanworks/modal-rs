@@ -45,6 +45,7 @@
 pub(crate) mod modal {
     pub mod client {
         #![allow(clippy::large_enum_variant)]
+        #![allow(clippy::enum_variant_names)]
         #![allow(dead_code)]
         tonic::include_proto!("modal.client");
     }
@@ -78,7 +79,9 @@ pub use error::{Error, Result};
 pub use image::{Image, ImageDockerfileCommandsOptions, ImageService};
 pub use sandbox::{
     Sandbox, SandboxExecExitStatus, SandboxExecOptions, SandboxExecOutput, SandboxExecResult,
-    SandboxOptions, SandboxService, SandboxVolumeMount,
+    SandboxInfo, SandboxListOptions, SandboxLogEntry, SandboxLogFileDescriptor, SandboxLogsBatch,
+    SandboxLogsOptions, SandboxLogsStream, SandboxOptions, SandboxService, SandboxTag,
+    SandboxTaskInfo, SandboxVolumeMount, SandboxWaitResult,
 };
 pub use secret::{
     Secret, SecretDeleteOptions, SecretFromMapOptions, SecretFromNameOptions, SecretInfo,

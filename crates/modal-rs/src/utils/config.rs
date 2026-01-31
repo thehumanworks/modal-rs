@@ -47,7 +47,10 @@ pub struct ModalProfile {
     pub image_builder_version: Option<String>,
     #[serde(alias = "logLevel", skip_serializing_if = "Option::is_none")]
     pub loglevel: Option<String>,
-    #[serde(alias = "taskCommandRouterInsecure", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        alias = "taskCommandRouterInsecure",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub task_command_router_insecure: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active: Option<bool>,
@@ -285,7 +288,7 @@ pub fn activate_profile(profile_name: &str) -> Result<()> {
     })?;
 
     let mut profiles = parse_profiles(&content)?;
-    
+
     if !profiles.iter().any(|(name, _)| name == profile_name) {
         return Err(Error::Config(format!(
             "Profile '{}' not found in config",
@@ -333,9 +336,8 @@ fn write_profiles(path: &Path, profiles: &[(String, ModalProfile)]) -> Result<()
         doc.insert(name.clone(), value);
     }
 
-    let content = toml::to_string_pretty(&toml::Value::Table(doc)).map_err(|err| {
-        Error::Config(format!("Failed to serialize config: {}", err))
-    })?;
+    let content = toml::to_string_pretty(&toml::Value::Table(doc))
+        .map_err(|err| Error::Config(format!("Failed to serialize config: {}", err)))?;
 
     std::fs::write(path, content).map_err(|err| {
         Error::Config(format!(

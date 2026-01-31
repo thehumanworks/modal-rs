@@ -17,6 +17,8 @@ pub enum Error {
     Invalid(String),
     /// Remote API returned a failure result
     Remote(String),
+    /// Sandbox wait timed out
+    SandboxTimeout(String),
 }
 
 impl fmt::Display for Error {
@@ -28,6 +30,7 @@ impl fmt::Display for Error {
             Error::InvalidMetadata(e) => write!(f, "invalid metadata: {}", e),
             Error::Invalid(msg) => write!(f, "invalid input: {}", msg),
             Error::Remote(msg) => write!(f, "remote error: {}", msg),
+            Error::SandboxTimeout(msg) => write!(f, "sandbox timeout: {}", msg),
         }
     }
 }
@@ -41,6 +44,7 @@ impl std::error::Error for Error {
             Error::InvalidMetadata(e) => Some(e),
             Error::Invalid(_) => None,
             Error::Remote(_) => None,
+            Error::SandboxTimeout(_) => None,
         }
     }
 }

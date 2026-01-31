@@ -36,9 +36,12 @@ fn show_config(redact: bool) -> Result<()> {
     println!("Config file: {}", path.display());
     println!("Profile: {}", config.profile);
     println!("Server URL: {}", config.server_url);
-    
+
     if redact {
-        println!("Token ID: {}...", &config.token_id.chars().take(8).collect::<String>());
+        println!(
+            "Token ID: {}...",
+            &config.token_id.chars().take(8).collect::<String>()
+        );
         println!("Token Secret: [REDACTED]");
     } else {
         println!("Token ID: {}", config.token_id);

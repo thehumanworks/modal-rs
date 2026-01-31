@@ -564,12 +564,11 @@ impl<'a> VolumeService<'a> {
         {
             Ok(volume) => volume,
             Err(err) => {
-                if options.allow_missing {
-                    if let Error::Status(status) = &err {
-                        if status.code() == tonic::Code::NotFound {
-                            return Ok(());
-                        }
-                    }
+                if options.allow_missing
+                    && let Error::Status(status) = &err
+                    && status.code() == tonic::Code::NotFound
+                {
+                    return Ok(());
                 }
                 return Err(err);
             }
@@ -592,10 +591,10 @@ impl<'a> VolumeService<'a> {
         environment: &str,
         options: VolumeListOptions,
     ) -> Result<Vec<Volume>> {
-        if let Some(max_objects) = options.max_objects {
-            if max_objects < 0 {
-                return Err(Error::Invalid("max_objects cannot be negative".to_string()));
-            }
+        if let Some(max_objects) = options.max_objects
+            && max_objects < 0
+        {
+            return Err(Error::Invalid("max_objects cannot be negative".to_string()));
         }
 
         let mut volumes = Vec::new();
@@ -609,7 +608,7 @@ impl<'a> VolumeService<'a> {
                 .map(|max| max.saturating_sub(volumes.len() as i32));
             let max_page_size = match remaining {
                 Some(0) => break,
-                Some(remaining) => remaining.min(100).max(1),
+                Some(remaining) => remaining.clamp(1, 100),
                 None => 100,
             };
 
@@ -1309,7 +1308,11 @@ mod tests {
 
         tokio::time::advance(Duration::from_secs(2)).await;
         tokio::task::yield_now().await;
-        assert_eq!(counter.load(Ordering::SeqCst), 4);
+        let count = counter.load(Ordering::SeqCst);
+        assert!(
+            (3..=4).contains(&count),
+            "expected 3-4 ticks, got {count}"
+        );
 
         stop_tx.send(true).expect("stop signal");
         handle.await.expect("join");

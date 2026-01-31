@@ -4,9 +4,11 @@
 
 use crate::api::sandbox::OpenPortsOneof;
 use crate::api::{
-    PortSpec, PortSpecs, Sandbox as SandboxProto, SandboxCreateRequest, SandboxGetFromNameRequest,
-    SandboxGetTaskIdRequest, SandboxTerminateRequest, SandboxWaitRequest,
-    TaskGetCommandRouterAccessRequest, TunnelType,
+    FileDescriptor, GenericResult, PortSpec, PortSpecs, Sandbox as SandboxProto,
+    SandboxCreateRequest, SandboxGetFromNameRequest, SandboxGetLogsRequest,
+    SandboxGetTaskIdRequest, SandboxListRequest, SandboxTag as SandboxTagProto,
+    SandboxTerminateRequest, SandboxWaitRequest, TaskGetCommandRouterAccessRequest, TaskLogsBatch,
+    TunnelType,
 };
 use crate::app::App;
 use crate::client::ModalClient;
@@ -25,7 +27,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tonic::codegen::InterceptedService;
 use tonic::metadata::MetadataValue;
 use tonic::transport::{Channel, ClientTlsConfig};
-use tonic::{Request, Status};
+use tonic::{Request, Status, Streaming};
 
 const DEFAULT_SANDBOX_TASK_ID_TIMEOUT_SECS: f32 = 55.0;
 
@@ -185,20 +187,15 @@ impl SandboxVolumeMount {
 }
 
 /// Output handling for sandbox exec streams.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SandboxExecOutput {
     /// Stream output back to the client.
+    #[default]
     Pipe,
     /// Discard output.
     DevNull,
     /// Merge stderr into stdout (stderr only).
     Stdout,
-}
-
-impl Default for SandboxExecOutput {
-    fn default() -> Self {
-        SandboxExecOutput::Pipe
-    }
 }
 
 /// Options for executing a command inside a sandbox.
@@ -353,6 +350,173 @@ pub struct SandboxExecResult {
     pub stderr: Option<Vec<u8>>,
 }
 
+/// File descriptor selection for sandbox log streaming.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SandboxLogFileDescriptor {
+    Unspecified,
+    Stdout,
+    Stderr,
+    Info,
+}
+
+impl SandboxLogFileDescriptor {
+    fn to_proto(self) -> FileDescriptor {
+        match self {
+            SandboxLogFileDescriptor::Unspecified => FileDescriptor::Unspecified,
+            SandboxLogFileDescriptor::Stdout => FileDescriptor::Stdout,
+            SandboxLogFileDescriptor::Stderr => FileDescriptor::Stderr,
+            SandboxLogFileDescriptor::Info => FileDescriptor::Info,
+        }
+    }
+
+    fn from_proto(value: FileDescriptor) -> Self {
+        match value {
+            FileDescriptor::Stdout => SandboxLogFileDescriptor::Stdout,
+            FileDescriptor::Stderr => SandboxLogFileDescriptor::Stderr,
+            FileDescriptor::Info => SandboxLogFileDescriptor::Info,
+            FileDescriptor::Unspecified => SandboxLogFileDescriptor::Unspecified,
+        }
+    }
+}
+
+/// Options for reading sandbox logs.
+#[derive(Debug, Clone)]
+pub struct SandboxLogsOptions {
+    /// Which file descriptor to stream.
+    pub file_descriptor: SandboxLogFileDescriptor,
+    /// Timeout in seconds for log polling.
+    pub timeout_secs: f32,
+    /// Resume from a previous entry ID.
+    pub last_entry_id: Option<String>,
+}
+
+impl Default for SandboxLogsOptions {
+    fn default() -> Self {
+        Self {
+            file_descriptor: SandboxLogFileDescriptor::Unspecified,
+            timeout_secs: 2.0,
+            last_entry_id: None,
+        }
+    }
+}
+
+/// Single log line from sandbox logs.
+#[derive(Debug, Clone)]
+pub struct SandboxLogEntry {
+    pub message: String,
+    pub timestamp: f64,
+    pub timestamp_ns: Option<u64>,
+    pub file_descriptor: SandboxLogFileDescriptor,
+}
+
+/// Batch of log entries returned by SandboxGetLogs.
+#[derive(Debug, Clone)]
+pub struct SandboxLogsBatch {
+    pub entries: Vec<SandboxLogEntry>,
+    pub entry_id: Option<String>,
+    pub eof: bool,
+    pub app_done: bool,
+}
+
+/// Streaming logs reader for sandbox logs.
+pub struct SandboxLogsStream {
+    inner: Streaming<TaskLogsBatch>,
+}
+
+impl SandboxLogsStream {
+    pub async fn next_batch(&mut self) -> Result<Option<SandboxLogsBatch>> {
+        let Some(batch) = self.inner.message().await? else {
+            return Ok(None);
+        };
+
+        let entries = batch
+            .items
+            .into_iter()
+            .map(|item| {
+                let file_descriptor = FileDescriptor::try_from(item.file_descriptor)
+                    .map(SandboxLogFileDescriptor::from_proto)
+                    .unwrap_or(SandboxLogFileDescriptor::Unspecified);
+                SandboxLogEntry {
+                    message: item.data,
+                    timestamp: item.timestamp,
+                    timestamp_ns: if item.timestamp_ns == 0 {
+                        None
+                    } else {
+                        Some(item.timestamp_ns)
+                    },
+                    file_descriptor,
+                }
+            })
+            .collect();
+
+        Ok(Some(SandboxLogsBatch {
+            entries,
+            entry_id: if batch.entry_id.is_empty() {
+                None
+            } else {
+                Some(batch.entry_id)
+            },
+            eof: batch.eof,
+            app_done: batch.app_done,
+        }))
+    }
+}
+
+/// Sandbox tag for filtering list requests.
+#[derive(Debug, Clone)]
+pub struct SandboxTag {
+    pub name: String,
+    pub value: String,
+}
+
+impl SandboxTag {
+    fn to_proto(&self) -> SandboxTagProto {
+        SandboxTagProto {
+            tag_name: self.name.clone(),
+            tag_value: self.value.clone(),
+        }
+    }
+}
+
+/// Options for listing sandboxes.
+#[derive(Debug, Clone, Default)]
+pub struct SandboxListOptions {
+    pub app_id: Option<String>,
+    pub environment_name: Option<String>,
+    pub include_finished: bool,
+    pub before_timestamp: Option<f64>,
+    pub tags: Vec<SandboxTag>,
+}
+
+/// Summary info for a sandbox returned by list.
+#[derive(Debug, Clone)]
+pub struct SandboxInfo {
+    pub id: String,
+    pub name: Option<String>,
+    pub created_at: f64,
+    pub task_info: Option<SandboxTaskInfo>,
+    pub app_id: Option<String>,
+    pub image_id: Option<String>,
+    pub timeout_secs: Option<u32>,
+    pub idle_timeout_secs: Option<u32>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SandboxTaskInfo {
+    pub id: String,
+    pub started_at: f64,
+    pub finished_at: f64,
+    pub result: Option<GenericResult>,
+}
+
+/// Result of waiting for a sandbox to finish.
+#[derive(Debug, Clone)]
+pub struct SandboxWaitResult {
+    pub exit_code: i32,
+    pub status: String,
+    pub exception: Option<String>,
+}
+
 /// Represents a running Modal sandbox.
 ///
 /// # Example
@@ -422,6 +586,15 @@ impl Sandbox {
         sandbox_exec_inner(client, self, options).await
     }
 
+    /// Wait for the sandbox to finish.
+    pub async fn wait(
+        &self,
+        client: &mut ModalClient,
+        timeout_secs: Option<f32>,
+    ) -> Result<SandboxWaitResult> {
+        sandbox_wait_inner(client, self, timeout_secs).await
+    }
+
     /// Get the sandbox ID.
     pub fn id(&self) -> &str {
         &self.id
@@ -475,6 +648,29 @@ impl<'a> SandboxService<'a> {
         options: SandboxExecOptions,
     ) -> Result<SandboxExecResult> {
         sandbox_exec_inner(self.client, sandbox, options).await
+    }
+
+    /// List sandboxes for the given options.
+    pub async fn list(&mut self, options: SandboxListOptions) -> Result<Vec<SandboxInfo>> {
+        sandbox_list_inner(self.client, options).await
+    }
+
+    /// Wait for a sandbox to finish.
+    pub async fn wait(
+        &mut self,
+        sandbox: &Sandbox,
+        timeout_secs: Option<f32>,
+    ) -> Result<SandboxWaitResult> {
+        sandbox_wait_inner(self.client, sandbox, timeout_secs).await
+    }
+
+    /// Stream sandbox logs.
+    pub async fn logs(
+        &mut self,
+        sandbox: &Sandbox,
+        options: SandboxLogsOptions,
+    ) -> Result<SandboxLogsStream> {
+        sandbox_logs_inner(self.client, sandbox, options).await
     }
 }
 
@@ -610,6 +806,104 @@ async fn sandbox_from_name_inner(
 
     let sandbox_id = response.into_inner().sandbox_id;
     Ok(Sandbox::new(sandbox_id))
+}
+
+async fn sandbox_list_inner(
+    client: &mut ModalClient,
+    options: SandboxListOptions,
+) -> Result<Vec<SandboxInfo>> {
+    let request = SandboxListRequest {
+        app_id: options.app_id.unwrap_or_default(),
+        before_timestamp: options.before_timestamp.unwrap_or_default(),
+        environment_name: options.environment_name.unwrap_or_default(),
+        include_finished: options.include_finished,
+        tags: options.tags.iter().map(SandboxTag::to_proto).collect(),
+    };
+
+    let response = client.inner_mut().sandbox_list(request).await?.into_inner();
+
+    Ok(response
+        .sandboxes
+        .into_iter()
+        .map(|sandbox| SandboxInfo {
+            id: sandbox.id,
+            name: if sandbox.name.is_empty() {
+                None
+            } else {
+                Some(sandbox.name)
+            },
+            created_at: sandbox.created_at,
+            task_info: sandbox.task_info.map(|info| SandboxTaskInfo {
+                id: info.id,
+                started_at: info.started_at,
+                finished_at: info.finished_at,
+                result: info.result,
+            }),
+            app_id: if sandbox.app_id.is_empty() {
+                None
+            } else {
+                Some(sandbox.app_id)
+            },
+            image_id: if sandbox.image_id.is_empty() {
+                None
+            } else {
+                Some(sandbox.image_id)
+            },
+            timeout_secs: if sandbox.timeout_secs == 0 {
+                None
+            } else {
+                Some(sandbox.timeout_secs)
+            },
+            idle_timeout_secs: sandbox.idle_timeout_secs,
+        })
+        .collect())
+}
+
+async fn sandbox_wait_inner(
+    client: &mut ModalClient,
+    sandbox: &Sandbox,
+    timeout_secs: Option<f32>,
+) -> Result<SandboxWaitResult> {
+    let response = client
+        .inner_mut()
+        .sandbox_wait(SandboxWaitRequest {
+            sandbox_id: sandbox.id().to_string(),
+            timeout: timeout_secs.unwrap_or_default(),
+        })
+        .await;
+
+    let response = match response {
+        Ok(resp) => resp.into_inner(),
+        Err(status) if status.code() == tonic::Code::DeadlineExceeded => {
+            return Err(Error::SandboxTimeout("sandbox wait timed out".to_string()));
+        }
+        Err(status) => return Err(Error::Status(status)),
+    };
+
+    let result = response
+        .result
+        .ok_or_else(|| Error::Remote("sandbox wait result missing".to_string()))?;
+    map_wait_result(result)
+}
+
+async fn sandbox_logs_inner(
+    client: &mut ModalClient,
+    sandbox: &Sandbox,
+    options: SandboxLogsOptions,
+) -> Result<SandboxLogsStream> {
+    let request = SandboxGetLogsRequest {
+        sandbox_id: sandbox.id().to_string(),
+        file_descriptor: options.file_descriptor.to_proto() as i32,
+        timeout: options.timeout_secs,
+        last_entry_id: options.last_entry_id.unwrap_or_default(),
+    };
+
+    let stream = client
+        .inner_mut()
+        .sandbox_get_logs(request)
+        .await?
+        .into_inner();
+    Ok(SandboxLogsStream { inner: stream })
 }
 
 async fn sandbox_exec_inner(
@@ -910,10 +1204,42 @@ fn format_task_result(result: &crate::api::GenericResult) -> String {
     details
 }
 
+fn map_wait_result(result: GenericResult) -> Result<SandboxWaitResult> {
+    let status = result.status();
+    let status_label = format!("{:?}", status);
+    let exception = if result.exception.is_empty() {
+        None
+    } else {
+        Some(result.exception.clone())
+    };
+
+    match status {
+        crate::api::generic_result::GenericStatus::Timeout
+        | crate::api::generic_result::GenericStatus::IdleTimeout => {
+            return Err(Error::SandboxTimeout(format!(
+                "sandbox wait timed out: {}",
+                format_task_result(&result)
+            )));
+        }
+        _ => {}
+    }
+
+    Ok(SandboxWaitResult {
+        exit_code: result.exitcode,
+        status: status_label,
+        exception,
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{SandboxOptions, SandboxVolumeMount, normalize_command_router_url};
+    use super::{
+        SandboxLogFileDescriptor, SandboxOptions, SandboxVolumeMount, map_wait_result,
+        normalize_command_router_url,
+    };
     use crate::api::VolumeFsVersion;
+    use crate::api::{GenericResult, generic_result::GenericStatus};
+    use crate::error::Error;
     use crate::volume::Volume;
 
     #[test]
@@ -954,6 +1280,25 @@ mod tests {
         assert_eq!(options.volume_mounts.len(), 1);
         assert!(options.volume_mounts[0].read_only);
         assert!(options.volume_mounts[0].allow_background_commits);
+    }
+
+    #[test]
+    fn sandbox_log_file_descriptor_roundtrip() {
+        let value = SandboxLogFileDescriptor::Stdout;
+        let proto = value.to_proto();
+        let back = SandboxLogFileDescriptor::from_proto(proto);
+        assert_eq!(value, back);
+    }
+
+    #[test]
+    fn sandbox_wait_timeout_maps_to_error() {
+        let result = GenericResult {
+            status: GenericStatus::Timeout as i32,
+            exception: "timeout".to_string(),
+            ..Default::default()
+        };
+        let err = map_wait_result(result).unwrap_err();
+        assert!(matches!(err, Error::SandboxTimeout(_)));
     }
 }
 

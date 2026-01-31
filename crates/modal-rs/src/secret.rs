@@ -185,12 +185,11 @@ impl<'a> SecretService<'a> {
         {
             Ok(secret) => secret,
             Err(err) => {
-                if options.allow_missing {
-                    if let crate::error::Error::Status(status) = &err {
-                        if status.code() == tonic::Code::NotFound {
-                            return Ok(());
-                        }
-                    }
+                if options.allow_missing
+                    && let crate::error::Error::Status(status) = &err
+                    && status.code() == tonic::Code::NotFound
+                {
+                    return Ok(());
                 }
                 return Err(err);
             }
@@ -212,10 +211,10 @@ impl<'a> SecretService<'a> {
         environment: &str,
         options: SecretListOptions,
     ) -> Result<Vec<SecretInfo>> {
-        if let Some(max_objects) = options.max_objects {
-            if max_objects < 0 {
-                return Err(Error::Invalid("max_objects cannot be negative".to_string()));
-            }
+        if let Some(max_objects) = options.max_objects
+            && max_objects < 0
+        {
+            return Err(Error::Invalid("max_objects cannot be negative".to_string()));
         }
 
         let mut secrets = Vec::new();
@@ -229,7 +228,7 @@ impl<'a> SecretService<'a> {
                 .map(|max| max.saturating_sub(secrets.len() as i32));
             let max_page_size = match remaining {
                 Some(0) => break,
-                Some(remaining) => remaining.min(100).max(1),
+                Some(remaining) => remaining.clamp(1, 100),
                 None => 100,
             };
 
@@ -319,12 +318,10 @@ fn secret_info_from_item(item: &crate::api::SecretListItem) -> SecretInfo {
         .and_then(|meta| meta.creation_info.as_ref())
         .map(|info| info.created_at)
         .filter(|value| *value > 0.0)
-        .or_else(|| {
-            if item.created_at > 0.0 {
-                Some(item.created_at)
-            } else {
-                None
-            }
+        .or(if item.created_at > 0.0 {
+            Some(item.created_at)
+        } else {
+            None
         });
 
     let created_by = item
