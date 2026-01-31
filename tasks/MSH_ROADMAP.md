@@ -17,7 +17,6 @@ Implemented:
 - TUI scaffold: 5 screens + event loop (`msh/src/tui/`)
 
 Known gaps:
-- `msh volume rm` (SDK missing file removal wrapper)
 - `msh dict *` and `msh queue *` (SDK missing Dict/Queue services)
 - Many `modal`-style command groups are still stubs (`msh/src/commands/*` uses `not_implemented`)
 
@@ -38,7 +37,7 @@ Known gaps:
   - Roadmap refs: `DCT-001`, `DCT-002` in `tasks/ROADMAP.md`
   - Unblocks: `msh dict *`
 
-- [ ] MSH-SDK-004 Volumes: implement file removal wrapper(s) in Rust SDK (v1 + v2).
+- [x] MSH-SDK-004 Volumes: implement file removal wrapper(s) in Rust SDK (v1 + v2).
   - Files: `crates/modal-rs/src/volume.rs`
   - Roadmap refs: `VOL-EXTRA-002` in `tasks/ROADMAP.md`
   - Unblocks: `msh volume rm`
@@ -54,7 +53,7 @@ Known gaps:
 - [x] MSH-CLI-003 Implement `msh sandbox wait` (timeout + exit code handling).
   - File: `msh/src/commands/sandbox.rs`
 
-- [ ] MSH-CLI-004 Implement `msh volume rm` (recursive).
+- [x] MSH-CLI-004 Implement `msh volume rm` (recursive).
   - File: `msh/src/commands/volume.rs`
 
 - [ ] MSH-CLI-005 Implement `msh dict *`:

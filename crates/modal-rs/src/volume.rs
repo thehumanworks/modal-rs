@@ -5,6 +5,7 @@
 use crate::api::{
     ListPagination, ObjectCreationType, VolumeCopyFiles2Request, VolumeDeleteRequest,
     VolumeFsVersion, VolumeGetOrCreateRequest, VolumeListRequest, VolumePutFiles2Request,
+    VolumeRemoveFile2Request, VolumeRemoveFileRequest,
 };
 use crate::client::ModalClient;
 use crate::error::{Error, Result};
@@ -296,6 +297,19 @@ impl VolumeDownloadOptions {
 pub struct VolumeCopyOptions {
     /// If true, copy directories recursively.
     pub recursive: bool,
+}
+
+/// Options for removing files from a volume.
+#[derive(Debug, Clone, Default)]
+pub struct VolumeRemoveOptions {
+    pub recursive: bool,
+}
+
+impl VolumeRemoveOptions {
+    /// Enable recursive deletion.
+    pub fn recursive() -> Self {
+        Self { recursive: true }
+    }
 }
 
 impl VolumeCopyOptions {
@@ -892,6 +906,49 @@ impl<'a> VolumeService<'a> {
 
         Ok(())
     }
+
+    /// Remove files from a volume.
+    pub async fn remove(
+        &mut self,
+        volume: &Volume,
+        path: &str,
+        options: VolumeRemoveOptions,
+    ) -> Result<()> {
+        if path.is_empty() {
+            return Err(Error::Invalid(
+                "volume remove path cannot be empty".to_string(),
+            ));
+        }
+
+        match volume.version {
+            Some(VolumeFsVersion::V1) => {
+                self.client
+                    .inner_mut()
+                    .volume_remove_file(VolumeRemoveFileRequest {
+                        volume_id: volume.id().to_string(),
+                        path: path.to_string(),
+                        recursive: options.recursive,
+                    })
+                    .await?;
+            }
+            _ => {
+                let request = VolumeRemoveFile2Request {
+                    volume_id: volume.id().to_string(),
+                    path: path.to_string(),
+                    recursive: options.recursive,
+                };
+                self.client
+                    .inner_mut()
+                    .volume_remove_file2(request)
+                    .await
+                    .map_err(|status| {
+                        map_v2_required_error(&status).unwrap_or_else(|| status.into())
+                    })?;
+            }
+        }
+
+        Ok(())
+    }
 }
 
 fn current_timestamp_secs() -> f64 {
@@ -1309,10 +1366,7 @@ mod tests {
         tokio::time::advance(Duration::from_secs(2)).await;
         tokio::task::yield_now().await;
         let count = counter.load(Ordering::SeqCst);
-        assert!(
-            (3..=4).contains(&count),
-            "expected 3-4 ticks, got {count}"
-        );
+        assert!((3..=4).contains(&count), "expected 3-4 ticks, got {count}");
 
         stop_tx.send(true).expect("stop signal");
         handle.await.expect("join");

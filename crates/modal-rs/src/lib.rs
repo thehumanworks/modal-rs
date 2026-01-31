@@ -89,6 +89,6 @@ pub use secret::{
 };
 pub use volume::{
     Volume, VolumeCopyOptions, VolumeCreateOptions, VolumeDeleteOptions, VolumeDownloadOptions,
-    VolumeDownloadStream, VolumeFromNameOptions, VolumeListOptions, VolumeService,
-    VolumeUploadFile, VolumeUploadOptions,
+    VolumeDownloadStream, VolumeFromNameOptions, VolumeListOptions, VolumeRemoveOptions,
+    VolumeService, VolumeUploadFile, VolumeUploadOptions,
 };

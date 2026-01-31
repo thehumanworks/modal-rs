@@ -29,8 +29,7 @@ can stay focused on what remains.
 
 - [~] MSH-STORAGE
   - [x] `secret list/create/delete` (`msh/src/commands/secret.rs`)
-  - [x] `volume list/create/delete/get/put/cp` (`msh/src/commands/volume.rs`)
-  - [ ] `volume rm` (needs Rust SDK wrapper for `VolumeRemoveFile{,2}`)
+  - [x] `volume list/create/delete/get/put/cp/rm` (`msh/src/commands/volume.rs`)
   - [ ] `dict *` (needs Rust SDK Dict service)
   - [ ] `queue *` (needs Rust SDK Queue service)
 
@@ -46,3 +45,5 @@ can stay focused on what remains.
 
 - [x] MSH-SDK-001 Sandboxes list/wait/logs implemented in `crates/modal-rs/src/sandbox.rs`.
 - [x] MSH-CLI-001/002/003 sandbox list/logs/wait wired in `msh/src/commands/sandbox.rs`.
+- [x] MSH-SDK-004 Volume file removal implemented in `crates/modal-rs/src/volume.rs`.
+- [x] MSH-CLI-004 `msh volume rm` wired in `msh/src/commands/volume.rs`.

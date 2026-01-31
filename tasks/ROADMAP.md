@@ -186,7 +186,7 @@ Implemented already (not exhaustive):
   - Upload via `VolumePutFiles2` + HTTP PUT; download via `VolumeGetFile2` URLs; copy via `VolumeCopyFiles2`.
   - Fail fast on v1 volumes with clear guidance. [ref: R-PY-NOTES]
 
-- [ ] VOL-EXTRA-002 Volume file removal (v1 + v2). Files: `crates/modal-rs/src/volume.rs`. DoD:
+- [x] VOL-EXTRA-002 Volume file removal (v1 + v2). Files: `crates/modal-rs/src/volume.rs`. DoD:
   - Add a `remove_file` API that calls `VolumeRemoveFile` / `VolumeRemoveFile2` based on volume version.
   - Support `recursive` deletes.
   - Map NotFound-style cases into a typed error when possible. [ref: R-VOLUMES-PARITY], [ref: R-ERRORS-PARITY], [ref: R-DOC-VOLUMES]

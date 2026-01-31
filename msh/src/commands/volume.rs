@@ -5,8 +5,8 @@ use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
 use modal_rs::{
     ModalClient, VolumeCopyOptions, VolumeCreateOptions, VolumeDeleteOptions,
-    VolumeDownloadOptions, VolumeFromNameOptions, VolumeListOptions, VolumeUploadFile,
-    VolumeUploadOptions,
+    VolumeDownloadOptions, VolumeFromNameOptions, VolumeListOptions, VolumeRemoveOptions,
+    VolumeUploadFile, VolumeUploadOptions,
 };
 use walkdir::WalkDir;
 
@@ -331,12 +331,31 @@ fn collect_upload_files(root: &Path, base_remote: &str) -> Result<Vec<VolumeUplo
 }
 
 async fn rm(
-    _env: Option<String>,
-    _volume_name: &str,
-    _remote_path: &str,
-    _recursive: bool,
+    env: Option<String>,
+    volume_name: &str,
+    remote_path: &str,
+    recursive: bool,
 ) -> Result<()> {
-    bail!("volume rm: not yet implemented (SDK does not expose file removal)")
+    let mut client = ModalClient::connect().await?;
+    let environment = env_name(&client, env)?;
+
+    let volume = client
+        .volumes()
+        .from_name(volume_name, &environment, VolumeFromNameOptions::default())
+        .await?;
+
+    let options = if recursive {
+        VolumeRemoveOptions::recursive()
+    } else {
+        VolumeRemoveOptions::default()
+    };
+
+    client
+        .volumes()
+        .remove(&volume, remote_path, options)
+        .await?;
+    println!("Removed '{}' from volume '{}'", remote_path, volume_name);
+    Ok(())
 }
 
 async fn cp(
