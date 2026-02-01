@@ -52,6 +52,9 @@ msh sandbox ssh "$sb_id"
 # Or create with --ssh to open port 22 and print the SSH command.
 # (Sandbox ID is still printed to stdout; SSH info prints to stderr.)
 sb_id=$(msh sandbox create my-sandbox --ssh)
+#
+# If you pass --local-secret KEY, the SSH command will include:
+#   -o SendEnv=KEY
 
 # Tail sandbox logs
 msh sandbox logs "$sb_id" --follow

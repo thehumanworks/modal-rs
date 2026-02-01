@@ -316,26 +316,32 @@ async fn create(params: CreateParams) -> Result<()> {
     println!("{}", sandbox.id());
 
     if ssh {
-        let mut keys: Vec<String> = modal_rs::DEFAULT_SSH_SECRET_KEYS
-            .iter()
-            .map(|key| (*key).to_string())
-            .collect();
+        let mut keys = Vec::new();
         for key in &local_secrets {
             if !keys.iter().any(|existing| existing == key) {
                 keys.push(key.clone());
             }
         }
-        let options = SandboxSshOptions::default().with_secret_keys(keys);
+        let options = SandboxSshOptions::default().with_secret_keys(keys.clone());
         let info = client
             .sandboxes()
             .start_ssh_tunnel(&sandbox, options)
             .await?;
         eprintln!("Host: {}", info.host);
         eprintln!("Port: {}", info.port);
-        eprintln!(
-            "Command: ssh -o StrictHostKeyChecking=accept-new root@{} -p {}",
-            info.host, info.port
-        );
+        if keys.is_empty() {
+            eprintln!(
+                "Command: ssh -o StrictHostKeyChecking=accept-new root@{} -p {}",
+                info.host, info.port
+            );
+        } else {
+            eprintln!(
+                "Command: ssh -o StrictHostKeyChecking=accept-new -o SendEnv={} root@{} -p {}",
+                keys.join(","),
+                info.host,
+                info.port
+            );
+        }
     }
     Ok(())
 }
@@ -522,8 +528,14 @@ async fn ssh(
         .with_timeout(timeout)
         .with_tunnel_timeout(tunnel_timeout)
         .with_retries(retries);
-    if !secret_key.is_empty() {
-        options = options.with_secret_keys(secret_key);
+    let mut keys = Vec::new();
+    for key in &secret_key {
+        if !keys.iter().any(|existing| existing == key) {
+            keys.push(key.clone());
+        }
+    }
+    if !keys.is_empty() {
+        options = options.with_secret_keys(keys.clone());
     }
 
     let info = client
@@ -532,10 +544,19 @@ async fn ssh(
         .await?;
     println!("Host: {}", info.host);
     println!("Port: {}", info.port);
-    println!(
-        "Command: ssh -o StrictHostKeyChecking=accept-new root@{} -p {}",
-        info.host, info.port
-    );
+    if keys.is_empty() {
+        println!(
+            "Command: ssh -o StrictHostKeyChecking=accept-new root@{} -p {}",
+            info.host, info.port
+        );
+    } else {
+        println!(
+            "Command: ssh -o StrictHostKeyChecking=accept-new -o SendEnv={} root@{} -p {}",
+            keys.join(","),
+            info.host,
+            info.port
+        );
+    }
     Ok(())
 }
 

@@ -41,15 +41,6 @@ const DEFAULT_SSH_RETRY_BACKOFF_SECONDS: f32 = 0.5;
 const DEFAULT_SSH_MAX_BACKOFF_SECONDS: f32 = 4.0;
 const SSH_PORT: u32 = 22;
 
-/// Default environment keys exported into SSH sessions.
-pub const DEFAULT_SSH_SECRET_KEYS: &[&str] = &[
-    "GITHUB_TOKEN",
-    "ANTHROPIC_BASE_URL",
-    "ANTHROPIC_CUSTOM_HEADERS",
-    "CLAUDE_CODE_OAUTH_TOKEN",
-    "CURSOR_API_KEY",
-];
-
 /// Options for creating a sandbox.
 #[derive(Debug, Clone)]
 pub struct SandboxOptions {
@@ -260,10 +251,7 @@ pub struct SandboxSshOptions {
 impl Default for SandboxSshOptions {
     fn default() -> Self {
         Self {
-            secret_keys: DEFAULT_SSH_SECRET_KEYS
-                .iter()
-                .map(|key| (*key).to_string())
-                .collect(),
+            secret_keys: Vec::new(),
             timeout_secs: DEFAULT_SSH_START_TIMEOUT_SECS,
             tunnel_timeout_secs: DEFAULT_SSH_TUNNEL_TIMEOUT_SECS,
             max_retries: DEFAULT_SSH_TUNNEL_RETRIES,
@@ -1965,6 +1953,11 @@ for key in {keys}; do\n\
     fi\n\
 done\n\n"
         ));
+        script.push_str(&format!(
+            "cat > /etc/ssh/sshd_config.d/modal_env.conf << 'SSHD_ENV_EOF'\n\
+AcceptEnv {keys}\n\
+SSHD_ENV_EOF\n\n"
+        ));
     }
 
     script.push_str(
@@ -2046,6 +2039,7 @@ mod tests {
     fn build_sshd_start_script_includes_secret_keys() {
         let script = build_sshd_start_script(&vec!["FOO".to_string(), "BAR".to_string()]);
         assert!(script.contains("for key in FOO BAR"));
+        assert!(script.contains("AcceptEnv FOO BAR"));
         assert!(script.contains("export IS_SANDBOX=1"));
         assert!(script.contains("/usr/sbin/sshd"));
     }
