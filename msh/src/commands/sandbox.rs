@@ -10,6 +10,10 @@ use tokio::time::{Duration, sleep};
 
 use crate::commands::{env_name, helpers::collect_upload_files};
 
+pub(crate) fn default_put_concurrency() -> usize {
+    std::cmp::max(num_cpus::get(), 32)
+}
+
 #[derive(Args)]
 pub struct SandboxArgs {
     #[command(subcommand)]
@@ -56,8 +60,19 @@ pub enum SandboxCommands {
         idle_timeout: Option<u32>,
         #[arg(long, help = "Upload current directory to volume")]
         upload_cwd: bool,
-        #[arg(long, default_value = "8", help = "Parallel upload concurrency")]
+        #[arg(
+            long,
+            default_value_t = default_put_concurrency(),
+            help = "Parallel upload concurrency"
+        )]
         put_concurrency: usize,
+    },
+    /// Get a sandbox ID from its name
+    Id {
+        #[arg(help = "Sandbox name")]
+        sandbox_name: String,
+        #[arg(long, help = "App name")]
+        app: String,
     },
     /// List sandboxes
     List {
@@ -69,7 +84,20 @@ pub enum SandboxCommands {
     /// Terminate a sandbox
     Terminate {
         #[arg(help = "Sandbox ID")]
-        sandbox_id: String,
+        sandbox_id: Option<String>,
+        #[arg(
+            long,
+            help = "App name (required with --name)",
+            requires = "sandbox_name"
+        )]
+        app: Option<String>,
+        #[arg(
+            long = "name",
+            help = "Sandbox name (requires --app)",
+            requires = "app",
+            conflicts_with = "sandbox_id"
+        )]
+        sandbox_name: Option<String>,
     },
     /// Execute a command in a sandbox
     Exec {
@@ -148,8 +176,13 @@ pub async fn run(args: SandboxArgs, env: Option<String>) -> Result<()> {
             })
             .await
         }
+        SandboxCommands::Id { sandbox_name, app } => id(env, sandbox_name, app).await,
         SandboxCommands::List { app, json } => list(env, app, json).await,
-        SandboxCommands::Terminate { sandbox_id } => terminate(env, &sandbox_id).await,
+        SandboxCommands::Terminate {
+            sandbox_id,
+            app,
+            sandbox_name,
+        } => terminate(env, app, sandbox_id, sandbox_name).await,
         SandboxCommands::Exec {
             sandbox_id,
             command,
@@ -381,6 +414,17 @@ async fn create(params: CreateParams) -> Result<()> {
     Ok(())
 }
 
+async fn id(env: Option<String>, sandbox_name: String, app: String) -> Result<()> {
+    let mut client = ModalClient::connect().await?;
+    let environment = env_name(&mut client, env).await?;
+    let sandbox = client
+        .sandboxes()
+        .from_name(&app, &sandbox_name, Some(&environment))
+        .await?;
+    println!("{}", sandbox.id());
+    Ok(())
+}
+
 async fn list(env: Option<String>, app: Option<String>, json: bool) -> Result<()> {
     let mut client = ModalClient::connect().await?;
     let environment = env_name(&mut client, env).await?;
@@ -435,11 +479,33 @@ async fn list(env: Option<String>, app: Option<String>, json: bool) -> Result<()
     Ok(())
 }
 
-async fn terminate(_env: Option<String>, sandbox_id: &str) -> Result<()> {
+async fn terminate(
+    env: Option<String>,
+    app_name: Option<String>,
+    sandbox_id: Option<String>,
+    sandbox_name: Option<String>,
+) -> Result<()> {
+    if sandbox_id.is_none() && sandbox_name.is_none() {
+        bail!("Either sandbox ID or --name must be provided");
+    }
+
     let mut client = ModalClient::connect().await?;
-    let sandbox = client.sandboxes().from_id(sandbox_id).await?;
+    if let Some(sandbox_id) = &sandbox_id {
+        let sandbox = client.sandboxes().from_id(sandbox_id).await?;
+        client.sandboxes().terminate(&sandbox).await?;
+        println!("Terminated sandbox {}", sandbox_id);
+        return Ok(());
+    }
+
+    let app_name = app_name.expect("app required when sandbox name is provided");
+    let sandbox_name = sandbox_name.expect("sandbox name required");
+    let environment = env_name(&mut client, env).await?;
+    let sandbox = client
+        .sandboxes()
+        .from_name(&app_name, &sandbox_name, Some(&environment))
+        .await?;
     client.sandboxes().terminate(&sandbox).await?;
-    println!("Terminated sandbox {}", sandbox_id);
+    println!("Terminated sandbox {} in app {}", sandbox_name, app_name);
     Ok(())
 }
 

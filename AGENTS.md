@@ -87,6 +87,7 @@ and adding follow-up tasks when necessary.
 - msh `secret update`/`upsert` uses `SecretService::upsert` to overwrite or create named secrets.
 - msh `image build` parses a local Dockerfile (single `FROM`) or uses `--from` plus `--command` to build via `Image::dockerfile_commands`.
 - msh `sandbox create` allows no name and supports `--port` (encrypted), `--port-plain` (unencrypted), and `--idle-timeout`.
+- msh `sandbox create` defaults `--put-concurrency` to `max(num_cpus, 32)`.
 - msh `volume get --recursive` mirrors a volume directory locally using `VolumeService::list_files`.
 - `modal shell` (CLI parity) runs an interactive command in a container; it can attach to a running Container ID or Sandbox ID and uses a PTY-style streamed exec rather than SSH.
 - Task command router currently exposes PTY start but no resize RPC; `msh shell` sets PTY size once.

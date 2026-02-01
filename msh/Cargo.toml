@@ -17,6 +17,7 @@ tokio-stream.workspace = true
 tonic.workspace = true
 ignore = "0.4"
 path-slash = "0.2"
+num_cpus = "1.16"
 
 [[bin]]
 name = "msh"

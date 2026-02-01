@@ -8,6 +8,7 @@ mod tests {
     use clap::Parser;
 
     use crate::cli::{Cli, Commands};
+    use crate::commands::sandbox::default_put_concurrency;
     use crate::commands::{
         config::ConfigCommands, dict::DictCommands, image::ImageCommands, profile::ProfileCommands,
         queue::QueueCommands, sandbox::SandboxCommands, secret::SecretCommands, shell::ShellArgs,
@@ -454,7 +455,7 @@ mod tests {
                     assert_eq!(timeout, 300);
                     assert!(idle_timeout.is_none());
                     assert!(!upload_cwd);
-                    assert_eq!(put_concurrency, 8);
+                    assert_eq!(put_concurrency, default_put_concurrency());
                 }
                 _ => panic!("expected SandboxCommands::Create"),
             },
@@ -694,8 +695,42 @@ mod tests {
         let cli = Cli::parse_from(["msh", "sandbox", "terminate", "sb-123456"]);
         match cli.command {
             Commands::Sandbox(args) => match args.command {
-                SandboxCommands::Terminate { sandbox_id } => {
-                    assert_eq!(sandbox_id, "sb-123456");
+                SandboxCommands::Terminate {
+                    sandbox_id,
+                    app,
+                    sandbox_name,
+                } => {
+                    assert_eq!(sandbox_id, Some("sb-123456".to_string()));
+                    assert_eq!(app, None);
+                    assert_eq!(sandbox_name, None);
+                }
+                _ => panic!("expected SandboxCommands::Terminate"),
+            },
+            _ => panic!("expected Commands::Sandbox"),
+        }
+    }
+
+    #[test]
+    fn parse_sandbox_terminate_by_name() {
+        let cli = Cli::parse_from([
+            "msh",
+            "sandbox",
+            "terminate",
+            "--name",
+            "my-sandbox",
+            "--app",
+            "my-app",
+        ]);
+        match cli.command {
+            Commands::Sandbox(args) => match args.command {
+                SandboxCommands::Terminate {
+                    sandbox_id,
+                    app,
+                    sandbox_name,
+                } => {
+                    assert!(sandbox_id.is_none());
+                    assert_eq!(app.as_deref(), Some("my-app"));
+                    assert_eq!(sandbox_name.as_deref(), Some("my-sandbox"));
                 }
                 _ => panic!("expected SandboxCommands::Terminate"),
             },
@@ -726,6 +761,21 @@ mod tests {
                     assert!(!pty);
                 }
                 _ => panic!("expected SandboxCommands::Exec"),
+            },
+            _ => panic!("expected Commands::Sandbox"),
+        }
+    }
+
+    #[test]
+    fn parse_sandbox_id() {
+        let cli = Cli::parse_from(["msh", "sandbox", "id", "my-sandbox", "--app", "my-app"]);
+        match cli.command {
+            Commands::Sandbox(args) => match args.command {
+                SandboxCommands::Id { sandbox_name, app } => {
+                    assert_eq!(sandbox_name, "my-sandbox");
+                    assert_eq!(app, "my-app");
+                }
+                _ => panic!("expected SandboxCommands::Id"),
             },
             _ => panic!("expected Commands::Sandbox"),
         }
