@@ -5,10 +5,10 @@ use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Paragraph, Tabs},
+    widgets::{Block, Borders, Paragraph, Row, Table, TableState, Tabs},
 };
 
-use super::app::{App, Screen};
+use super::app::{App, InputMode, Screen};
 
 pub fn render(app: &App, frame: &mut Frame) {
     let chunks = Layout::vertical([
@@ -56,26 +56,37 @@ fn render_header(app: &App, frame: &mut Frame, area: Rect) {
 }
 
 fn render_body(app: &App, frame: &mut Frame, area: Rect) {
-    let content = match app.screen {
-        Screen::Dashboard => render_dashboard(),
-        Screen::Sandboxes => render_sandboxes_placeholder(),
-        Screen::Volumes => render_volumes_placeholder(),
-        Screen::Logs => render_logs_placeholder(),
-        Screen::Help => render_help(),
-    };
-
-    frame.render_widget(content, area);
+    match app.screen {
+        Screen::Dashboard => frame.render_widget(render_dashboard(), area),
+        Screen::Sandboxes => render_sandboxes(app, frame, area),
+        Screen::Volumes => render_volumes(app, frame, area),
+        Screen::Logs => frame.render_widget(render_logs_placeholder(), area),
+        Screen::Help => frame.render_widget(render_help(), area),
+    }
 }
 
 fn render_footer(app: &App, frame: &mut Frame, area: Rect) {
-    let status = app.status_message.as_deref().unwrap_or("");
-    let hints = if status.is_empty() {
-        "1-4: switch tabs | q: quit | ?: help"
+    let footer = if let Some(input) = &app.input {
+        let prompt = match input {
+            InputMode::Confirm { prompt, .. } => prompt.clone(),
+            InputMode::Text { prompt, buffer, .. } => format!("{prompt} {buffer}_"),
+        };
+        Paragraph::new(prompt).style(Style::default().fg(Color::Yellow))
     } else {
-        status
+        let hints = match app.screen {
+            Screen::Dashboard => "1-4: switch tabs | q: quit | ?: help",
+            Screen::Sandboxes => "r: refresh | j/k: move | enter: shell | q: quit",
+            Screen::Volumes => "r: refresh | j/k: move | g: download | x: delete | q: quit",
+            Screen::Logs => "q: quit | ?: help",
+            Screen::Help => "q: close help",
+        };
+        let status = app.status_message.as_deref();
+        let text = match status {
+            Some(msg) if !msg.is_empty() => format!("{hints} | {msg}"),
+            _ => hints.to_string(),
+        };
+        Paragraph::new(text).style(Style::default().fg(Color::DarkGray))
     };
-
-    let footer = Paragraph::new(hints).style(Style::default().fg(Color::DarkGray));
 
     frame.render_widget(footer, area);
 }
@@ -103,14 +114,96 @@ fn render_dashboard() -> Paragraph<'static> {
     Paragraph::new(text).block(Block::default().borders(Borders::ALL).title("Dashboard"))
 }
 
-fn render_sandboxes_placeholder() -> Paragraph<'static> {
-    Paragraph::new("  Sandboxes list will appear here.\n\n  (Not yet implemented)")
-        .block(Block::default().borders(Borders::ALL).title("Sandboxes"))
+fn render_sandboxes(app: &App, frame: &mut Frame, area: Rect) {
+    if app.sandboxes_loading {
+        let block = Block::default().borders(Borders::ALL).title("Sandboxes");
+        frame.render_widget(Paragraph::new("  Loading sandboxes...").block(block), area);
+        return;
+    }
+
+    if app.sandboxes.is_empty() {
+        let block = Block::default().borders(Borders::ALL).title("Sandboxes");
+        frame.render_widget(
+            Paragraph::new("  No sandboxes found. Press r to refresh.").block(block),
+            area,
+        );
+        return;
+    }
+
+    let rows = app
+        .sandboxes
+        .iter()
+        .map(|row| Row::new(vec![row.name.clone(), row.id.clone()]));
+
+    let mut state = TableState::default();
+    state.select(app.sandboxes_selected);
+
+    let table = Table::new(
+        rows,
+        [Constraint::Percentage(40), Constraint::Percentage(60)],
+    )
+    .header(
+        Row::new(vec!["Name", "ID"]).style(
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        ),
+    )
+    .block(Block::default().borders(Borders::ALL).title("Sandboxes"))
+    .highlight_style(
+        Style::default()
+            .bg(Color::DarkGray)
+            .add_modifier(Modifier::BOLD),
+    )
+    .column_spacing(2);
+
+    frame.render_stateful_widget(table, area, &mut state);
 }
 
-fn render_volumes_placeholder() -> Paragraph<'static> {
-    Paragraph::new("  Volumes list will appear here.\n\n  (Not yet implemented)")
-        .block(Block::default().borders(Borders::ALL).title("Volumes"))
+fn render_volumes(app: &App, frame: &mut Frame, area: Rect) {
+    if app.volumes_loading {
+        let block = Block::default().borders(Borders::ALL).title("Volumes");
+        frame.render_widget(Paragraph::new("  Loading volumes...").block(block), area);
+        return;
+    }
+
+    if app.volumes.is_empty() {
+        let block = Block::default().borders(Borders::ALL).title("Volumes");
+        frame.render_widget(
+            Paragraph::new("  No volumes found. Press r to refresh.").block(block),
+            area,
+        );
+        return;
+    }
+
+    let rows = app
+        .volumes
+        .iter()
+        .map(|row| Row::new(vec![row.name.clone(), row.id.clone()]));
+
+    let mut state = TableState::default();
+    state.select(app.volumes_selected);
+
+    let table = Table::new(
+        rows,
+        [Constraint::Percentage(40), Constraint::Percentage(60)],
+    )
+    .header(
+        Row::new(vec!["Name", "ID"]).style(
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        ),
+    )
+    .block(Block::default().borders(Borders::ALL).title("Volumes"))
+    .highlight_style(
+        Style::default()
+            .bg(Color::DarkGray)
+            .add_modifier(Modifier::BOLD),
+    )
+    .column_spacing(2);
+
+    frame.render_stateful_widget(table, area, &mut state);
 }
 
 fn render_logs_placeholder() -> Paragraph<'static> {
@@ -131,6 +224,17 @@ fn render_help() -> Paragraph<'static> {
         Line::from("    2, s     Sandboxes"),
         Line::from("    3, v     Volumes"),
         Line::from("    4, l     Logs"),
+        Line::from(""),
+        Line::from("  Sandboxes:"),
+        Line::from("    r        Refresh list"),
+        Line::from("    j/k      Move selection"),
+        Line::from("    Enter    Open shell"),
+        Line::from(""),
+        Line::from("  Volumes:"),
+        Line::from("    r        Refresh list"),
+        Line::from("    j/k      Move selection"),
+        Line::from("    g        Download file"),
+        Line::from("    x        Delete volume"),
         Line::from(""),
         Line::from("  General:"),
         Line::from("    ?        Show this help"),
