@@ -4,7 +4,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use path_slash::{PathBufExt, PathExt};
 use std::path::{Path, PathBuf};
 
-const VOLUME_PREVIEW_LIMIT: usize = 256 * 1024;
+pub const VOLUME_PREVIEW_LIMIT: usize = 256 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct SandboxRow {
@@ -50,6 +50,13 @@ pub enum VolumeFileContent {
     Binary,
     TooLarge { size: u64, limit: usize },
     Error(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyOutcome {
+    Copied,
+    Binary,
+    TooLarge,
 }
 
 #[derive(Debug, Clone)]
@@ -146,6 +153,9 @@ pub enum BackendEvent {
         path: String,
         result: Result<Vec<u8>, String>,
     },
+    VolumeFileCopied(Result<CopyOutcome, String>),
+    VolumeFileDownloaded(Result<String, String>),
+    VolumeDirectoryDownloaded(Result<String, String>),
 }
 
 #[derive(Debug)]
@@ -168,6 +178,20 @@ pub enum AppCommand {
         volume_id: String,
         path: String,
     },
+    CopyVolumeFile {
+        volume_id: String,
+        path: String,
+    },
+    DownloadVolumeFile {
+        volume_id: String,
+        path: String,
+        local_destination: Option<String>,
+    },
+    DownloadVolumeDirectory {
+        volume_id: String,
+        path: String,
+        local_destination: Option<String>,
+    },
 }
 
 #[derive(Debug)]
@@ -182,7 +206,14 @@ pub enum ConfirmKind {
 
 #[derive(Debug, Clone)]
 pub enum TextKind {
-    DownloadVolume { name: String },
+    DownloadVolume {
+        name: String,
+    },
+    DownloadVolumeEntry {
+        volume_id: String,
+        path: String,
+        entry_type: VolumeEntryKind,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -297,7 +328,12 @@ impl App {
             KeyCode::Char('?') => {
                 self.screen = Screen::Help;
             }
-            KeyCode::Char('1') | KeyCode::Char('d') => {
+            KeyCode::Char('1') => {
+                self.screen = Screen::Dashboard;
+            }
+            KeyCode::Char('d')
+                if self.screen != Screen::Volumes || self.volume_browser.is_none() =>
+            {
                 self.screen = Screen::Dashboard;
             }
             KeyCode::Char('2') | KeyCode::Char('s') => {
@@ -451,6 +487,29 @@ impl App {
                 viewer.line_count = line_count.max(1);
                 viewer.scroll = 0;
             }
+            BackendEvent::VolumeFileCopied(result) => match result {
+                Ok(CopyOutcome::Copied) => {
+                    self.status_message = Some("Copied to clipboard".to_string());
+                }
+                Ok(CopyOutcome::Binary) => {
+                    self.status_message = Some("Binary content not copied".to_string());
+                }
+                Ok(CopyOutcome::TooLarge) => {
+                    self.status_message = Some("File too large to copy".to_string());
+                }
+                Err(err) => {
+                    self.status_message = Some(err);
+                }
+            },
+            BackendEvent::VolumeFileDownloaded(result)
+            | BackendEvent::VolumeDirectoryDownloaded(result) => match result {
+                Ok(dest) => {
+                    self.status_message = Some(format!("Downloaded to '{}'", dest));
+                }
+                Err(err) => {
+                    self.status_message = Some(err);
+                }
+            },
         }
     }
 
@@ -550,58 +609,100 @@ impl App {
 
         let mut command = None;
         let mut open_entry = None;
+        let mut next_input = None;
+        let mut status_message = None;
 
-        let Some(browser) = self.volume_browser.as_mut() else {
-            return;
-        };
-        match key.code {
-            KeyCode::Left | KeyCode::Backspace => {
-                if browser.path_stack.len() > 1 {
-                    browser.path_stack.pop();
+        {
+            let Some(browser) = self.volume_browser.as_mut() else {
+                return;
+            };
+            match key.code {
+                KeyCode::Left | KeyCode::Backspace => {
+                    if browser.path_stack.len() > 1 {
+                        browser.path_stack.pop();
+                        let path = browser.current_path_slash();
+                        let volume_id = browser.volume_id.clone();
+                        browser.loading = true;
+                        browser.viewer = None;
+                        browser.entries.clear();
+                        browser.selected = None;
+                        command = Some(AppCommand::ListVolumeFiles { volume_id, path });
+                    }
+                }
+                KeyCode::Char('r') => {
                     let path = browser.current_path_slash();
                     let volume_id = browser.volume_id.clone();
                     browser.loading = true;
-                    browser.viewer = None;
-                    browser.entries.clear();
-                    browser.selected = None;
                     command = Some(AppCommand::ListVolumeFiles { volume_id, path });
                 }
-            }
-            KeyCode::Char('r') => {
-                let path = browser.current_path_slash();
-                let volume_id = browser.volume_id.clone();
-                browser.loading = true;
-                command = Some(AppCommand::ListVolumeFiles { volume_id, path });
-            }
-            KeyCode::Down | KeyCode::Char('j') => {
-                browser.selected = select_next(browser.selected, browser.entries.len());
-            }
-            KeyCode::Up | KeyCode::Char('k') => {
-                browser.selected = select_prev(browser.selected, browser.entries.len());
-            }
-            KeyCode::Enter => {
-                let Some(entry) = browser.selected_entry().cloned() else {
-                    return;
-                };
-
-                if entry.is_dir() {
-                    let next_path = entry.path.clone();
-                    let next_path_slash = entry.path_slash.clone();
-                    let volume_id = browser.volume_id.clone();
-                    browser.path_stack.push(next_path.clone());
-                    browser.loading = true;
-                    browser.viewer = None;
-                    browser.entries.clear();
-                    browser.selected = None;
-                    command = Some(AppCommand::ListVolumeFiles {
-                        volume_id,
-                        path: next_path_slash,
-                    });
-                } else {
-                    open_entry = Some(entry);
+                KeyCode::Down | KeyCode::Char('j') => {
+                    browser.selected = select_next(browser.selected, browser.entries.len());
                 }
+                KeyCode::Up | KeyCode::Char('k') => {
+                    browser.selected = select_prev(browser.selected, browser.entries.len());
+                }
+                KeyCode::Char('c') => {
+                    if let Some(entry) = browser.selected_entry().cloned() {
+                        if entry.is_dir() {
+                            // No-op for directories.
+                        } else if entry.size > VOLUME_PREVIEW_LIMIT as u64 {
+                            status_message = Some("File too large to copy".to_string());
+                        } else {
+                            let volume_id = browser.volume_id.clone();
+                            command = Some(AppCommand::CopyVolumeFile {
+                                volume_id,
+                                path: entry.path_slash,
+                            });
+                        }
+                    }
+                }
+                KeyCode::Char('d') => {
+                    if let Some(entry) = browser.selected_entry().cloned() {
+                        let entry_type = entry.entry_type;
+                        let kind = TextKind::DownloadVolumeEntry {
+                            volume_id: browser.volume_id.clone(),
+                            path: entry.path_slash,
+                            entry_type,
+                        };
+                        next_input = Some(InputMode::Text {
+                            prompt: text_prompt(&kind),
+                            buffer: String::new(),
+                            kind,
+                        });
+                    }
+                }
+                KeyCode::Enter => {
+                    let Some(entry) = browser.selected_entry().cloned() else {
+                        return;
+                    };
+
+                    if entry.is_dir() {
+                        let next_path = entry.path.clone();
+                        let next_path_slash = entry.path_slash.clone();
+                        let volume_id = browser.volume_id.clone();
+                        browser.path_stack.push(next_path.clone());
+                        browser.loading = true;
+                        browser.viewer = None;
+                        browser.entries.clear();
+                        browser.selected = None;
+                        command = Some(AppCommand::ListVolumeFiles {
+                            volume_id,
+                            path: next_path_slash,
+                        });
+                    } else {
+                        open_entry = Some(entry);
+                    }
+                }
+                _ => {}
             }
-            _ => {}
+        }
+
+        if let Some(input) = next_input {
+            self.input = Some(input);
+        }
+
+        if let Some(message) = status_message {
+            self.status_message = Some(message);
         }
 
         if let Some(entry) = open_entry {
@@ -620,25 +721,69 @@ impl App {
         }
 
         let viewport_height = self.volume_viewport_height();
-        let Some(browser) = self.volume_browser.as_mut() else {
-            return;
-        };
-        let Some(viewer) = browser.viewer.as_mut() else {
-            return;
-        };
+        let mut command = None;
+        let mut next_input = None;
+        let mut status_message = None;
 
-        match key.code {
-            KeyCode::Left | KeyCode::Backspace => {
-                browser.viewer = None;
+        {
+            let Some(browser) = self.volume_browser.as_mut() else {
+                return;
+            };
+            let Some(viewer) = browser.viewer.as_mut() else {
+                return;
+            };
+
+            match key.code {
+                KeyCode::Left | KeyCode::Backspace => {
+                    browser.viewer = None;
+                }
+                KeyCode::Down | KeyCode::Char('j') => {
+                    let max_scroll = viewer.max_scroll(viewport_height);
+                    viewer.scroll = viewer.scroll.saturating_add(1).min(max_scroll);
+                }
+                KeyCode::Up | KeyCode::Char('k') => {
+                    viewer.scroll = viewer.scroll.saturating_sub(1);
+                }
+                KeyCode::Char('c') => match viewer.content {
+                    VolumeFileContent::TooLarge { .. } => {
+                        status_message = Some("File too large to copy".to_string());
+                    }
+                    VolumeFileContent::Binary => {
+                        status_message = Some("Binary content not copied".to_string());
+                    }
+                    _ => {
+                        command = Some(AppCommand::CopyVolumeFile {
+                            volume_id: browser.volume_id.clone(),
+                            path: viewer.path.clone(),
+                        });
+                    }
+                },
+                KeyCode::Char('d') => {
+                    let kind = TextKind::DownloadVolumeEntry {
+                        volume_id: browser.volume_id.clone(),
+                        path: viewer.path.clone(),
+                        entry_type: VolumeEntryKind::File,
+                    };
+                    next_input = Some(InputMode::Text {
+                        prompt: text_prompt(&kind),
+                        buffer: String::new(),
+                        kind,
+                    });
+                }
+                _ => {}
             }
-            KeyCode::Down | KeyCode::Char('j') => {
-                let max_scroll = viewer.max_scroll(viewport_height);
-                viewer.scroll = viewer.scroll.saturating_add(1).min(max_scroll);
-            }
-            KeyCode::Up | KeyCode::Char('k') => {
-                viewer.scroll = viewer.scroll.saturating_sub(1);
-            }
-            _ => {}
+        }
+
+        if let Some(input) = next_input {
+            self.input = Some(input);
+        }
+
+        if let Some(message) = status_message {
+            self.status_message = Some(message);
+        }
+
+        if let Some(command) = command {
+            self.queue_command(command);
         }
     }
 
@@ -720,37 +865,56 @@ impl App {
                     KeyCode::Enter => {
                         let trimmed = buffer.trim().to_string();
                         self.input = None;
-                        if trimmed.is_empty() {
-                            self.status_message = Some("Provide a remote path".to_string());
-                            return true;
-                        }
-                        let mut parts = trimmed.split_whitespace();
-                        let remote = parts.next().map(str::to_string);
-                        let local = parts.next().map(str::to_string);
-                        if parts.next().is_some() || remote.is_none() {
-                            self.status_message =
-                                Some("Use: <remote_path> [local_destination]".to_string());
-                            return true;
-                        }
                         match kind {
                             TextKind::DownloadVolume { name } => {
+                                if trimmed.is_empty() {
+                                    self.status_message = Some("Provide a remote path".to_string());
+                                    return true;
+                                }
+                                let mut parts = trimmed.split_whitespace();
+                                let remote = parts.next().map(str::to_string);
+                                let local = parts.next().map(str::to_string);
+                                if parts.next().is_some() || remote.is_none() {
+                                    self.status_message =
+                                        Some("Use: <remote_path> [local_destination]".to_string());
+                                    return true;
+                                }
                                 self.queue_command(AppCommand::DownloadVolume {
                                     name,
                                     remote_path: remote.unwrap(),
                                     local_destination: local,
                                 });
                             }
+                            TextKind::DownloadVolumeEntry {
+                                volume_id,
+                                path,
+                                entry_type,
+                            } => {
+                                let destination = if trimmed.is_empty() {
+                                    None
+                                } else {
+                                    Some(trimmed)
+                                };
+                                if matches!(entry_type, VolumeEntryKind::Directory) {
+                                    self.queue_command(AppCommand::DownloadVolumeDirectory {
+                                        volume_id,
+                                        path,
+                                        local_destination: destination,
+                                    });
+                                } else {
+                                    self.queue_command(AppCommand::DownloadVolumeFile {
+                                        volume_id,
+                                        path,
+                                        local_destination: destination,
+                                    });
+                                }
+                            }
                         }
                     }
                     KeyCode::Backspace => {
                         buffer.pop();
                         self.input = Some(InputMode::Text {
-                            prompt: match kind {
-                                TextKind::DownloadVolume { ref name } => format!(
-                                    "Download from '{}': <remote_path> [local_destination]",
-                                    name
-                                ),
-                            },
+                            prompt: text_prompt(&kind),
                             buffer,
                             kind,
                         });
@@ -758,12 +922,7 @@ impl App {
                     KeyCode::Char(c) => {
                         buffer.push(c);
                         self.input = Some(InputMode::Text {
-                            prompt: match kind {
-                                TextKind::DownloadVolume { ref name } => format!(
-                                    "Download from '{}': <remote_path> [local_destination]",
-                                    name
-                                ),
-                            },
+                            prompt: text_prompt(&kind),
                             buffer,
                             kind,
                         });
@@ -906,6 +1065,24 @@ fn decode_volume_bytes(bytes: Vec<u8>) -> (VolumeFileContent, usize) {
             )
         }
         Err(_) => (VolumeFileContent::Binary, 1),
+    }
+}
+
+fn text_prompt(kind: &TextKind) -> String {
+    match kind {
+        TextKind::DownloadVolume { name } => {
+            format!(
+                "Download from '{}': <remote_path> [local_destination]",
+                name
+            )
+        }
+        TextKind::DownloadVolumeEntry { entry_type, .. } => {
+            if matches!(entry_type, VolumeEntryKind::Directory) {
+                "Download directory to: <path>".to_string()
+            } else {
+                "Download file to: <path>".to_string()
+            }
+        }
     }
 }
 
@@ -1135,6 +1312,93 @@ mod tests {
         match &browser.viewer.as_ref().unwrap().content {
             VolumeFileContent::Binary => {}
             other => panic!("unexpected content: {:?}", other),
+        }
+    }
+
+    #[test]
+    fn copy_file_queues_copy_command() {
+        let mut app = App::default();
+        app.screen = Screen::Volumes;
+        let mut browser = VolumeBrowserState::new("vol-1".to_string(), "vol-1".to_string());
+        let mut file = entry("/data.txt", "data.txt", VolumeEntryKind::File);
+        file.size = 12;
+        browser.entries = vec![file];
+        browser.selected = Some(0);
+        app.volume_browser = Some(browser);
+
+        app.handle_key(key(KeyCode::Char('c')));
+
+        let commands = app.take_commands();
+        assert_eq!(commands.len(), 1);
+        match &commands[0] {
+            AppCommand::CopyVolumeFile { volume_id, path } => {
+                assert_eq!(volume_id, "vol-1");
+                assert_eq!(path, "/data.txt");
+            }
+            other => panic!("unexpected command: {:?}", other),
+        }
+    }
+
+    #[test]
+    fn download_directory_queues_recursive_command() {
+        let mut app = App::default();
+        app.screen = Screen::Volumes;
+        let mut browser = VolumeBrowserState::new("vol-1".to_string(), "vol-1".to_string());
+        browser.entries = vec![entry("/data", "data", VolumeEntryKind::Directory)];
+        browser.selected = Some(0);
+        app.volume_browser = Some(browser);
+
+        app.handle_key(key(KeyCode::Char('d')));
+        assert!(matches!(app.input, Some(InputMode::Text { .. })));
+
+        app.handle_key(key(KeyCode::Enter));
+
+        let commands = app.take_commands();
+        assert_eq!(commands.len(), 1);
+        match &commands[0] {
+            AppCommand::DownloadVolumeDirectory {
+                volume_id,
+                path,
+                local_destination,
+            } => {
+                assert_eq!(volume_id, "vol-1");
+                assert_eq!(path, "/data");
+                assert!(local_destination.is_none());
+            }
+            other => panic!("unexpected command: {:?}", other),
+        }
+    }
+
+    #[test]
+    fn download_prompt_queues_destination_for_file() {
+        let mut app = App::default();
+        app.screen = Screen::Volumes;
+        let kind = TextKind::DownloadVolumeEntry {
+            volume_id: "vol-1".to_string(),
+            path: "/data.txt".to_string(),
+            entry_type: VolumeEntryKind::File,
+        };
+        app.input = Some(InputMode::Text {
+            prompt: text_prompt(&kind),
+            buffer: "downloads/data.txt".to_string(),
+            kind,
+        });
+
+        app.handle_key(key(KeyCode::Enter));
+
+        let commands = app.take_commands();
+        assert_eq!(commands.len(), 1);
+        match &commands[0] {
+            AppCommand::DownloadVolumeFile {
+                volume_id,
+                path,
+                local_destination,
+            } => {
+                assert_eq!(volume_id, "vol-1");
+                assert_eq!(path, "/data.txt");
+                assert_eq!(local_destination.as_deref(), Some("downloads/data.txt"));
+            }
+            other => panic!("unexpected command: {:?}", other),
         }
     }
 }

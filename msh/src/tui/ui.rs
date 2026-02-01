@@ -79,9 +79,9 @@ fn render_footer(app: &App, frame: &mut Frame, area: Rect) {
             Screen::Volumes => {
                 if let Some(browser) = &app.volume_browser {
                     if browser.viewer.is_some() {
-                        "j/k: scroll | left/backspace: back | esc: volumes | q: quit"
+                        "c: copy | d: download | j/k: scroll | left/backspace: back | esc: volumes | q: quit"
                     } else {
-                        "enter: open | j/k: move | r: refresh | left/backspace: up | esc: volumes | q: quit"
+                        "c: copy | d: download | enter: open | j/k: move | r: refresh | left/backspace: up | esc: volumes | q: quit"
                     }
                 } else {
                     "r: refresh | j/k: move | enter: browse | g: download | x: delete | q: quit"

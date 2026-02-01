@@ -224,7 +224,7 @@ Implemented already (not exhaustive):
   - Update/overwrite a named secret from env/map inputs.
   - Explicitly document overwrite behavior (e.g., `--overwrite` or a dedicated `update` subcommand).
 
-- [ ] TUI-001 TUI volume file actions (copy/download). Files: `msh/src/tui/{app,backend,ui}.rs`. DoD:
+- [x] TUI-001 TUI volume file actions (copy/download). Files: `msh/src/tui/{app,backend,ui}.rs`. DoD:
   - User story: as a user I want to be able to either copy the contents of a file when I'm using the TUI or download it.
   - When a file is selected, offer: copy to clipboard (macOS via `pbcopy`) or download.
   - When a directory is selected, offer: download recursively, mirroring the directory tree locally.

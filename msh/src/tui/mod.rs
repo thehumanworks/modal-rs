@@ -90,6 +90,23 @@ fn dispatch_commands(app: &mut App, backend: &Backend) {
             AppCommand::FetchVolumeFile { volume_id, path } => {
                 backend.fetch_volume_file(volume_id, path);
             }
+            AppCommand::CopyVolumeFile { volume_id, path } => {
+                backend.copy_volume_file(volume_id, path);
+            }
+            AppCommand::DownloadVolumeFile {
+                volume_id,
+                path,
+                local_destination,
+            } => {
+                backend.download_volume_file_by_id(volume_id, path, local_destination);
+            }
+            AppCommand::DownloadVolumeDirectory {
+                volume_id,
+                path,
+                local_destination,
+            } => {
+                backend.download_volume_directory_by_id(volume_id, path, local_destination);
+            }
         }
     }
 }
