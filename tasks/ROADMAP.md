@@ -72,6 +72,17 @@ Implemented already (not exhaustive):
 
 ---
 
+## Now — Usability (Priority Order)
+
+1) **CLI-IMG-001** Build images in `msh` and output image IDs for sandbox creation.
+2) **CLI-SAN-001** Allow unnamed sandboxes; keep ID-only workflow.
+3) **CLI-SAN-002** Expose encrypted/unencrypted ports + timeout/idle_timeout flags on `msh sandbox create`.
+4) **CLI-VOL-001** Recursive volume download (mirror volume contents locally).
+5) **CLI-SEC-001** Secret update/upsert in `msh`.
+6) **TUI-001** TUI volume file actions (copy/download).
+
+---
+
 ## M0 — Client / Config / Logging / Errors / Retries
 
 - [x] CLT-001 Config/profile resolution parity (Go/JS). Files: `crates/modal-rs/src/utils/config.rs`, `crates/modal-rs/src/client.rs`. DoD:
@@ -191,6 +202,33 @@ Implemented already (not exhaustive):
   - Add a `remove_file` API that calls `VolumeRemoveFile` / `VolumeRemoveFile2` based on volume version.
   - Support `recursive` deletes.
   - Map NotFound-style cases into a typed error when possible. [ref: R-VOLUMES-PARITY], [ref: R-ERRORS-PARITY], [ref: R-DOC-VOLUMES]
+
+### CLI / TUI
+
+- [ ] CLI-IMG-001 Build images via `msh image build`. Files: `msh/src/commands/image.rs` (new), `msh/src/main.rs`, `msh/src/cli_tests.rs`. DoD:
+  - Build an image from a Dockerfile/context and print the resulting image ID.
+  - Allow using the returned image ID with `msh sandbox create --image`.
+
+- [ ] CLI-SAN-001 Unnamed sandbox create. Files: `msh/src/commands/sandbox.rs`, `msh/src/cli_tests.rs`. DoD:
+  - `msh sandbox create` no longer requires a positional name.
+  - When name is omitted, create a sandbox with no name (ID-only workflow).
+
+- [ ] CLI-SAN-002 Sandbox create ports + timeouts. Files: `msh/src/commands/sandbox.rs`, `msh/src/cli_tests.rs`. DoD:
+  - Support encrypted ports and unencrypted ports (separate flags).
+  - Add `--idle-timeout` (seconds) in addition to `--timeout`.
+
+- [ ] CLI-VOL-001 Recursive volume download. Files: `msh/src/commands/volume.rs`, `msh/src/cli_tests.rs`. DoD:
+  - Add a recursive download option that mirrors a volume directory locally.
+
+- [ ] CLI-SEC-001 Secret update/upsert. Files: `msh/src/commands/secret.rs`, `crates/modal-rs/src/secret.rs` (if needed), `msh/src/cli_tests.rs`. DoD:
+  - Update/overwrite a named secret from env/map inputs.
+  - Explicitly document overwrite behavior (e.g., `--overwrite` or a dedicated `update` subcommand).
+
+- [ ] TUI-001 TUI volume file actions (copy/download). Files: `msh/src/tui/{app,backend,ui}.rs`. DoD:
+  - User story: as a user I want to be able to either copy the contents of a file when I'm using the TUI or download it.
+  - When a file is selected, offer: copy to clipboard (macOS via `pbcopy`) or download.
+  - When a directory is selected, offer: download recursively, mirroring the directory tree locally.
+  - Ensure prompts/footers reflect the new actions and errors are surfaced in the status line.
 
 ### Dicts
 

@@ -84,6 +84,12 @@ fn dispatch_commands(app: &mut App, backend: &Backend) {
                 remote_path,
                 local_destination,
             } => backend.download_volume(name, remote_path, local_destination),
+            AppCommand::ListVolumeFiles { volume_id, path } => {
+                backend.list_volume_files(volume_id, path);
+            }
+            AppCommand::FetchVolumeFile { volume_id, path } => {
+                backend.fetch_volume_file(volume_id, path);
+            }
         }
     }
 }

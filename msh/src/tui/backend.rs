@@ -1,17 +1,18 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use modal_rs::{
-    ModalClient, SandboxListOptions, VolumeDeleteOptions, VolumeDownloadOptions,
-    VolumeFromNameOptions, VolumeListOptions,
+    ModalClient, SandboxListOptions, VolumeDeleteOptions, VolumeDownloadOptions, VolumeFileType,
+    VolumeFromNameOptions, VolumeListFilesOptions, VolumeListOptions,
 };
+use path_slash::{PathBufExt, PathExt};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio_stream::StreamExt;
 
 use crate::commands::env_name;
 
-use super::app::{BackendEvent, SandboxRow, VolumeRow};
+use super::app::{BackendEvent, SandboxRow, VolumeEntryKind, VolumeEntryRow, VolumeRow};
 
 #[derive(Clone)]
 pub struct Backend {
@@ -67,6 +68,34 @@ impl Backend {
                 .await
                 .map_err(|e| e.to_string());
             let _ = tx.send(BackendEvent::VolumeDownloaded(result));
+        });
+    }
+
+    pub fn list_volume_files(&self, volume_id: String, path: String) {
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let result = list_volume_files(&volume_id, &path)
+                .await
+                .map_err(|err| err.to_string());
+            let _ = tx.send(BackendEvent::VolumeFilesListed {
+                volume_id,
+                path,
+                result,
+            });
+        });
+    }
+
+    pub fn fetch_volume_file(&self, volume_id: String, path: String) {
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let result = fetch_volume_file(&volume_id, &path)
+                .await
+                .map_err(|err| err.to_string());
+            let _ = tx.send(BackendEvent::VolumeFileLoaded {
+                volume_id,
+                path,
+                result,
+            });
         });
     }
 }
@@ -175,4 +204,82 @@ async fn download_volume_file(
     }
 
     Ok(dest)
+}
+
+async fn list_volume_files(volume_id: &str, path: &str) -> Result<Vec<VolumeEntryRow>> {
+    let mut client = ModalClient::connect().await?;
+    let entries = client
+        .volumes()
+        .list_files(volume_id, path, VolumeListFilesOptions::default())
+        .await?;
+
+    let base_path = PathBuf::from_slash(path);
+    let items = entries
+        .into_iter()
+        .map(|entry| {
+            let full_path = resolve_entry_path(&base_path, &entry.path);
+            let path_slash = full_path.to_slash_lossy().into_owned();
+            let name = display_name(&full_path);
+            let entry_type = match entry.file_type {
+                VolumeFileType::Directory => VolumeEntryKind::Directory,
+                VolumeFileType::File => VolumeEntryKind::File,
+                _ => VolumeEntryKind::Other,
+            };
+
+            VolumeEntryRow {
+                path: full_path,
+                path_slash,
+                name,
+                entry_type,
+                size: entry.size,
+                mtime: entry.mtime,
+            }
+        })
+        .collect();
+
+    Ok(items)
+}
+
+async fn fetch_volume_file(volume_id: &str, path: &str) -> Result<Vec<u8>> {
+    let mut client = ModalClient::connect().await?;
+    client
+        .volumes()
+        .get_file_by_id(volume_id, path, VolumeDownloadOptions::default())
+        .await
+        .map_err(anyhow::Error::from)
+}
+
+fn resolve_entry_path(base: &Path, entry_path: &str) -> PathBuf {
+    if entry_path.starts_with('/') {
+        return PathBuf::from_slash(entry_path);
+    }
+
+    let base_slash = base.to_slash_lossy();
+    let base_trimmed = base_slash.trim_start_matches('/');
+    if !base_trimmed.is_empty()
+        && (entry_path == base_trimmed || entry_path.starts_with(&format!("{}/", base_trimmed)))
+    {
+        return PathBuf::from_slash(&format!("/{}", entry_path));
+    }
+
+    base.join(PathBuf::from_slash(entry_path))
+}
+
+fn display_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "/".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use path_slash::PathBufExt;
+
+    #[test]
+    fn resolve_entry_path_handles_root_relative_paths() {
+        let base = PathBuf::from_slash("/src");
+        let path = resolve_entry_path(&base, "src/asi");
+        assert_eq!(path.to_slash_lossy(), "/src/asi");
+    }
 }

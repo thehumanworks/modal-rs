@@ -82,6 +82,7 @@ and adding follow-up tasks when necessary.
 ## msh notes
 
 - Modal shell task list: `msh/TASKS.md`
+- Volume browser paths should use `Path/PathBuf` with `path_slash` normalization before API calls (Modal volume paths are POSIX-style).
 - msh `secret create` currently uses `modal_rs::SecretService::from_map`, which creates an *ephemeral* secret; named secret creation still needs SDK support.
 - `modal shell` (CLI parity) runs an interactive command in a container; it can attach to a running Container ID or Sandbox ID and uses a PTY-style streamed exec rather than SSH.
 - Task command router currently exposes PTY start but no resize RPC; `msh shell` sets PTY size once.

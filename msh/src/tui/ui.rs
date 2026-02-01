@@ -4,11 +4,11 @@ use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
     style::{Color, Modifier, Style},
-    text::{Line, Span},
+    text::{Line, Span, Text},
     widgets::{Block, Borders, Paragraph, Row, Table, TableState, Tabs},
 };
 
-use super::app::{App, InputMode, Screen};
+use super::app::{App, InputMode, Screen, VolumeFileContent};
 
 pub fn render(app: &App, frame: &mut Frame) {
     let chunks = Layout::vertical([
@@ -76,7 +76,17 @@ fn render_footer(app: &App, frame: &mut Frame, area: Rect) {
         let hints = match app.screen {
             Screen::Dashboard => "1-4: switch tabs | q: quit | ?: help",
             Screen::Sandboxes => "r: refresh | j/k: move | enter: shell | q: quit",
-            Screen::Volumes => "r: refresh | j/k: move | g: download | x: delete | q: quit",
+            Screen::Volumes => {
+                if let Some(browser) = &app.volume_browser {
+                    if browser.viewer.is_some() {
+                        "j/k: scroll | left/backspace: back | esc: volumes | q: quit"
+                    } else {
+                        "enter: open | j/k: move | r: refresh | left/backspace: up | esc: volumes | q: quit"
+                    }
+                } else {
+                    "r: refresh | j/k: move | enter: browse | g: download | x: delete | q: quit"
+                }
+            }
             Screen::Logs => "q: quit | ?: help",
             Screen::Help => "q: close help",
         };
@@ -161,6 +171,11 @@ fn render_sandboxes(app: &App, frame: &mut Frame, area: Rect) {
 }
 
 fn render_volumes(app: &App, frame: &mut Frame, area: Rect) {
+    if let Some(browser) = &app.volume_browser {
+        render_volume_browser(app, browser, frame, area);
+        return;
+    }
+
     if app.volumes_loading {
         let block = Block::default().borders(Borders::ALL).title("Volumes");
         frame.render_widget(Paragraph::new("  Loading volumes...").block(block), area);
@@ -206,6 +221,109 @@ fn render_volumes(app: &App, frame: &mut Frame, area: Rect) {
     frame.render_stateful_widget(table, area, &mut state);
 }
 
+fn render_volume_browser(
+    _app: &App,
+    browser: &super::app::VolumeBrowserState,
+    frame: &mut Frame,
+    area: Rect,
+) {
+    if let Some(viewer) = &browser.viewer {
+        render_volume_viewer(_app, browser, viewer, frame, area);
+        return;
+    }
+
+    let title = format!(
+        "Volume: {} {}",
+        browser.volume_name,
+        browser.current_path_slash()
+    );
+
+    if browser.loading && browser.entries.is_empty() {
+        let block = Block::default().borders(Borders::ALL).title(title);
+        frame.render_widget(Paragraph::new("  Loading entries...").block(block), area);
+        return;
+    }
+
+    if browser.entries.is_empty() {
+        let block = Block::default().borders(Borders::ALL).title(title);
+        frame.render_widget(Paragraph::new("  Empty directory.").block(block), area);
+        return;
+    }
+
+    let rows = browser.entries.iter().map(|entry| {
+        let mut name = entry.name.clone();
+        let size = if entry.is_dir() {
+            name.push('/');
+            "<DIR>".to_string()
+        } else {
+            entry.size.to_string()
+        };
+        Row::new(vec![name, size])
+    });
+
+    let mut state = TableState::default();
+    state.select(browser.selected);
+
+    let table = Table::new(
+        rows,
+        [Constraint::Percentage(70), Constraint::Percentage(30)],
+    )
+    .header(
+        Row::new(vec!["Name", "Size"]).style(
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        ),
+    )
+    .block(Block::default().borders(Borders::ALL).title(title))
+    .row_highlight_style(
+        Style::default()
+            .bg(Color::DarkGray)
+            .add_modifier(Modifier::BOLD),
+    )
+    .column_spacing(2);
+
+    frame.render_stateful_widget(table, area, &mut state);
+}
+
+fn render_volume_viewer(
+    _app: &App,
+    browser: &super::app::VolumeBrowserState,
+    viewer: &super::app::VolumeFileView,
+    frame: &mut Frame,
+    area: Rect,
+) {
+    let title = format!("{}: {}", browser.volume_name, viewer.path);
+
+    let text = match &viewer.content {
+        VolumeFileContent::Loading => Text::from("  Loading file..."),
+        VolumeFileContent::Empty => Text::from("  File is empty."),
+        VolumeFileContent::Binary => Text::from("  Binary content not displayed."),
+        VolumeFileContent::TooLarge { size, limit } => Text::from(format!(
+            "  File too large to preview ({} bytes > {} bytes).",
+            size, limit
+        )),
+        VolumeFileContent::Error(err) => Text::from(format!("  {}", err)),
+        VolumeFileContent::Text { content, truncated } => {
+            let mut lines: Vec<Line> = content.lines().map(Line::from).collect();
+            if content.ends_with('\n') {
+                lines.push(Line::from(""));
+            }
+            if *truncated {
+                lines.push(Line::from(""));
+                lines.push(Line::from("[truncated]"));
+            }
+            Text::from(lines)
+        }
+    };
+
+    let paragraph = Paragraph::new(text)
+        .block(Block::default().borders(Borders::ALL).title(title))
+        .scroll((viewer.scroll, 0));
+
+    frame.render_widget(paragraph, area);
+}
+
 fn render_logs_placeholder() -> Paragraph<'static> {
     Paragraph::new("  Log output will stream here.\n\n  (Not yet implemented)")
         .block(Block::default().borders(Borders::ALL).title("Logs"))
@@ -233,8 +351,12 @@ fn render_help() -> Paragraph<'static> {
         Line::from("  Volumes:"),
         Line::from("    r        Refresh list"),
         Line::from("    j/k      Move selection"),
+        Line::from("    Enter    Browse volume"),
         Line::from("    g        Download file"),
         Line::from("    x        Delete volume"),
+        Line::from("    left/bs  Parent directory (in browser)"),
+        Line::from("    Enter    Open dir/file (in browser)"),
+        Line::from("    Esc      Back to volumes list (in browser)"),
         Line::from(""),
         Line::from("  General:"),
         Line::from("    ?        Show this help"),

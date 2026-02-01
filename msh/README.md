@@ -9,7 +9,7 @@ Implemented (non-exhaustive):
 - `config`, `profile`
 - `secret`, `volume`
 - `sandbox` (create/list/exec/logs/wait/terminate/ssh)
-- `tui` (dashboard, live sandboxes/volumes, volume delete/download, enter sandbox)
+- `tui` (dashboard, live sandboxes/volumes, volume browse/preview, delete/download, enter sandbox)
 - `shell` (interactive PTY, **sandbox IDs only**)
 
 Stubs / not yet implemented:

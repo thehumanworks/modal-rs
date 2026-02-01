@@ -4,8 +4,8 @@
 
 use crate::api::{
     ListPagination, ObjectCreationType, VolumeCopyFiles2Request, VolumeDeleteRequest,
-    VolumeFsVersion, VolumeGetOrCreateRequest, VolumeListRequest, VolumePutFiles2Request,
-    VolumeRemoveFile2Request, VolumeRemoveFileRequest,
+    VolumeFsVersion, VolumeGetOrCreateRequest, VolumeListFiles2Request, VolumeListRequest,
+    VolumePutFiles2Request, VolumeRemoveFile2Request, VolumeRemoveFileRequest,
 };
 use crate::client::ModalClient;
 use crate::error::{Error, Result};
@@ -433,6 +433,84 @@ impl VolumeListOptions {
     }
 }
 
+/// Options for listing files in a volume.
+#[derive(Debug, Clone, Default)]
+pub struct VolumeListFilesOptions {
+    pub recursive: bool,
+    pub max_entries: Option<u32>,
+}
+
+impl VolumeListFilesOptions {
+    /// Enable recursive listing.
+    pub fn recursive() -> Self {
+        Self {
+            recursive: true,
+            max_entries: None,
+        }
+    }
+
+    /// Set recursive listing behavior.
+    pub fn with_recursive(mut self, recursive: bool) -> Self {
+        self.recursive = recursive;
+        self
+    }
+
+    /// Limit the number of file entries returned.
+    pub fn with_max_entries(mut self, max_entries: u32) -> Self {
+        self.max_entries = Some(max_entries);
+        self
+    }
+}
+
+/// File type metadata for volume listings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VolumeFileType {
+    Unspecified,
+    File,
+    Directory,
+    Symlink,
+    Fifo,
+    Socket,
+}
+
+impl VolumeFileType {
+    /// Whether this entry represents a directory.
+    pub fn is_dir(&self) -> bool {
+        matches!(self, VolumeFileType::Directory)
+    }
+}
+
+/// File entry metadata returned when listing a volume.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VolumeFileEntry {
+    pub path: String,
+    pub file_type: VolumeFileType,
+    pub mtime: u64,
+    pub size: u64,
+}
+
+impl VolumeFileEntry {
+    fn from_proto(entry: crate::api::FileEntry) -> Self {
+        let file_type = crate::api::file_entry::FileType::try_from(entry.r#type)
+            .unwrap_or(crate::api::file_entry::FileType::Unspecified);
+        let file_type = match file_type {
+            crate::api::file_entry::FileType::File => VolumeFileType::File,
+            crate::api::file_entry::FileType::Directory => VolumeFileType::Directory,
+            crate::api::file_entry::FileType::Symlink => VolumeFileType::Symlink,
+            crate::api::file_entry::FileType::Fifo => VolumeFileType::Fifo,
+            crate::api::file_entry::FileType::Socket => VolumeFileType::Socket,
+            crate::api::file_entry::FileType::Unspecified => VolumeFileType::Unspecified,
+        };
+
+        Self {
+            path: entry.path,
+            file_type,
+            mtime: entry.mtime,
+            size: entry.size,
+        }
+    }
+}
+
 /// Namespaced volume operations for ModalClient.
 pub struct VolumeService<'a> {
     client: &'a mut ModalClient,
@@ -695,6 +773,53 @@ impl<'a> VolumeService<'a> {
         Ok(volumes)
     }
 
+    /// List files in a volume.
+    pub async fn list_files(
+        &mut self,
+        volume_id: &str,
+        path: &str,
+        options: VolumeListFilesOptions,
+    ) -> Result<Vec<VolumeFileEntry>> {
+        if volume_id.is_empty() {
+            return Err(Error::Invalid("volume id cannot be empty".to_string()));
+        }
+        if path.is_empty() {
+            return Err(Error::Invalid(
+                "volume list files path cannot be empty".to_string(),
+            ));
+        }
+
+        let request = VolumeListFiles2Request {
+            volume_id: volume_id.to_string(),
+            path: path.to_string(),
+            recursive: options.recursive,
+            max_entries: options.max_entries,
+        };
+
+        let mut stream = match self.client.inner_mut().volume_list_files2(request).await {
+            Ok(response) => response.into_inner(),
+            Err(status) => {
+                if let Some(error) = map_v2_required_error(&status) {
+                    return Err(error);
+                }
+                return Err(status.into());
+            }
+        };
+
+        let mut entries = Vec::new();
+        while let Some(message) = stream.message().await? {
+            entries.extend(message.entries.into_iter().map(VolumeFileEntry::from_proto));
+            if let Some(max_entries) = options.max_entries
+                && entries.len() >= max_entries as usize
+            {
+                entries.truncate(max_entries as usize);
+                break;
+            }
+        }
+
+        Ok(entries)
+    }
+
     /// Upload files into a volume.
     pub async fn upload(
         &mut self,
@@ -793,6 +918,21 @@ impl<'a> VolumeService<'a> {
     }
 
     /// Download a file from a volume.
+    pub async fn get_file_by_id(
+        &mut self,
+        volume_id: &str,
+        path: &str,
+        options: VolumeDownloadOptions,
+    ) -> Result<Vec<u8>> {
+        if volume_id.is_empty() {
+            return Err(Error::Invalid("volume id cannot be empty".to_string()));
+        }
+        let urls = self.get_file_urls_by_id(volume_id, path).await?;
+        let chunks = download_urls_concurrent(urls, options.concurrency).await?;
+        concatenate_chunks(chunks)
+    }
+
+    /// Download a file from a volume.
     pub async fn get_file(
         &mut self,
         volume: &Volume,
@@ -800,7 +940,7 @@ impl<'a> VolumeService<'a> {
         options: VolumeDownloadOptions,
     ) -> Result<Vec<u8>> {
         ensure_volume_v2(volume)?;
-        let urls = self.get_file_urls(volume, path).await?;
+        let urls = self.get_file_urls_by_id(volume.id(), path).await?;
         let chunks = download_urls_concurrent(urls, options.concurrency).await?;
         concatenate_chunks(chunks)
     }
@@ -813,7 +953,7 @@ impl<'a> VolumeService<'a> {
         options: VolumeDownloadOptions,
     ) -> Result<VolumeDownloadStream> {
         ensure_volume_v2(volume)?;
-        let urls = self.get_file_urls(volume, path).await?;
+        let urls = self.get_file_urls_by_id(volume.id(), path).await?;
         let concurrency = options.concurrency.max(1);
         let (sender, receiver) = mpsc::channel(concurrency);
         let http_client = reqwest::Client::new();
@@ -1154,7 +1294,10 @@ fn resolve_missing_block_data(
 }
 
 impl<'a> VolumeService<'a> {
-    async fn get_file_urls(&mut self, volume: &Volume, path: &str) -> Result<Vec<String>> {
+    async fn get_file_urls_by_id(&mut self, volume_id: &str, path: &str) -> Result<Vec<String>> {
+        if volume_id.is_empty() {
+            return Err(Error::Invalid("volume id cannot be empty".to_string()));
+        }
         if path.is_empty() {
             return Err(Error::Invalid(
                 "volume file path cannot be empty".to_string(),
@@ -1165,7 +1308,7 @@ impl<'a> VolumeService<'a> {
             .client
             .inner_mut()
             .volume_get_file2(crate::api::VolumeGetFile2Request {
-                volume_id: volume.id().to_string(),
+                volume_id: volume_id.to_string(),
                 path: path.to_string(),
                 start: 0,
                 len: 0,
@@ -1197,10 +1340,10 @@ impl<'a> VolumeService<'a> {
 #[cfg(test)]
 mod tests {
     use super::{
-        VOLUME_BLOCK_SIZE, Volume, VolumeCopyOptions, VolumeDownloadOptions, VolumeUploadFile,
-        VolumeUploadOptions, build_put_files2_request_files, default_download_concurrency,
-        ensure_volume_v2, resolve_missing_block_data, run_ephemeral_heartbeat_loop,
-        split_into_blocks,
+        VOLUME_BLOCK_SIZE, Volume, VolumeCopyOptions, VolumeDownloadOptions, VolumeFileEntry,
+        VolumeFileType, VolumeUploadFile, VolumeUploadOptions, build_put_files2_request_files,
+        default_download_concurrency, ensure_volume_v2, resolve_missing_block_data,
+        run_ephemeral_heartbeat_loop, split_into_blocks,
     };
     use crate::VolumeFsVersion;
     use crate::api::volume_put_files2_response::MissingBlock;
@@ -1295,6 +1438,22 @@ mod tests {
 
         let recursive = VolumeCopyOptions::recursive();
         assert!(recursive.recursive);
+    }
+
+    #[test]
+    fn volume_file_entry_maps_proto() {
+        let entry = crate::api::FileEntry {
+            path: "/data/file.txt".to_string(),
+            r#type: crate::api::file_entry::FileType::File as i32,
+            mtime: 42,
+            size: 9001,
+        };
+
+        let mapped = VolumeFileEntry::from_proto(entry);
+        assert_eq!(mapped.path, "/data/file.txt");
+        assert_eq!(mapped.file_type, VolumeFileType::File);
+        assert_eq!(mapped.mtime, 42);
+        assert_eq!(mapped.size, 9001);
     }
 
     #[test]

@@ -1,6 +1,10 @@
 //! Application state for the msh TUI.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use path_slash::{PathBufExt, PathExt};
+use std::path::{Path, PathBuf};
+
+const VOLUME_PREVIEW_LIMIT: usize = 256 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct SandboxRow {
@@ -15,12 +19,133 @@ pub struct VolumeRow {
     pub canonical_name: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VolumeEntryKind {
+    File,
+    Directory,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VolumeEntryRow {
+    pub path: PathBuf,
+    pub path_slash: String,
+    pub name: String,
+    pub entry_type: VolumeEntryKind,
+    pub size: u64,
+    pub mtime: u64,
+}
+
+impl VolumeEntryRow {
+    pub fn is_dir(&self) -> bool {
+        matches!(self.entry_type, VolumeEntryKind::Directory)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum VolumeFileContent {
+    Loading,
+    Empty,
+    Text { content: String, truncated: bool },
+    Binary,
+    TooLarge { size: u64, limit: usize },
+    Error(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct VolumeFileView {
+    pub path: String,
+    pub content: VolumeFileContent,
+    pub scroll: u16,
+    pub line_count: usize,
+}
+
+impl VolumeFileView {
+    fn loading(path: String) -> Self {
+        Self {
+            path,
+            content: VolumeFileContent::Loading,
+            scroll: 0,
+            line_count: 1,
+        }
+    }
+
+    fn with_content(path: String, content: VolumeFileContent, line_count: usize) -> Self {
+        Self {
+            path,
+            content,
+            scroll: 0,
+            line_count: line_count.max(1),
+        }
+    }
+
+    fn max_scroll(&self, viewport_height: u16) -> u16 {
+        let viewport = viewport_height.max(1) as usize;
+        let max = self.line_count.saturating_sub(viewport);
+        max.min(u16::MAX as usize) as u16
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct VolumeBrowserState {
+    pub volume_id: String,
+    pub volume_name: String,
+    pub path_stack: Vec<PathBuf>,
+    pub entries: Vec<VolumeEntryRow>,
+    pub selected: Option<usize>,
+    pub loading: bool,
+    pub viewer: Option<VolumeFileView>,
+}
+
+impl VolumeBrowserState {
+    fn new(volume_id: String, volume_name: String) -> Self {
+        Self {
+            volume_id,
+            volume_name,
+            path_stack: vec![PathBuf::from_slash("/")],
+            entries: Vec::new(),
+            selected: None,
+            loading: true,
+            viewer: None,
+        }
+    }
+
+    pub fn current_path(&self) -> &Path {
+        self.path_stack
+            .last()
+            .map(PathBuf::as_path)
+            .unwrap_or_else(|| Path::new("/"))
+    }
+
+    pub fn current_path_slash(&self) -> String {
+        self.current_path().to_slash_lossy().into_owned()
+    }
+
+    fn selected_entry(&self) -> Option<&VolumeEntryRow> {
+        self.selected.and_then(|idx| self.entries.get(idx))
+    }
+
+    fn selected_entry_path(&self) -> Option<String> {
+        self.selected_entry().map(|entry| entry.path_slash.clone())
+    }
+}
+
 #[derive(Debug)]
 pub enum BackendEvent {
     SandboxesLoaded(Result<Vec<SandboxRow>, String>),
     VolumesLoaded(Result<Vec<VolumeRow>, String>),
     VolumeDeleted(Result<String, String>),
     VolumeDownloaded(Result<String, String>),
+    VolumeFilesListed {
+        volume_id: String,
+        path: String,
+        result: Result<Vec<VolumeEntryRow>, String>,
+    },
+    VolumeFileLoaded {
+        volume_id: String,
+        path: String,
+        result: Result<Vec<u8>, String>,
+    },
 }
 
 #[derive(Debug)]
@@ -34,6 +159,14 @@ pub enum AppCommand {
         name: String,
         remote_path: String,
         local_destination: Option<String>,
+    },
+    ListVolumeFiles {
+        volume_id: String,
+        path: String,
+    },
+    FetchVolumeFile {
+        volume_id: String,
+        path: String,
     },
 }
 
@@ -100,6 +233,7 @@ pub struct App {
     pub volumes: Vec<VolumeRow>,
     pub volumes_loading: bool,
     pub volumes_selected: Option<usize>,
+    pub volume_browser: Option<VolumeBrowserState>,
     pub input: Option<InputMode>,
     pending_commands: Vec<AppCommand>,
     pending_action: Option<AppAction>,
@@ -119,6 +253,7 @@ impl Default for App {
             volumes: Vec::new(),
             volumes_loading: false,
             volumes_selected: None,
+            volume_browser: None,
             input: None,
             pending_commands: Vec::new(),
             pending_action: None,
@@ -142,6 +277,14 @@ impl App {
             return;
         }
 
+        if key.code == KeyCode::Esc
+            && self.screen == Screen::Volumes
+            && self.volume_browser.is_some()
+        {
+            self.handle_volumes_key(key);
+            return;
+        }
+
         match key.code {
             KeyCode::Char('q') | KeyCode::Esc => {
                 if self.screen == Screen::Help {
@@ -149,6 +292,7 @@ impl App {
                 } else {
                     self.running = false;
                 }
+                return;
             }
             KeyCode::Char('?') => {
                 self.screen = Screen::Help;
@@ -248,6 +392,65 @@ impl App {
                     self.status_message = Some(err);
                 }
             },
+            BackendEvent::VolumeFilesListed {
+                volume_id,
+                path,
+                result,
+            } => {
+                let Some(browser) = self.volume_browser.as_mut() else {
+                    return;
+                };
+
+                if browser.volume_id != volume_id || browser.current_path_slash() != path {
+                    return;
+                }
+
+                browser.loading = false;
+                match result {
+                    Ok(mut entries) => {
+                        let previous = browser.selected_entry_path();
+                        sort_volume_entries(&mut entries);
+                        browser.entries = entries;
+                        browser.selected = select_preserving_id(&browser.entries, previous);
+                        if browser.entries.is_empty() {
+                            browser.selected = None;
+                        }
+                    }
+                    Err(err) => {
+                        self.status_message = Some(err);
+                    }
+                }
+            }
+            BackendEvent::VolumeFileLoaded {
+                volume_id,
+                path,
+                result,
+            } => {
+                let Some(browser) = self.volume_browser.as_mut() else {
+                    return;
+                };
+
+                if browser.volume_id != volume_id {
+                    return;
+                }
+
+                let Some(viewer) = browser.viewer.as_mut() else {
+                    return;
+                };
+
+                if viewer.path != path {
+                    return;
+                }
+
+                let (content, line_count) = match result {
+                    Ok(bytes) => decode_volume_bytes(bytes),
+                    Err(err) => (VolumeFileContent::Error(err), 1),
+                };
+
+                viewer.content = content;
+                viewer.line_count = line_count.max(1);
+                viewer.scroll = 0;
+            }
         }
     }
 
@@ -270,6 +473,11 @@ impl App {
     }
 
     fn handle_volumes_key(&mut self, key: KeyEvent) {
+        if self.volume_browser.is_some() {
+            self.handle_volume_browser_key(key);
+            return;
+        }
+
         match key.code {
             KeyCode::Char('r') => {
                 self.volumes_loading = true;
@@ -277,6 +485,19 @@ impl App {
             }
             KeyCode::Down | KeyCode::Char('j') => self.select_next_volume(),
             KeyCode::Up | KeyCode::Char('k') => self.select_prev_volume(),
+            KeyCode::Enter => {
+                if let (Some(id), Some(name)) = (
+                    self.selected_volume_id(),
+                    self.selected_volume_display_name(),
+                ) {
+                    let browser = VolumeBrowserState::new(id.clone(), name);
+                    self.volume_browser = Some(browser);
+                    self.queue_command(AppCommand::ListVolumeFiles {
+                        volume_id: id,
+                        path: "/".to_string(),
+                    });
+                }
+            }
             KeyCode::Char('x') => {
                 if let Some(name) = self.selected_volume_name() {
                     self.input = Some(InputMode::Confirm {
@@ -309,6 +530,148 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    fn handle_volume_browser_key(&mut self, key: KeyEvent) {
+        if key.code == KeyCode::Esc {
+            self.volume_browser = None;
+            return;
+        }
+
+        if self
+            .volume_browser
+            .as_ref()
+            .and_then(|browser| browser.viewer.as_ref())
+            .is_some()
+        {
+            self.handle_volume_viewer_key(key);
+            return;
+        }
+
+        let mut command = None;
+        let mut open_entry = None;
+
+        let Some(browser) = self.volume_browser.as_mut() else {
+            return;
+        };
+        match key.code {
+            KeyCode::Left | KeyCode::Backspace => {
+                if browser.path_stack.len() > 1 {
+                    browser.path_stack.pop();
+                    let path = browser.current_path_slash();
+                    let volume_id = browser.volume_id.clone();
+                    browser.loading = true;
+                    browser.viewer = None;
+                    browser.entries.clear();
+                    browser.selected = None;
+                    command = Some(AppCommand::ListVolumeFiles { volume_id, path });
+                }
+            }
+            KeyCode::Char('r') => {
+                let path = browser.current_path_slash();
+                let volume_id = browser.volume_id.clone();
+                browser.loading = true;
+                command = Some(AppCommand::ListVolumeFiles { volume_id, path });
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                browser.selected = select_next(browser.selected, browser.entries.len());
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                browser.selected = select_prev(browser.selected, browser.entries.len());
+            }
+            KeyCode::Enter => {
+                let Some(entry) = browser.selected_entry().cloned() else {
+                    return;
+                };
+
+                if entry.is_dir() {
+                    let next_path = entry.path.clone();
+                    let next_path_slash = entry.path_slash.clone();
+                    let volume_id = browser.volume_id.clone();
+                    browser.path_stack.push(next_path.clone());
+                    browser.loading = true;
+                    browser.viewer = None;
+                    browser.entries.clear();
+                    browser.selected = None;
+                    command = Some(AppCommand::ListVolumeFiles {
+                        volume_id,
+                        path: next_path_slash,
+                    });
+                } else {
+                    open_entry = Some(entry);
+                }
+            }
+            _ => {}
+        }
+
+        if let Some(entry) = open_entry {
+            command = self.open_volume_file(entry);
+        }
+
+        if let Some(command) = command {
+            self.queue_command(command);
+        }
+    }
+
+    fn handle_volume_viewer_key(&mut self, key: KeyEvent) {
+        if key.code == KeyCode::Esc {
+            self.volume_browser = None;
+            return;
+        }
+
+        let viewport_height = self.volume_viewport_height();
+        let Some(browser) = self.volume_browser.as_mut() else {
+            return;
+        };
+        let Some(viewer) = browser.viewer.as_mut() else {
+            return;
+        };
+
+        match key.code {
+            KeyCode::Left | KeyCode::Backspace => {
+                browser.viewer = None;
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                let max_scroll = viewer.max_scroll(viewport_height);
+                viewer.scroll = viewer.scroll.saturating_add(1).min(max_scroll);
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                viewer.scroll = viewer.scroll.saturating_sub(1);
+            }
+            _ => {}
+        }
+    }
+
+    fn open_volume_file(&mut self, entry: VolumeEntryRow) -> Option<AppCommand> {
+        let Some(browser) = self.volume_browser.as_mut() else {
+            return None;
+        };
+
+        let volume_id = browser.volume_id.clone();
+        let path = entry.path_slash.clone();
+        if entry.size > VOLUME_PREVIEW_LIMIT as u64 {
+            browser.viewer = Some(VolumeFileView::with_content(
+                path,
+                VolumeFileContent::TooLarge {
+                    size: entry.size,
+                    limit: VOLUME_PREVIEW_LIMIT,
+                },
+                1,
+            ));
+            return None;
+        }
+
+        if entry.size == 0 {
+            browser.viewer = Some(VolumeFileView::with_content(
+                path,
+                VolumeFileContent::Empty,
+                1,
+            ));
+            return None;
+        }
+
+        browser.viewer = Some(VolumeFileView::loading(path.clone()));
+        Some(AppCommand::FetchVolumeFile { volume_id, path })
     }
 
     fn handle_input(&mut self, key: KeyEvent) -> bool {
@@ -451,6 +814,13 @@ impl App {
     fn select_prev_volume(&mut self) {
         self.volumes_selected = select_prev(self.volumes_selected, self.volumes.len());
     }
+
+    fn volume_viewport_height(&self) -> u16 {
+        self.terminal_height
+            .saturating_sub(4)
+            .saturating_sub(2)
+            .max(1)
+    }
 }
 
 fn select_next(current: Option<usize>, len: usize) -> Option<usize> {
@@ -499,6 +869,58 @@ fn select_preserving_id<T: Identifiable>(items: &[T], previous: Option<String>) 
     Some(0)
 }
 
+fn sort_volume_entries(entries: &mut Vec<VolumeEntryRow>) {
+    entries.sort_by(|a, b| {
+        let a_dir = a.is_dir();
+        let b_dir = b.is_dir();
+        match (a_dir, b_dir) {
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+            _ => a.name.cmp(&b.name),
+        }
+    });
+}
+
+fn decode_volume_bytes(bytes: Vec<u8>) -> (VolumeFileContent, usize) {
+    if bytes.is_empty() {
+        return (VolumeFileContent::Empty, 1);
+    }
+
+    let mut truncated = false;
+    let bytes = if bytes.len() > VOLUME_PREVIEW_LIMIT {
+        truncated = true;
+        bytes[..VOLUME_PREVIEW_LIMIT].to_vec()
+    } else {
+        bytes
+    };
+
+    match String::from_utf8(bytes) {
+        Ok(text) => {
+            let lines = count_lines(&text);
+            (
+                VolumeFileContent::Text {
+                    content: text,
+                    truncated,
+                },
+                lines,
+            )
+        }
+        Err(_) => (VolumeFileContent::Binary, 1),
+    }
+}
+
+fn count_lines(text: &str) -> usize {
+    if text.is_empty() {
+        return 1;
+    }
+
+    let mut count = text.lines().count();
+    if text.ends_with('\n') {
+        count += 1;
+    }
+    count.max(1)
+}
+
 trait Identifiable {
     fn id(&self) -> &str;
 }
@@ -512,5 +934,207 @@ impl Identifiable for SandboxRow {
 impl Identifiable for VolumeRow {
     fn id(&self) -> &str {
         &self.id
+    }
+}
+
+impl Identifiable for VolumeEntryRow {
+    fn id(&self) -> &str {
+        &self.path_slash
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use path_slash::PathBufExt;
+
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    fn volume_row(id: &str) -> VolumeRow {
+        VolumeRow {
+            id: id.to_string(),
+            name: id.to_string(),
+            canonical_name: Some(id.to_string()),
+        }
+    }
+
+    fn entry(path: &str, name: &str, entry_type: VolumeEntryKind) -> VolumeEntryRow {
+        VolumeEntryRow {
+            path: PathBuf::from_slash(path),
+            path_slash: path.to_string(),
+            name: name.to_string(),
+            entry_type,
+            size: 0,
+            mtime: 0,
+        }
+    }
+
+    #[test]
+    fn enter_volume_opens_browser_at_root() {
+        let mut app = App::default();
+        app.screen = Screen::Volumes;
+        app.volumes = vec![volume_row("vol-1")];
+        app.volumes_selected = Some(0);
+
+        app.handle_key(key(KeyCode::Enter));
+
+        let browser = app.volume_browser.as_ref().expect("browser");
+        assert_eq!(browser.volume_id, "vol-1");
+        assert_eq!(browser.current_path_slash(), "/");
+        assert!(browser.loading);
+
+        let commands = app.take_commands();
+        assert_eq!(commands.len(), 1);
+        match &commands[0] {
+            AppCommand::ListVolumeFiles { volume_id, path } => {
+                assert_eq!(volume_id, "vol-1");
+                assert_eq!(path, "/");
+            }
+            other => panic!("unexpected command: {:?}", other),
+        }
+    }
+
+    #[test]
+    fn enter_directory_pushes_path_and_lists() {
+        let mut app = App::default();
+        app.screen = Screen::Volumes;
+        let mut browser = VolumeBrowserState::new("vol-1".to_string(), "vol-1".to_string());
+        browser.loading = false;
+        browser.entries = vec![entry("/data", "data", VolumeEntryKind::Directory)];
+        browser.selected = Some(0);
+        app.volume_browser = Some(browser);
+
+        app.handle_key(key(KeyCode::Enter));
+
+        let browser = app.volume_browser.as_ref().expect("browser");
+        assert_eq!(browser.current_path_slash(), "/data");
+        let commands = app.take_commands();
+        assert_eq!(commands.len(), 1);
+        match &commands[0] {
+            AppCommand::ListVolumeFiles { volume_id, path } => {
+                assert_eq!(volume_id, "vol-1");
+                assert_eq!(path, "/data");
+            }
+            other => panic!("unexpected command: {:?}", other),
+        }
+    }
+
+    #[test]
+    fn backspace_pops_path() {
+        let mut app = App::default();
+        app.screen = Screen::Volumes;
+        let mut browser = VolumeBrowserState::new("vol-1".to_string(), "vol-1".to_string());
+        browser.path_stack.push(PathBuf::from_slash("/data"));
+        browser.loading = false;
+        app.volume_browser = Some(browser);
+
+        app.handle_key(key(KeyCode::Backspace));
+
+        let browser = app.volume_browser.as_ref().expect("browser");
+        assert_eq!(browser.current_path_slash(), "/");
+        let commands = app.take_commands();
+        assert_eq!(commands.len(), 1);
+        match &commands[0] {
+            AppCommand::ListVolumeFiles { volume_id, path } => {
+                assert_eq!(volume_id, "vol-1");
+                assert_eq!(path, "/");
+            }
+            other => panic!("unexpected command: {:?}", other),
+        }
+    }
+
+    #[test]
+    fn esc_returns_to_volume_list() {
+        let mut app = App::default();
+        app.screen = Screen::Volumes;
+        app.volume_browser = Some(VolumeBrowserState::new(
+            "vol-1".to_string(),
+            "vol-1".to_string(),
+        ));
+
+        app.handle_key(key(KeyCode::Esc));
+
+        assert!(app.volume_browser.is_none());
+        assert!(app.running);
+    }
+
+    #[test]
+    fn selection_preserved_on_refresh() {
+        let mut app = App::default();
+        app.screen = Screen::Volumes;
+        let mut browser = VolumeBrowserState::new("vol-1".to_string(), "vol-1".to_string());
+        browser.loading = false;
+        browser.entries = vec![
+            entry("/b", "b", VolumeEntryKind::File),
+            entry("/a", "a", VolumeEntryKind::File),
+        ];
+        browser.selected = Some(0);
+        app.volume_browser = Some(browser);
+
+        let refreshed = vec![
+            entry("/c", "c", VolumeEntryKind::File),
+            entry("/b", "b", VolumeEntryKind::File),
+            entry("/a", "a", VolumeEntryKind::File),
+        ];
+
+        app.apply_event(BackendEvent::VolumeFilesListed {
+            volume_id: "vol-1".to_string(),
+            path: "/".to_string(),
+            result: Ok(refreshed),
+        });
+
+        let browser = app.volume_browser.as_ref().expect("browser");
+        let selected = browser.selected.expect("selection");
+        assert_eq!(browser.entries[selected].path_slash, "/b");
+    }
+
+    #[test]
+    fn file_viewer_handles_empty_utf8_and_binary() {
+        let mut app = App::default();
+        app.screen = Screen::Volumes;
+        let mut browser = VolumeBrowserState::new("vol-1".to_string(), "vol-1".to_string());
+        browser.viewer = Some(VolumeFileView::loading("/file.txt".to_string()));
+        app.volume_browser = Some(browser);
+
+        app.apply_event(BackendEvent::VolumeFileLoaded {
+            volume_id: "vol-1".to_string(),
+            path: "/file.txt".to_string(),
+            result: Ok(Vec::new()),
+        });
+
+        let browser = app.volume_browser.as_ref().expect("browser");
+        match &browser.viewer.as_ref().unwrap().content {
+            VolumeFileContent::Empty => {}
+            other => panic!("unexpected content: {:?}", other),
+        }
+
+        app.apply_event(BackendEvent::VolumeFileLoaded {
+            volume_id: "vol-1".to_string(),
+            path: "/file.txt".to_string(),
+            result: Ok(b"hello\nworld".to_vec()),
+        });
+
+        let browser = app.volume_browser.as_ref().expect("browser");
+        match &browser.viewer.as_ref().unwrap().content {
+            VolumeFileContent::Text { content, .. } => {
+                assert_eq!(content, "hello\nworld");
+            }
+            other => panic!("unexpected content: {:?}", other),
+        }
+
+        app.apply_event(BackendEvent::VolumeFileLoaded {
+            volume_id: "vol-1".to_string(),
+            path: "/file.txt".to_string(),
+            result: Ok(vec![0xff, 0xfe, 0xfd]),
+        });
+
+        let browser = app.volume_browser.as_ref().expect("browser");
+        match &browser.viewer.as_ref().unwrap().content {
+            VolumeFileContent::Binary => {}
+            other => panic!("unexpected content: {:?}", other),
+        }
     }
 }
