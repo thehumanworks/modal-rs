@@ -7,9 +7,9 @@ use crate::api::sandbox::OpenPortsOneof;
 use crate::api::{
     FileDescriptor, GenericResult, PortSpec, PortSpecs, PtyInfo, Sandbox as SandboxProto,
     SandboxCreateRequest, SandboxGetFromNameRequest, SandboxGetLogsRequest,
-    SandboxGetTaskIdRequest, SandboxListRequest, SandboxTag as SandboxTagProto,
-    SandboxTerminateRequest, SandboxWaitRequest, TaskGetCommandRouterAccessRequest, TaskLogsBatch,
-    TunnelType,
+    SandboxGetTaskIdRequest, SandboxGetTunnelsRequest, SandboxListRequest,
+    SandboxTag as SandboxTagProto, SandboxTerminateRequest, SandboxWaitRequest,
+    TaskGetCommandRouterAccessRequest, TaskLogsBatch, TunnelType,
 };
 use crate::app::App;
 use crate::client::ModalClient;
@@ -27,12 +27,28 @@ use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
+use tokio::time::{Duration, sleep};
 use tonic::codegen::InterceptedService;
 use tonic::metadata::MetadataValue;
 use tonic::transport::{Channel, ClientTlsConfig};
 use tonic::{Request, Status, Streaming};
 
 const DEFAULT_SANDBOX_TASK_ID_TIMEOUT_SECS: f32 = 55.0;
+const DEFAULT_SSH_START_TIMEOUT_SECS: u32 = 30;
+const DEFAULT_SSH_TUNNEL_TIMEOUT_SECS: f32 = 2.0;
+const DEFAULT_SSH_TUNNEL_RETRIES: u32 = 5;
+const DEFAULT_SSH_RETRY_BACKOFF_SECONDS: f32 = 0.5;
+const DEFAULT_SSH_MAX_BACKOFF_SECONDS: f32 = 4.0;
+const SSH_PORT: u32 = 22;
+
+/// Default environment keys exported into SSH sessions.
+pub const DEFAULT_SSH_SECRET_KEYS: &[&str] = &[
+    "GITHUB_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_CUSTOM_HEADERS",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CURSOR_API_KEY",
+];
 
 /// Options for creating a sandbox.
 #[derive(Debug, Clone)]
@@ -148,6 +164,21 @@ impl SandboxOptions {
         self
     }
 
+    /// Ensure SSH port 22 is open as an unencrypted port.
+    pub fn with_ssh_port(mut self) -> Self {
+        match self.unencrypted_ports.as_mut() {
+            Some(ports) => {
+                if !ports.contains(&SSH_PORT) {
+                    ports.push(SSH_PORT);
+                }
+            }
+            None => {
+                self.unencrypted_ports = Some(vec![SSH_PORT]);
+            }
+        }
+        self
+    }
+
     /// Set the h2 ports to open in the sandbox.
     pub fn with_h2_ports(mut self, ports: Vec<u32>) -> Self {
         self.h2_ports = Some(ports);
@@ -187,6 +218,104 @@ impl SandboxVolumeMount {
         self.read_only = read_only;
         self
     }
+}
+
+/// Information about an exposed sandbox tunnel.
+#[derive(Debug, Clone)]
+pub struct SandboxTunnel {
+    pub container_port: u32,
+    pub host: String,
+    pub port: u32,
+    pub unencrypted_host: Option<String>,
+    pub unencrypted_port: Option<u32>,
+}
+
+impl SandboxTunnel {
+    /// Return the best host/port pair for a TCP connection (prefers unencrypted).
+    pub fn tcp_socket(&self) -> (String, u32) {
+        match (&self.unencrypted_host, self.unencrypted_port) {
+            (Some(host), Some(port)) => (host.clone(), port),
+            _ => (self.host.clone(), self.port),
+        }
+    }
+}
+
+/// Options for starting SSH in a sandbox.
+#[derive(Debug, Clone)]
+pub struct SandboxSshOptions {
+    /// Environment keys to export into SSH sessions.
+    pub secret_keys: Vec<String>,
+    /// Timeout in seconds for starting sshd.
+    pub timeout_secs: u32,
+    /// Timeout in seconds for each tunnel poll.
+    pub tunnel_timeout_secs: f32,
+    /// Maximum retries for tunnel lookup when timing out.
+    pub max_retries: u32,
+    /// Initial backoff between tunnel retries.
+    pub retry_backoff_seconds: f32,
+    /// Maximum backoff between tunnel retries.
+    pub max_backoff_seconds: f32,
+}
+
+impl Default for SandboxSshOptions {
+    fn default() -> Self {
+        Self {
+            secret_keys: DEFAULT_SSH_SECRET_KEYS
+                .iter()
+                .map(|key| (*key).to_string())
+                .collect(),
+            timeout_secs: DEFAULT_SSH_START_TIMEOUT_SECS,
+            tunnel_timeout_secs: DEFAULT_SSH_TUNNEL_TIMEOUT_SECS,
+            max_retries: DEFAULT_SSH_TUNNEL_RETRIES,
+            retry_backoff_seconds: DEFAULT_SSH_RETRY_BACKOFF_SECONDS,
+            max_backoff_seconds: DEFAULT_SSH_MAX_BACKOFF_SECONDS,
+        }
+    }
+}
+
+impl SandboxSshOptions {
+    /// Replace the default secret keys.
+    pub fn with_secret_keys(mut self, keys: Vec<String>) -> Self {
+        self.secret_keys = keys;
+        self
+    }
+
+    /// Set the sshd start timeout in seconds.
+    pub fn with_timeout(mut self, secs: u32) -> Self {
+        self.timeout_secs = secs;
+        self
+    }
+
+    /// Set the tunnel poll timeout in seconds.
+    pub fn with_tunnel_timeout(mut self, secs: f32) -> Self {
+        self.tunnel_timeout_secs = secs;
+        self
+    }
+
+    /// Set the maximum number of tunnel retries.
+    pub fn with_retries(mut self, retries: u32) -> Self {
+        self.max_retries = retries;
+        self
+    }
+
+    /// Set the initial retry backoff in seconds.
+    pub fn with_retry_backoff(mut self, secs: f32) -> Self {
+        self.retry_backoff_seconds = secs;
+        self
+    }
+
+    /// Set the maximum retry backoff in seconds.
+    pub fn with_max_backoff(mut self, secs: f32) -> Self {
+        self.max_backoff_seconds = secs;
+        self
+    }
+}
+
+/// SSH tunnel connection info.
+#[derive(Debug, Clone)]
+pub struct SandboxSshInfo {
+    pub host: String,
+    pub port: u32,
 }
 
 /// Output handling for sandbox exec streams.
@@ -806,6 +935,24 @@ impl Sandbox {
         sandbox_exec_stream_inner(client, self, options).await
     }
 
+    /// List tunnels currently exposed for this sandbox.
+    pub async fn tunnels(
+        &self,
+        client: &mut ModalClient,
+        timeout_secs: f32,
+    ) -> Result<HashMap<u32, SandboxTunnel>> {
+        sandbox_tunnels_inner(client, self, timeout_secs).await
+    }
+
+    /// Start sshd in this sandbox and return SSH tunnel info.
+    pub async fn start_ssh_tunnel(
+        &self,
+        client: &mut ModalClient,
+        options: SandboxSshOptions,
+    ) -> Result<SandboxSshInfo> {
+        sandbox_start_ssh_tunnel_inner(client, self, options).await
+    }
+
     /// Wait for the sandbox to finish.
     pub async fn wait(
         &self,
@@ -877,6 +1024,24 @@ impl<'a> SandboxService<'a> {
         options: SandboxExecOptions,
     ) -> Result<SandboxExecStream> {
         sandbox_exec_stream_inner(self.client, sandbox, options).await
+    }
+
+    /// List tunnels currently exposed for a sandbox.
+    pub async fn tunnels(
+        &mut self,
+        sandbox: &Sandbox,
+        timeout_secs: f32,
+    ) -> Result<HashMap<u32, SandboxTunnel>> {
+        sandbox_tunnels_inner(self.client, sandbox, timeout_secs).await
+    }
+
+    /// Start sshd in a sandbox and return SSH tunnel info.
+    pub async fn start_ssh_tunnel(
+        &mut self,
+        sandbox: &Sandbox,
+        options: SandboxSshOptions,
+    ) -> Result<SandboxSshInfo> {
+        sandbox_start_ssh_tunnel_inner(self.client, sandbox, options).await
     }
 
     /// List sandboxes for the given options.
@@ -1016,6 +1181,112 @@ async fn sandbox_from_id_inner(client: &mut ModalClient, sandbox_id: &str) -> Re
         .await?;
 
     Ok(Sandbox::new(sandbox_id))
+}
+
+async fn sandbox_tunnels_inner(
+    client: &mut ModalClient,
+    sandbox: &Sandbox,
+    timeout_secs: f32,
+) -> Result<HashMap<u32, SandboxTunnel>> {
+    let response = client
+        .inner_mut()
+        .sandbox_get_tunnels(SandboxGetTunnelsRequest {
+            sandbox_id: sandbox.id().to_string(),
+            timeout: timeout_secs,
+        })
+        .await;
+
+    let response = match response {
+        Ok(resp) => resp.into_inner(),
+        Err(status) if status.code() == tonic::Code::DeadlineExceeded => {
+            return Err(Error::SandboxTimeout(
+                "sandbox tunnel request timed out".to_string(),
+            ));
+        }
+        Err(status) => return Err(Error::Status(status)),
+    };
+
+    let result = response
+        .result
+        .ok_or_else(|| Error::Remote("sandbox tunnel result missing".to_string()))?;
+    ensure_generic_success(&result, "sandbox tunnel request failed")?;
+
+    let mut tunnels = HashMap::new();
+    for tunnel in response.tunnels {
+        let unencrypted_host = tunnel.unencrypted_host.filter(|host| !host.is_empty());
+        let entry = SandboxTunnel {
+            container_port: tunnel.container_port,
+            host: tunnel.host,
+            port: tunnel.port,
+            unencrypted_host,
+            unencrypted_port: tunnel.unencrypted_port,
+        };
+        tunnels.insert(entry.container_port, entry);
+    }
+
+    Ok(tunnels)
+}
+
+async fn sandbox_start_sshd_inner(
+    client: &mut ModalClient,
+    sandbox: &Sandbox,
+    options: &SandboxSshOptions,
+) -> Result<()> {
+    let script = build_sshd_start_script(&options.secret_keys);
+    let exec_options = SandboxExecOptions::new(vec!["bash".to_string(), "-lc".to_string(), script])
+        .with_timeout(options.timeout_secs);
+    let result = sandbox_exec_inner(client, sandbox, exec_options).await?;
+
+    match result.exit_status {
+        SandboxExecExitStatus::Code(0) => Ok(()),
+        SandboxExecExitStatus::Code(code) => {
+            Err(Error::Remote(format!("sshd exited with code {}", code)))
+        }
+        SandboxExecExitStatus::Signal(signal) => Err(Error::Remote(format!(
+            "sshd terminated by signal {}",
+            signal
+        ))),
+    }
+}
+
+async fn sandbox_wait_for_ssh_tunnel_inner(
+    client: &mut ModalClient,
+    sandbox: &Sandbox,
+    options: &SandboxSshOptions,
+) -> Result<SandboxSshInfo> {
+    let mut attempt = 0;
+    let mut backoff = options.retry_backoff_seconds;
+
+    loop {
+        match sandbox_tunnels_inner(client, sandbox, options.tunnel_timeout_secs).await {
+            Ok(tunnels) => {
+                if let Some(tunnel) = tunnels.get(&SSH_PORT) {
+                    let (host, port) = tunnel.tcp_socket();
+                    return Ok(SandboxSshInfo { host, port });
+                }
+                return Err(Error::Remote(
+                    "SSH port 22 not exposed. Create the sandbox with unencrypted port 22."
+                        .to_string(),
+                ));
+            }
+            Err(Error::SandboxTimeout(_)) if attempt < options.max_retries => {
+                sleep(Duration::from_secs_f32(backoff)).await;
+                attempt += 1;
+                backoff = (backoff * 2.0).min(options.max_backoff_seconds);
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+async fn sandbox_start_ssh_tunnel_inner(
+    client: &mut ModalClient,
+    sandbox: &Sandbox,
+    options: SandboxSshOptions,
+) -> Result<SandboxSshInfo> {
+    sandbox_start_sshd_inner(client, sandbox, &options).await?;
+    sleep(Duration::from_millis(500)).await;
+    sandbox_wait_for_ssh_tunnel_inner(client, sandbox, &options).await
 }
 
 async fn sandbox_from_name_inner(
@@ -1654,6 +1925,56 @@ fn format_task_result(result: &crate::api::GenericResult) -> String {
     details
 }
 
+fn ensure_generic_success(result: &crate::api::GenericResult, context: &str) -> Result<()> {
+    let status = result.status();
+    match status {
+        crate::api::generic_result::GenericStatus::Success => Ok(()),
+        crate::api::generic_result::GenericStatus::Timeout
+        | crate::api::generic_result::GenericStatus::IdleTimeout => Err(Error::SandboxTimeout(
+            format!("{}: {}", context, format_task_result(result)),
+        )),
+        _ => Err(Error::Remote(format!(
+            "{}: {}",
+            context,
+            format_task_result(result)
+        ))),
+    }
+}
+
+fn build_sshd_start_script(secret_keys: &[String]) -> String {
+    let mut script = String::from(
+        "set -euo pipefail\n\n\
+mkdir -p /run/sshd /root/.ssh /etc/ssh/sshd_config.d /etc/profile.d\n\
+ssh-keygen -A >/dev/null 2>&1 || true\n\n\
+if pgrep -x sshd >/dev/null; then pkill -x sshd || true; sleep 1; fi\n\n\
+cat > /etc/profile.d/secrets.sh << 'PROFILE_EOF'\n\
+#!/bin/bash\n\
+export IS_SANDBOX=1\n\
+PROFILE_EOF\n\
+chmod 600 /etc/profile.d/secrets.sh\n\n",
+    );
+
+    if !secret_keys.is_empty() {
+        let keys = secret_keys.join(" ");
+        script.push_str(&format!(
+            "# Add env vars from sandbox environment (Modal secrets)\n\
+for key in {keys}; do\n\
+    val=\"${{!key:-}}\"\n\
+    if [ -n \"$val\" ]; then\n\
+        printf 'export %s=%q\\\\n' \"$key\" \"$val\" >> /etc/profile.d/secrets.sh\n\
+    fi\n\
+done\n\n"
+        ));
+    }
+
+    script.push_str(
+        "/usr/sbin/sshd -o PubkeyAuthentication=yes -o PasswordAuthentication=no \\\n\
+    -o PermitRootLogin=prohibit-password\n",
+    );
+
+    script
+}
+
 fn map_wait_result(result: GenericResult) -> Result<SandboxWaitResult> {
     let status = result.status();
     let status_label = format!("{:?}", status);
@@ -1685,7 +2006,8 @@ fn map_wait_result(result: GenericResult) -> Result<SandboxWaitResult> {
 mod tests {
     use super::{
         SandboxLogFileDescriptor, SandboxOptions, SandboxPtyInfo, SandboxPtyType,
-        SandboxVolumeMount, map_poll_response, map_wait_result, normalize_command_router_url,
+        SandboxVolumeMount, build_sshd_start_script, map_poll_response, map_wait_result,
+        normalize_command_router_url,
     };
     use crate::api::VolumeFsVersion;
     use crate::api::pty_info::PtyType;
@@ -1704,6 +2026,35 @@ mod tests {
             normalize_command_router_url("http://example.com:123", false),
             "http://example.com:123"
         );
+    }
+
+    #[test]
+    fn sandbox_options_with_ssh_port_adds_port_22() {
+        let options = SandboxOptions::default().with_ssh_port();
+        assert_eq!(options.unencrypted_ports, Some(vec![22]));
+
+        let options = SandboxOptions::default()
+            .with_unencrypted_ports(vec![80, 443])
+            .with_ssh_port();
+        let ports = options.unencrypted_ports.expect("ports set");
+        assert!(ports.contains(&22));
+        assert!(ports.contains(&80));
+        assert!(ports.contains(&443));
+    }
+
+    #[test]
+    fn build_sshd_start_script_includes_secret_keys() {
+        let script = build_sshd_start_script(&vec!["FOO".to_string(), "BAR".to_string()]);
+        assert!(script.contains("for key in FOO BAR"));
+        assert!(script.contains("export IS_SANDBOX=1"));
+        assert!(script.contains("/usr/sbin/sshd"));
+    }
+
+    #[test]
+    fn build_sshd_start_script_handles_empty_keys() {
+        let script = build_sshd_start_script(&Vec::new());
+        assert!(!script.contains("for key in"));
+        assert!(script.contains("export IS_SANDBOX=1"));
     }
 
     #[test]

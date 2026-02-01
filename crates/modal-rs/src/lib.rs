@@ -80,11 +80,12 @@ pub use environment::{EnvironmentInfo, EnvironmentService};
 pub use error::{Error, Result};
 pub use image::{Image, ImageDockerfileCommandsOptions, ImageService};
 pub use sandbox::{
-    Sandbox, SandboxExecExitStatus, SandboxExecOptions, SandboxExecOutput, SandboxExecOutputStream,
-    SandboxExecPoller, SandboxExecResult, SandboxExecStream, SandboxInfo, SandboxListOptions,
-    SandboxLogEntry, SandboxLogFileDescriptor, SandboxLogsBatch, SandboxLogsOptions,
-    SandboxLogsStream, SandboxOptions, SandboxPtyInfo, SandboxPtyType, SandboxService, SandboxTag,
-    SandboxTaskInfo, SandboxVolumeMount, SandboxWaitResult,
+    DEFAULT_SSH_SECRET_KEYS, Sandbox, SandboxExecExitStatus, SandboxExecOptions, SandboxExecOutput,
+    SandboxExecOutputStream, SandboxExecPoller, SandboxExecResult, SandboxExecStream, SandboxInfo,
+    SandboxListOptions, SandboxLogEntry, SandboxLogFileDescriptor, SandboxLogsBatch,
+    SandboxLogsOptions, SandboxLogsStream, SandboxOptions, SandboxPtyInfo, SandboxPtyType,
+    SandboxService, SandboxSshInfo, SandboxSshOptions, SandboxTag, SandboxTaskInfo, SandboxTunnel,
+    SandboxVolumeMount, SandboxWaitResult,
 };
 pub use secret::{
     Secret, SecretDeleteOptions, SecretFromMapOptions, SecretFromNameOptions, SecretInfo,

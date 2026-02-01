@@ -8,7 +8,7 @@ developer-focused sandbox utilities.
 Implemented (non-exhaustive):
 - `config`, `profile`
 - `secret`, `volume`
-- `sandbox` (create/list/exec/logs/wait/terminate)
+- `sandbox` (create/list/exec/logs/wait/terminate/ssh)
 - `tui` (dashboard, live sandboxes/volumes, volume delete/download, enter sandbox)
 - `shell` (interactive PTY, **sandbox IDs only**)
 
@@ -42,6 +42,16 @@ msh shell "$sb_id"
 
 # Create a sandbox with multiple volumes
 sb_id=$(msh sandbox create my-sandbox --volume my-vol:/workdir --volume data:/mnt/data)
+
+# Create a sandbox with secrets
+sb_id=$(msh sandbox create my-sandbox --modal-secret my-secret --local-secret API_TOKEN)
+
+# Start sshd and print SSH connection info
+msh sandbox ssh "$sb_id"
+#
+# Or create with --ssh to open port 22 and print the SSH command.
+# (Sandbox ID is still printed to stdout; SSH info prints to stderr.)
+sb_id=$(msh sandbox create my-sandbox --ssh)
 
 # Tail sandbox logs
 msh sandbox logs "$sb_id" --follow

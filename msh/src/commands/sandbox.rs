@@ -2,9 +2,10 @@ use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
 use modal_rs::{
     AppOptions, ModalClient, SandboxExecOptions, SandboxListOptions, SandboxLogFileDescriptor,
-    SandboxLogsOptions, SandboxOptions, SandboxVolumeMount, VolumeFromNameOptions, VolumeFsVersion,
-    VolumeUploadOptions,
+    SandboxLogsOptions, SandboxOptions, SandboxSshOptions, SandboxVolumeMount,
+    SecretFromNameOptions, VolumeFromNameOptions, VolumeFsVersion, VolumeUploadOptions,
 };
+use std::collections::HashMap;
 use tokio::time::{Duration, sleep};
 
 use crate::commands::{env_name, helpers::collect_upload_files};
@@ -26,6 +27,15 @@ pub enum SandboxCommands {
             help = "Volume to mount (name or name:path). Can be specified multiple times."
         )]
         volume: Vec<String>,
+        #[arg(long = "modal-secret", help = "Attach named Modal secret")]
+        modal_secret: Vec<String>,
+        #[arg(
+            long = "local-secret",
+            help = "Read KEY from local env and attach as an ephemeral secret"
+        )]
+        local_secret: Vec<String>,
+        #[arg(long, help = "Start sshd and print SSH connection info")]
+        ssh: bool,
         #[arg(long, help = "App name", default_value = "msh")]
         app: String,
         #[arg(long, help = "Image ID")]
@@ -80,6 +90,19 @@ pub enum SandboxCommands {
         #[arg(long, help = "Timeout in seconds")]
         timeout: Option<u32>,
     },
+    /// Start sshd in a sandbox and print connection info.
+    Ssh {
+        #[arg(help = "Sandbox ID")]
+        sandbox_id: String,
+        #[arg(long = "secret-key", help = "Env keys to export in SSH sessions")]
+        secret_key: Vec<String>,
+        #[arg(long, default_value = "30", help = "sshd start timeout in seconds")]
+        timeout: u32,
+        #[arg(long, default_value = "2", help = "Tunnel poll timeout in seconds")]
+        tunnel_timeout: f32,
+        #[arg(long, default_value = "5", help = "Tunnel retries on timeout")]
+        retries: u32,
+    },
 }
 
 pub async fn run(args: SandboxArgs, env: Option<String>) -> Result<()> {
@@ -87,6 +110,9 @@ pub async fn run(args: SandboxArgs, env: Option<String>) -> Result<()> {
         SandboxCommands::Create {
             name,
             volume,
+            modal_secret,
+            local_secret,
+            ssh,
             app,
             image,
             workdir,
@@ -98,6 +124,9 @@ pub async fn run(args: SandboxArgs, env: Option<String>) -> Result<()> {
                 env,
                 name,
                 volumes: volume,
+                modal_secrets: modal_secret,
+                local_secrets: local_secret,
+                ssh,
                 app_name: app,
                 image_id: image,
                 workdir,
@@ -123,6 +152,13 @@ pub async fn run(args: SandboxArgs, env: Option<String>) -> Result<()> {
             sandbox_id,
             timeout,
         } => wait(env, &sandbox_id, timeout).await,
+        SandboxCommands::Ssh {
+            sandbox_id,
+            secret_key,
+            timeout,
+            tunnel_timeout,
+            retries,
+        } => ssh(&sandbox_id, secret_key, timeout, tunnel_timeout, retries).await,
     }
 }
 
@@ -132,6 +168,9 @@ struct CreateParams {
     env: Option<String>,
     name: String,
     volumes: Vec<String>,
+    modal_secrets: Vec<String>,
+    local_secrets: Vec<String>,
+    ssh: bool,
     app_name: String,
     image_id: Option<String>,
     workdir: String,
@@ -145,6 +184,9 @@ async fn create(params: CreateParams) -> Result<()> {
         env,
         name,
         volumes,
+        modal_secrets,
+        local_secrets,
+        ssh,
         app_name,
         image_id,
         workdir,
@@ -167,6 +209,36 @@ async fn create(params: CreateParams) -> Result<()> {
         .with_name(name)
         .with_workdir(&workdir)
         .with_timeout(timeout);
+
+    if ssh {
+        sandbox_options = sandbox_options.with_ssh_port();
+    }
+
+    let mut named_secrets = Vec::new();
+    for secret_name in &modal_secrets {
+        let secret = client
+            .secrets()
+            .from_name(secret_name, &environment, SecretFromNameOptions::default())
+            .await?;
+        named_secrets.push(secret);
+    }
+
+    let mut env_map = HashMap::new();
+    for key in &local_secrets {
+        let value = std::env::var(key)
+            .with_context(|| format!("Missing env var for local secret '{}'", key))?;
+        if value.trim().is_empty() {
+            bail!("Local secret '{}' is empty", key);
+        }
+        env_map.insert(key.clone(), value);
+    }
+
+    if !env_map.is_empty() {
+        sandbox_options = sandbox_options.with_env(env_map);
+    }
+    if !named_secrets.is_empty() {
+        sandbox_options = sandbox_options.with_secrets(named_secrets);
+    }
 
     let mut mounts = Vec::new();
     let mut upload_volume = None;
@@ -242,6 +314,29 @@ async fn create(params: CreateParams) -> Result<()> {
         .await?;
 
     println!("{}", sandbox.id());
+
+    if ssh {
+        let mut keys: Vec<String> = modal_rs::DEFAULT_SSH_SECRET_KEYS
+            .iter()
+            .map(|key| (*key).to_string())
+            .collect();
+        for key in &local_secrets {
+            if !keys.iter().any(|existing| existing == key) {
+                keys.push(key.clone());
+            }
+        }
+        let options = SandboxSshOptions::default().with_secret_keys(keys);
+        let info = client
+            .sandboxes()
+            .start_ssh_tunnel(&sandbox, options)
+            .await?;
+        eprintln!("Host: {}", info.host);
+        eprintln!("Port: {}", info.port);
+        eprintln!(
+            "Command: ssh -o StrictHostKeyChecking=accept-new root@{} -p {}",
+            info.host, info.port
+        );
+    }
     Ok(())
 }
 
@@ -411,6 +506,37 @@ async fn wait(_env: Option<String>, sandbox_id: &str, timeout: Option<u32>) -> R
         );
     }
     bail!("Sandbox finished with status {}", result.status)
+}
+
+async fn ssh(
+    sandbox_id: &str,
+    secret_key: Vec<String>,
+    timeout: u32,
+    tunnel_timeout: f32,
+    retries: u32,
+) -> Result<()> {
+    let mut client = ModalClient::connect().await?;
+    let sandbox = client.sandboxes().from_id(sandbox_id).await?;
+
+    let mut options = SandboxSshOptions::default()
+        .with_timeout(timeout)
+        .with_tunnel_timeout(tunnel_timeout)
+        .with_retries(retries);
+    if !secret_key.is_empty() {
+        options = options.with_secret_keys(secret_key);
+    }
+
+    let info = client
+        .sandboxes()
+        .start_ssh_tunnel(&sandbox, options)
+        .await?;
+    println!("Host: {}", info.host);
+    println!("Port: {}", info.port);
+    println!(
+        "Command: ssh -o StrictHostKeyChecking=accept-new root@{} -p {}",
+        info.host, info.port
+    );
+    Ok(())
 }
 
 async fn exec(sandbox_id: &str, command: Vec<String>, _pty: bool) -> Result<()> {

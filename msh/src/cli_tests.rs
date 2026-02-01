@@ -378,6 +378,9 @@ mod tests {
                 SandboxCommands::Create {
                     name,
                     volume,
+                    modal_secret,
+                    local_secret,
+                    ssh,
                     app,
                     image,
                     workdir,
@@ -387,6 +390,9 @@ mod tests {
                 } => {
                     assert_eq!(name, "my-sandbox");
                     assert!(volume.is_empty());
+                    assert!(modal_secret.is_empty());
+                    assert!(local_secret.is_empty());
+                    assert!(!ssh);
                     assert_eq!(app, "msh");
                     assert!(image.is_none());
                     assert_eq!(workdir, "/workdir");
@@ -426,6 +432,9 @@ mod tests {
                 SandboxCommands::Create {
                     name,
                     volume,
+                    modal_secret,
+                    local_secret,
+                    ssh,
                     app,
                     image,
                     workdir,
@@ -435,6 +444,9 @@ mod tests {
                 } => {
                     assert_eq!(name, "my-sandbox");
                     assert_eq!(volume, vec!["my-vol"]);
+                    assert!(modal_secret.is_empty());
+                    assert!(local_secret.is_empty());
+                    assert!(!ssh);
                     assert_eq!(app, "my-app");
                     assert_eq!(image.as_deref(), Some("im-xxx"));
                     assert_eq!(workdir, "/work");
@@ -467,6 +479,94 @@ mod tests {
                     assert_eq!(volume, vec!["vol-a:/data", "vol-b"]);
                 }
                 _ => panic!("expected SandboxCommands::Create"),
+            },
+            _ => panic!("expected Commands::Sandbox"),
+        }
+    }
+
+    #[test]
+    fn parse_sandbox_create_with_secrets() {
+        let cli = Cli::parse_from([
+            "msh",
+            "sandbox",
+            "create",
+            "my-sandbox",
+            "--modal-secret",
+            "named-secret",
+            "--modal-secret",
+            "other-secret",
+            "--local-secret",
+            "API_TOKEN",
+        ]);
+        match cli.command {
+            Commands::Sandbox(args) => match args.command {
+                SandboxCommands::Create {
+                    name,
+                    modal_secret,
+                    local_secret,
+                    ssh,
+                    ..
+                } => {
+                    assert_eq!(name, "my-sandbox");
+                    assert_eq!(modal_secret, vec!["named-secret", "other-secret"]);
+                    assert_eq!(local_secret, vec!["API_TOKEN"]);
+                    assert!(!ssh);
+                }
+                _ => panic!("expected SandboxCommands::Create"),
+            },
+            _ => panic!("expected Commands::Sandbox"),
+        }
+    }
+
+    #[test]
+    fn parse_sandbox_create_with_ssh() {
+        let cli = Cli::parse_from(["msh", "sandbox", "create", "my-sandbox", "--ssh"]);
+        match cli.command {
+            Commands::Sandbox(args) => match args.command {
+                SandboxCommands::Create { name, ssh, .. } => {
+                    assert_eq!(name, "my-sandbox");
+                    assert!(ssh);
+                }
+                _ => panic!("expected SandboxCommands::Create"),
+            },
+            _ => panic!("expected Commands::Sandbox"),
+        }
+    }
+
+    #[test]
+    fn parse_sandbox_ssh() {
+        let cli = Cli::parse_from([
+            "msh",
+            "sandbox",
+            "ssh",
+            "sb-123456",
+            "--secret-key",
+            "FOO",
+            "--secret-key",
+            "BAR",
+            "--timeout",
+            "10",
+            "--tunnel-timeout",
+            "3",
+            "--retries",
+            "2",
+        ]);
+        match cli.command {
+            Commands::Sandbox(args) => match args.command {
+                SandboxCommands::Ssh {
+                    sandbox_id,
+                    secret_key,
+                    timeout,
+                    tunnel_timeout,
+                    retries,
+                } => {
+                    assert_eq!(sandbox_id, "sb-123456");
+                    assert_eq!(secret_key, vec!["FOO", "BAR"]);
+                    assert_eq!(timeout, 10);
+                    assert_eq!(tunnel_timeout, 3.0);
+                    assert_eq!(retries, 2);
+                }
+                _ => panic!("expected SandboxCommands::Ssh"),
             },
             _ => panic!("expected Commands::Sandbox"),
         }
