@@ -32,6 +32,18 @@ pub enum SecretCommands {
         #[arg(long, help = "Overwrite if exists")]
         force: bool,
     },
+    /// Update (or create) a secret
+    #[command(alias = "upsert")]
+    Update {
+        #[arg(help = "Secret name")]
+        name: String,
+        #[arg(help = "Key=value pairs")]
+        values: Vec<String>,
+        #[arg(long, help = "Load from .env file")]
+        from_dotenv: Option<String>,
+        #[arg(long, help = "Load from JSON file")]
+        from_json: Option<String>,
+    },
     /// Delete a secret
     Delete {
         #[arg(help = "Secret name")]
@@ -53,6 +65,12 @@ pub async fn run(args: SecretArgs, env: Option<String>) -> Result<()> {
             from_json,
             force,
         } => create(env, &name, values, from_dotenv, from_json, force).await,
+        SecretCommands::Update {
+            name,
+            values,
+            from_dotenv,
+            from_json,
+        } => update(env, &name, values, from_dotenv, from_json).await,
         SecretCommands::Delete {
             name,
             allow_missing,
@@ -105,6 +123,43 @@ async fn create(
     from_json: Option<String>,
     _force: bool,
 ) -> Result<()> {
+    let env_map = parse_secret_values(values, from_dotenv, from_json)?;
+
+    let mut client = ModalClient::connect().await?;
+    let environment = env_name(&mut client, env).await?;
+
+    let secret = client
+        .secrets()
+        .from_map(env_map, &environment, SecretFromMapOptions::default())
+        .await?;
+
+    println!("Created secret '{}' with ID: {}", name, secret.id());
+    Ok(())
+}
+
+async fn update(
+    env: Option<String>,
+    name: &str,
+    values: Vec<String>,
+    from_dotenv: Option<String>,
+    from_json: Option<String>,
+) -> Result<()> {
+    let env_map = parse_secret_values(values, from_dotenv, from_json)?;
+
+    let mut client = ModalClient::connect().await?;
+    let environment = env_name(&mut client, env).await?;
+
+    let secret = client.secrets().upsert(name, env_map, &environment).await?;
+
+    println!("Updated secret '{}' (id: {})", name, secret.id());
+    Ok(())
+}
+
+fn parse_secret_values(
+    values: Vec<String>,
+    from_dotenv: Option<String>,
+    from_json: Option<String>,
+) -> Result<HashMap<String, String>> {
     let mut env_map: HashMap<String, String> = HashMap::new();
 
     if let Some(dotenv_path) = from_dotenv {
@@ -142,16 +197,7 @@ async fn create(
         bail!("No secret values provided. Use KEY=VALUE arguments, --from-dotenv, or --from-json.");
     }
 
-    let mut client = ModalClient::connect().await?;
-    let environment = env_name(&mut client, env).await?;
-
-    let secret = client
-        .secrets()
-        .from_map(env_map, &environment, SecretFromMapOptions::default())
-        .await?;
-
-    println!("Created secret '{}' with ID: {}", name, secret.id());
-    Ok(())
+    Ok(env_map)
 }
 
 async fn delete(env: Option<String>, name: &str, allow_missing: bool, yes: bool) -> Result<()> {

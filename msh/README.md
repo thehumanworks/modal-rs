@@ -7,8 +7,9 @@ developer-focused sandbox utilities.
 
 Implemented (non-exhaustive):
 - `config`, `profile`
-- `secret`, `volume`
+- `secret` (create/delete/update), `volume` (get/put/list/cp/rm, recursive get)
 - `sandbox` (create/list/exec/logs/wait/terminate/ssh)
+- `image` (build)
 - `tui` (dashboard, live sandboxes/volumes, volume browse/preview, delete/download, enter sandbox)
 - `shell` (interactive PTY, **sandbox IDs only**)
 
@@ -40,6 +41,9 @@ msh secret delete my-secret --yes
 sb_id=$(msh sandbox create my-sandbox)
 msh shell "$sb_id"
 
+# Create a sandbox without a name
+sb_id=$(msh sandbox create)
+
 # Create a sandbox with multiple volumes
 sb_id=$(msh sandbox create my-sandbox --volume my-vol:/workdir --volume data:/mnt/data)
 
@@ -58,6 +62,18 @@ sb_id=$(msh sandbox create my-sandbox --ssh)
 
 # Tail sandbox logs
 msh sandbox logs "$sb_id" --follow
+
+# Build an image from a Dockerfile
+image_id=$(msh image build --context .)
+
+# Build an image without a Dockerfile
+image_id=$(msh image build --from ubuntu:22.04 --command "RUN apt-get update")
+
+# Update (upsert) a named secret
+msh secret update my-secret KEY=value --from-dotenv .env
+
+# Recursively download a volume directory
+msh volume get my-vol /data --recursive ./data
 ```
 
 ## Shell

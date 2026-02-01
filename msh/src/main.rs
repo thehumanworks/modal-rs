@@ -19,6 +19,7 @@ async fn main() -> Result<()> {
         Commands::Deploy(args) => commands::deploy::run(args, cli.env).await,
         Commands::Dict(args) => commands::dict::run(args, cli.env).await,
         Commands::Environment(args) => commands::environment::run(args).await,
+        Commands::Image(args) => commands::image::run(args, cli.env).await,
         Commands::Launch(args) => commands::launch::run(args, cli.env).await,
         Commands::Profile(args) => commands::profile::run(args).await,
         Commands::Queue(args) => commands::queue::run(args, cli.env).await,

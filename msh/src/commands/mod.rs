@@ -5,6 +5,7 @@ pub mod deploy;
 pub mod dict;
 pub mod environment;
 pub mod helpers;
+pub mod image;
 pub mod launch;
 pub mod profile;
 pub mod queue;

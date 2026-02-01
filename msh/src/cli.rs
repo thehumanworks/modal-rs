@@ -2,9 +2,9 @@ use clap::{Parser, Subcommand};
 
 use crate::commands::{
     app::AppArgs, config::ConfigArgs, container::ContainerArgs, deploy::DeployArgs, dict::DictArgs,
-    environment::EnvironmentArgs, launch::LaunchArgs, profile::ProfileArgs, queue::QueueArgs,
-    run::RunArgs, sandbox::SandboxArgs, secret::SecretArgs, serve::ServeArgs, setup::SetupArgs,
-    shell::ShellArgs, token::TokenArgs, volume::VolumeArgs,
+    environment::EnvironmentArgs, image::ImageArgs, launch::LaunchArgs, profile::ProfileArgs,
+    queue::QueueArgs, run::RunArgs, sandbox::SandboxArgs, secret::SecretArgs, serve::ServeArgs,
+    setup::SetupArgs, shell::ShellArgs, token::TokenArgs, volume::VolumeArgs,
 };
 
 #[derive(Parser)]
@@ -60,6 +60,9 @@ pub enum Commands {
 
     /// Manage volumes
     Volume(VolumeArgs),
+
+    /// Manage images
+    Image(ImageArgs),
 
     // === Configuration ===
     /// Manage configuration

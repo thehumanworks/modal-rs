@@ -21,7 +21,7 @@ pub enum SandboxCommands {
     /// Create a sandbox
     Create {
         #[arg(help = "Sandbox name")]
-        name: String,
+        name: Option<String>,
         #[arg(
             long,
             help = "Volume to mount (name or name:path). Can be specified multiple times."
@@ -46,8 +46,14 @@ pub enum SandboxCommands {
             help = "Working directory / mount path"
         )]
         workdir: String,
+        #[arg(long, help = "Encrypted port to open")]
+        port: Vec<u16>,
+        #[arg(long = "port-plain", help = "Unencrypted port to open")]
+        port_plain: Vec<u16>,
         #[arg(long, help = "Timeout in seconds", default_value = "300")]
         timeout: u32,
+        #[arg(long, help = "Idle timeout in seconds")]
+        idle_timeout: Option<u32>,
         #[arg(long, help = "Upload current directory to volume")]
         upload_cwd: bool,
         #[arg(long, default_value = "8", help = "Parallel upload concurrency")]
@@ -116,7 +122,10 @@ pub async fn run(args: SandboxArgs, env: Option<String>) -> Result<()> {
             app,
             image,
             workdir,
+            port,
+            port_plain,
             timeout,
+            idle_timeout,
             upload_cwd,
             put_concurrency,
         } => {
@@ -130,7 +139,10 @@ pub async fn run(args: SandboxArgs, env: Option<String>) -> Result<()> {
                 app_name: app,
                 image_id: image,
                 workdir,
+                encrypted_ports: port,
+                unencrypted_ports: port_plain,
                 timeout,
+                idle_timeout,
                 upload_cwd,
                 put_concurrency,
             })
@@ -166,7 +178,7 @@ const DEFAULT_IMAGE_ID: &str = "im-WvQtea3MvL6X7KP65Rtv3n";
 
 struct CreateParams {
     env: Option<String>,
-    name: String,
+    name: Option<String>,
     volumes: Vec<String>,
     modal_secrets: Vec<String>,
     local_secrets: Vec<String>,
@@ -174,7 +186,10 @@ struct CreateParams {
     app_name: String,
     image_id: Option<String>,
     workdir: String,
+    encrypted_ports: Vec<u16>,
+    unencrypted_ports: Vec<u16>,
     timeout: u32,
+    idle_timeout: Option<u32>,
     upload_cwd: bool,
     put_concurrency: usize,
 }
@@ -190,7 +205,10 @@ async fn create(params: CreateParams) -> Result<()> {
         app_name,
         image_id,
         workdir,
+        encrypted_ports,
+        unencrypted_ports,
         timeout,
+        idle_timeout,
         upload_cwd,
         put_concurrency,
     } = params;
@@ -206,9 +224,26 @@ async fn create(params: CreateParams) -> Result<()> {
     let image = client.image().from_id(image_id_str).await?;
 
     let mut sandbox_options = SandboxOptions::default()
-        .with_name(name)
         .with_workdir(&workdir)
         .with_timeout(timeout);
+
+    if let Some(name) = name {
+        sandbox_options = sandbox_options.with_name(name);
+    }
+
+    if !encrypted_ports.is_empty() {
+        let ports = encrypted_ports.into_iter().map(u32::from).collect();
+        sandbox_options = sandbox_options.with_encrypted_ports(ports);
+    }
+
+    if !unencrypted_ports.is_empty() {
+        let ports = unencrypted_ports.into_iter().map(u32::from).collect();
+        sandbox_options = sandbox_options.with_unencrypted_ports(ports);
+    }
+
+    if let Some(idle_timeout) = idle_timeout {
+        sandbox_options = sandbox_options.with_idle_timeout(idle_timeout);
+    }
 
     if ssh {
         sandbox_options = sandbox_options.with_ssh_port();

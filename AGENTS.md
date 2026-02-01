@@ -84,6 +84,10 @@ and adding follow-up tasks when necessary.
 - Modal shell task list: `msh/TASKS.md`
 - Volume browser paths should use `Path/PathBuf` with `path_slash` normalization before API calls (Modal volume paths are POSIX-style).
 - msh `secret create` currently uses `modal_rs::SecretService::from_map`, which creates an *ephemeral* secret; named secret creation still needs SDK support.
+- msh `secret update`/`upsert` uses `SecretService::upsert` to overwrite or create named secrets.
+- msh `image build` parses a local Dockerfile (single `FROM`) or uses `--from` plus `--command` to build via `Image::dockerfile_commands`.
+- msh `sandbox create` allows no name and supports `--port` (encrypted), `--port-plain` (unencrypted), and `--idle-timeout`.
+- msh `volume get --recursive` mirrors a volume directory locally using `VolumeService::list_files`.
 - `modal shell` (CLI parity) runs an interactive command in a container; it can attach to a running Container ID or Sandbox ID and uses a PTY-style streamed exec rather than SSH.
 - Task command router currently exposes PTY start but no resize RPC; `msh shell` sets PTY size once.
 - `msh shell` batches stdin writes (3ms/4KiB defaults) to reduce per-keystroke lag; adjust in `msh/src/commands/shell.rs` if needed.

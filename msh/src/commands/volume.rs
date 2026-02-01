@@ -5,8 +5,8 @@ use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
 use modal_rs::{
     ModalClient, VolumeCopyOptions, VolumeCreateOptions, VolumeDeleteOptions,
-    VolumeDownloadOptions, VolumeFromNameOptions, VolumeListOptions, VolumeRemoveOptions,
-    VolumeUploadFile, VolumeUploadOptions,
+    VolumeDownloadOptions, VolumeFromNameOptions, VolumeListFilesOptions, VolumeListOptions,
+    VolumeRemoveOptions, VolumeUploadFile, VolumeUploadOptions,
 };
 
 use crate::commands::{
@@ -53,6 +53,8 @@ pub enum VolumeCommands {
         local_destination: Option<String>,
         #[arg(short, long, help = "Overwrite existing files")]
         force: bool,
+        #[arg(long, help = "Download recursively")]
+        recursive: bool,
     },
     /// Upload a file or directory to a volume
     Put {
@@ -101,7 +103,18 @@ pub async fn run(args: VolumeArgs, env: Option<String>) -> Result<()> {
             remote_path,
             local_destination,
             force,
-        } => get(env, &volume_name, &remote_path, local_destination, force).await,
+            recursive,
+        } => {
+            get(
+                env,
+                &volume_name,
+                &remote_path,
+                local_destination,
+                force,
+                recursive,
+            )
+            .await
+        }
         VolumeCommands::Put {
             volume_name,
             local_path,
@@ -201,6 +214,7 @@ async fn get(
     remote_path: &str,
     local_destination: Option<String>,
     force: bool,
+    recursive: bool,
 ) -> Result<()> {
     let mut client = ModalClient::connect().await?;
     let environment = env_name(&mut client, env).await?;
@@ -209,6 +223,10 @@ async fn get(
         .volumes()
         .from_name(volume_name, &environment, VolumeFromNameOptions::default())
         .await?;
+
+    if recursive {
+        return get_recursive(&mut client, &volume, remote_path, local_destination, force).await;
+    }
 
     let mut stream = client
         .volumes()
@@ -249,6 +267,113 @@ async fn get(
     }
 
     Ok(())
+}
+
+async fn get_recursive(
+    client: &mut ModalClient,
+    volume: &modal_rs::Volume,
+    remote_path: &str,
+    local_destination: Option<String>,
+    force: bool,
+) -> Result<()> {
+    if local_destination.as_deref() == Some("-") {
+        bail!("--recursive cannot be used with stdout output.");
+    }
+
+    let local_root = match local_destination {
+        Some(dest) => Path::new(&dest).to_path_buf(),
+        None => std::env::current_dir().context("resolve current directory")?,
+    };
+
+    if local_root.exists() && !local_root.is_dir() {
+        bail!(
+            "Local destination '{}' is not a directory.",
+            local_root.display()
+        );
+    }
+
+    if !local_root.exists() {
+        std::fs::create_dir_all(&local_root).with_context(|| {
+            format!(
+                "Failed to create local destination directory {}",
+                local_root.display()
+            )
+        })?;
+    }
+
+    let entries = client
+        .volumes()
+        .list_files(
+            volume.id(),
+            remote_path,
+            VolumeListFilesOptions::recursive(),
+        )
+        .await?;
+
+    let remote_root = normalize_remote_root(remote_path);
+    let mut downloaded = 0usize;
+
+    for entry in entries {
+        if entry.file_type.is_dir() {
+            continue;
+        }
+
+        let relative = relative_remote_path(&remote_root, &entry.path);
+        if relative.is_empty() {
+            continue;
+        }
+
+        let local_path = local_root.join(&relative);
+        if local_path.exists() && !force {
+            bail!(
+                "File '{}' already exists. Use --force to overwrite.",
+                local_path.display()
+            );
+        }
+
+        if let Some(parent) = local_path.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("Failed to create directory {}", parent.display()))?;
+        }
+
+        let mut stream = client
+            .volumes()
+            .get_file_stream(volume, &entry.path, VolumeDownloadOptions::default())
+            .await?;
+
+        use tokio_stream::StreamExt;
+        let mut file = std::fs::File::create(&local_path)
+            .with_context(|| format!("Failed to create file: {}", local_path.display()))?;
+        while let Some(chunk) = stream.next().await {
+            let data = chunk?;
+            file.write_all(&data)?;
+        }
+        downloaded += 1;
+    }
+
+    println!(
+        "Downloaded {} file(s) to '{}'",
+        downloaded,
+        local_root.display()
+    );
+    Ok(())
+}
+
+fn normalize_remote_root(remote_path: &str) -> String {
+    if remote_path == "/" {
+        "/".to_string()
+    } else {
+        remote_path.trim_end_matches('/').to_string()
+    }
+}
+
+fn relative_remote_path(remote_root: &str, full_path: &str) -> String {
+    if remote_root == "/" {
+        return full_path.trim_start_matches('/').to_string();
+    }
+
+    let stripped = full_path.strip_prefix(remote_root).unwrap_or(full_path);
+    stripped.trim_start_matches('/').to_string()
 }
 
 async fn put(

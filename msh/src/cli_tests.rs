@@ -9,8 +9,9 @@ mod tests {
 
     use crate::cli::{Cli, Commands};
     use crate::commands::{
-        config::ConfigCommands, dict::DictCommands, profile::ProfileCommands, queue::QueueCommands,
-        sandbox::SandboxCommands, secret::SecretCommands, shell::ShellArgs, volume::VolumeCommands,
+        config::ConfigCommands, dict::DictCommands, image::ImageCommands, profile::ProfileCommands,
+        queue::QueueCommands, sandbox::SandboxCommands, secret::SecretCommands, shell::ShellArgs,
+        volume::VolumeCommands,
     };
 
     // ===== CLI Parsing Tests =====
@@ -75,6 +76,36 @@ mod tests {
                     assert!(!force);
                 }
                 _ => panic!("expected SecretCommands::Create"),
+            },
+            _ => panic!("expected Commands::Secret"),
+        }
+    }
+
+    #[test]
+    fn parse_secret_update() {
+        let cli = Cli::parse_from([
+            "msh",
+            "secret",
+            "update",
+            "my-secret",
+            "KEY1=value1",
+            "--from-json",
+            "secrets.json",
+        ]);
+        match cli.command {
+            Commands::Secret(args) => match args.command {
+                SecretCommands::Update {
+                    name,
+                    values,
+                    from_dotenv,
+                    from_json,
+                } => {
+                    assert_eq!(name, "my-secret");
+                    assert_eq!(values, vec!["KEY1=value1"]);
+                    assert!(from_dotenv.is_none());
+                    assert_eq!(from_json.as_deref(), Some("secrets.json"));
+                }
+                _ => panic!("expected SecretCommands::Update"),
             },
             _ => panic!("expected Commands::Secret"),
         }
@@ -263,11 +294,13 @@ mod tests {
                     remote_path,
                     local_destination,
                     force,
+                    recursive,
                 } => {
                     assert_eq!(volume_name, "my-volume");
                     assert_eq!(remote_path, "/data/file.txt");
                     assert_eq!(local_destination.as_deref(), Some("./local-file.txt"));
                     assert!(force);
+                    assert!(!recursive);
                 }
                 _ => panic!("expected VolumeCommands::Get"),
             },
@@ -281,9 +314,26 @@ mod tests {
         match cli.command {
             Commands::Volume(args) => match args.command {
                 VolumeCommands::Get {
-                    local_destination, ..
+                    local_destination,
+                    recursive,
+                    ..
                 } => {
                     assert_eq!(local_destination.as_deref(), Some("-"));
+                    assert!(!recursive);
+                }
+                _ => panic!("expected VolumeCommands::Get"),
+            },
+            _ => panic!("expected Commands::Volume"),
+        }
+    }
+
+    #[test]
+    fn parse_volume_get_recursive() {
+        let cli = Cli::parse_from(["msh", "volume", "get", "my-volume", "/data", "--recursive"]);
+        match cli.command {
+            Commands::Volume(args) => match args.command {
+                VolumeCommands::Get { recursive, .. } => {
+                    assert!(recursive);
                 }
                 _ => panic!("expected VolumeCommands::Get"),
             },
@@ -384,11 +434,14 @@ mod tests {
                     app,
                     image,
                     workdir,
+                    port,
+                    port_plain,
                     timeout,
+                    idle_timeout,
                     upload_cwd,
                     put_concurrency,
                 } => {
-                    assert_eq!(name, "my-sandbox");
+                    assert_eq!(name.as_deref(), Some("my-sandbox"));
                     assert!(volume.is_empty());
                     assert!(modal_secret.is_empty());
                     assert!(local_secret.is_empty());
@@ -396,9 +449,26 @@ mod tests {
                     assert_eq!(app, "msh");
                     assert!(image.is_none());
                     assert_eq!(workdir, "/workdir");
+                    assert!(port.is_empty());
+                    assert!(port_plain.is_empty());
                     assert_eq!(timeout, 300);
+                    assert!(idle_timeout.is_none());
                     assert!(!upload_cwd);
                     assert_eq!(put_concurrency, 8);
+                }
+                _ => panic!("expected SandboxCommands::Create"),
+            },
+            _ => panic!("expected Commands::Sandbox"),
+        }
+    }
+
+    #[test]
+    fn parse_sandbox_create_without_name() {
+        let cli = Cli::parse_from(["msh", "sandbox", "create"]);
+        match cli.command {
+            Commands::Sandbox(args) => match args.command {
+                SandboxCommands::Create { name, .. } => {
+                    assert!(name.is_none());
                 }
                 _ => panic!("expected SandboxCommands::Create"),
             },
@@ -421,8 +491,14 @@ mod tests {
             "im-xxx",
             "--workdir",
             "/work",
+            "--port",
+            "443",
+            "--port-plain",
+            "22",
             "--timeout",
             "600",
+            "--idle-timeout",
+            "120",
             "--upload-cwd",
             "--put-concurrency",
             "16",
@@ -438,11 +514,14 @@ mod tests {
                     app,
                     image,
                     workdir,
+                    port,
+                    port_plain,
                     timeout,
+                    idle_timeout,
                     upload_cwd,
                     put_concurrency,
                 } => {
-                    assert_eq!(name, "my-sandbox");
+                    assert_eq!(name.as_deref(), Some("my-sandbox"));
                     assert_eq!(volume, vec!["my-vol"]);
                     assert!(modal_secret.is_empty());
                     assert!(local_secret.is_empty());
@@ -450,7 +529,10 @@ mod tests {
                     assert_eq!(app, "my-app");
                     assert_eq!(image.as_deref(), Some("im-xxx"));
                     assert_eq!(workdir, "/work");
+                    assert_eq!(port, vec![443]);
+                    assert_eq!(port_plain, vec![22]);
                     assert_eq!(timeout, 600);
+                    assert_eq!(idle_timeout, Some(120));
                     assert!(upload_cwd);
                     assert_eq!(put_concurrency, 16);
                 }
@@ -475,7 +557,7 @@ mod tests {
         match cli.command {
             Commands::Sandbox(args) => match args.command {
                 SandboxCommands::Create { name, volume, .. } => {
-                    assert_eq!(name, "my-sandbox");
+                    assert_eq!(name.as_deref(), Some("my-sandbox"));
                     assert_eq!(volume, vec!["vol-a:/data", "vol-b"]);
                 }
                 _ => panic!("expected SandboxCommands::Create"),
@@ -507,7 +589,7 @@ mod tests {
                     ssh,
                     ..
                 } => {
-                    assert_eq!(name, "my-sandbox");
+                    assert_eq!(name.as_deref(), Some("my-sandbox"));
                     assert_eq!(modal_secret, vec!["named-secret", "other-secret"]);
                     assert_eq!(local_secret, vec!["API_TOKEN"]);
                     assert!(!ssh);
@@ -524,8 +606,43 @@ mod tests {
         match cli.command {
             Commands::Sandbox(args) => match args.command {
                 SandboxCommands::Create { name, ssh, .. } => {
-                    assert_eq!(name, "my-sandbox");
+                    assert_eq!(name.as_deref(), Some("my-sandbox"));
                     assert!(ssh);
+                }
+                _ => panic!("expected SandboxCommands::Create"),
+            },
+            _ => panic!("expected Commands::Sandbox"),
+        }
+    }
+
+    #[test]
+    fn parse_sandbox_create_with_ports() {
+        let cli = Cli::parse_from([
+            "msh",
+            "sandbox",
+            "create",
+            "--port",
+            "443",
+            "--port",
+            "8443",
+            "--port-plain",
+            "22",
+            "--idle-timeout",
+            "45",
+        ]);
+        match cli.command {
+            Commands::Sandbox(args) => match args.command {
+                SandboxCommands::Create {
+                    port,
+                    port_plain,
+                    idle_timeout,
+                    name,
+                    ..
+                } => {
+                    assert!(name.is_none());
+                    assert_eq!(port, vec![443, 8443]);
+                    assert_eq!(port_plain, vec![22]);
+                    assert_eq!(idle_timeout, Some(45));
                 }
                 _ => panic!("expected SandboxCommands::Create"),
             },
@@ -799,6 +916,43 @@ mod tests {
     fn parse_tui() {
         let cli = Cli::parse_from(["msh", "tui"]);
         assert!(matches!(cli.command, Commands::Tui));
+    }
+
+    #[test]
+    fn parse_image_build() {
+        let cli = Cli::parse_from([
+            "msh",
+            "image",
+            "build",
+            "--context",
+            "./ctx",
+            "--dockerfile",
+            "./ctx/Dockerfile",
+            "--from",
+            "ubuntu:22.04",
+            "--app",
+            "my-app",
+            "--command",
+            "RUN echo hello",
+        ]);
+        match cli.command {
+            Commands::Image(args) => match args.command {
+                ImageCommands::Build {
+                    dockerfile,
+                    context,
+                    from,
+                    app,
+                    command,
+                } => {
+                    assert_eq!(dockerfile.as_deref(), Some("./ctx/Dockerfile"));
+                    assert_eq!(context, "./ctx");
+                    assert_eq!(from.as_deref(), Some("ubuntu:22.04"));
+                    assert_eq!(app, "my-app");
+                    assert_eq!(command, vec!["RUN echo hello"]);
+                }
+            },
+            _ => panic!("expected Commands::Image"),
+        }
     }
 
     // ===== JSON Output Validation Tests =====

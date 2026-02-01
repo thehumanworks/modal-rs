@@ -172,6 +172,32 @@ impl<'a> SecretService<'a> {
         Ok(Secret::new(response.secret_id, None))
     }
 
+    /// Create or update a named Secret from a map of key-value pairs.
+    pub async fn upsert(
+        &mut self,
+        name: &str,
+        env: HashMap<String, String>,
+        environment: &str,
+    ) -> Result<Secret> {
+        if name.trim().is_empty() {
+            return Err(Error::Invalid("secret name cannot be empty".to_string()));
+        }
+
+        let response = self
+            .client
+            .inner_mut()
+            .secret_get_or_create(SecretGetOrCreateRequest {
+                deployment_name: name.to_string(),
+                environment_name: environment.to_string(),
+                env_dict: env,
+                ..Default::default()
+            })
+            .await?
+            .into_inner();
+
+        Ok(Secret::new(response.secret_id, Some(name.to_string())))
+    }
+
     /// Delete a named Secret.
     pub async fn delete(
         &mut self,

@@ -205,22 +205,22 @@ Implemented already (not exhaustive):
 
 ### CLI / TUI
 
-- [ ] CLI-IMG-001 Build images via `msh image build`. Files: `msh/src/commands/image.rs` (new), `msh/src/main.rs`, `msh/src/cli_tests.rs`. DoD:
+- [x] CLI-IMG-001 Build images via `msh image build`. Files: `msh/src/commands/image.rs` (new), `msh/src/main.rs`, `msh/src/cli_tests.rs`. DoD:
   - Build an image from a Dockerfile/context and print the resulting image ID.
   - Allow using the returned image ID with `msh sandbox create --image`.
 
-- [ ] CLI-SAN-001 Unnamed sandbox create. Files: `msh/src/commands/sandbox.rs`, `msh/src/cli_tests.rs`. DoD:
+- [x] CLI-SAN-001 Unnamed sandbox create. Files: `msh/src/commands/sandbox.rs`, `msh/src/cli_tests.rs`. DoD:
   - `msh sandbox create` no longer requires a positional name.
   - When name is omitted, create a sandbox with no name (ID-only workflow).
 
-- [ ] CLI-SAN-002 Sandbox create ports + timeouts. Files: `msh/src/commands/sandbox.rs`, `msh/src/cli_tests.rs`. DoD:
+- [x] CLI-SAN-002 Sandbox create ports + timeouts. Files: `msh/src/commands/sandbox.rs`, `msh/src/cli_tests.rs`. DoD:
   - Support encrypted ports and unencrypted ports (separate flags).
   - Add `--idle-timeout` (seconds) in addition to `--timeout`.
 
-- [ ] CLI-VOL-001 Recursive volume download. Files: `msh/src/commands/volume.rs`, `msh/src/cli_tests.rs`. DoD:
+- [x] CLI-VOL-001 Recursive volume download. Files: `msh/src/commands/volume.rs`, `msh/src/cli_tests.rs`. DoD:
   - Add a recursive download option that mirrors a volume directory locally.
 
-- [ ] CLI-SEC-001 Secret update/upsert. Files: `msh/src/commands/secret.rs`, `crates/modal-rs/src/secret.rs` (if needed), `msh/src/cli_tests.rs`. DoD:
+- [x] CLI-SEC-001 Secret update/upsert. Files: `msh/src/commands/secret.rs`, `crates/modal-rs/src/secret.rs` (if needed), `msh/src/cli_tests.rs`. DoD:
   - Update/overwrite a named secret from env/map inputs.
   - Explicitly document overwrite behavior (e.g., `--overwrite` or a dedicated `update` subcommand).
 
