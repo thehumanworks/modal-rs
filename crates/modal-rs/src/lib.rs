@@ -81,10 +81,10 @@ pub use error::{Error, Result};
 pub use image::{Image, ImageDockerfileCommandsOptions, ImageService};
 pub use sandbox::{
     Sandbox, SandboxExecExitStatus, SandboxExecOptions, SandboxExecOutput, SandboxExecOutputStream,
-    SandboxExecResult, SandboxExecStream, SandboxInfo, SandboxListOptions, SandboxLogEntry,
-    SandboxLogFileDescriptor, SandboxLogsBatch, SandboxLogsOptions, SandboxLogsStream,
-    SandboxOptions, SandboxPtyInfo, SandboxPtyType, SandboxService, SandboxTag, SandboxTaskInfo,
-    SandboxVolumeMount, SandboxWaitResult,
+    SandboxExecPoller, SandboxExecResult, SandboxExecStream, SandboxInfo, SandboxListOptions,
+    SandboxLogEntry, SandboxLogFileDescriptor, SandboxLogsBatch, SandboxLogsOptions,
+    SandboxLogsStream, SandboxOptions, SandboxPtyInfo, SandboxPtyType, SandboxService, SandboxTag,
+    SandboxTaskInfo, SandboxVolumeMount, SandboxWaitResult,
 };
 pub use secret::{
     Secret, SecretDeleteOptions, SecretFromMapOptions, SecretFromNameOptions, SecretInfo,

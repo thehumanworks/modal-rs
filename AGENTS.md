@@ -86,6 +86,7 @@ and adding follow-up tasks when necessary.
 - `modal shell` (CLI parity) runs an interactive command in a container; it can attach to a running Container ID or Sandbox ID and uses a PTY-style streamed exec rather than SSH.
 - Task command router currently exposes PTY start but no resize RPC; `msh shell` sets PTY size once.
 - `msh shell` batches stdin writes (3ms/4KiB defaults) to reduce per-keystroke lag; adjust in `msh/src/commands/shell.rs` if needed.
+- `msh shell` now polls TaskExecPoll alongside TaskExecWait to avoid hangs on `exit` when the wait RPC stalls; shutdown is driven by the first exit status that arrives.
 - CLI env resolution falls back to the sole workspace environment (typically `main`) only when no default is configured; it should error if multiple environments exist.
 - For onboarding and examples, see `msh/README.md`; keep that doc updated as features land.
 

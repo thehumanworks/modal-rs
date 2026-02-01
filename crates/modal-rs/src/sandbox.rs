@@ -18,9 +18,9 @@ use crate::image::Image;
 use crate::secret::{Secret, merge_env_into_secrets};
 use crate::task_command_router::task_command_router_client::TaskCommandRouterClient;
 use crate::task_command_router::{
-    TaskExecStartRequest, TaskExecStderrConfig, TaskExecStdinWriteRequest,
-    TaskExecStdioFileDescriptor, TaskExecStdioReadRequest, TaskExecStdoutConfig,
-    TaskExecWaitRequest,
+    TaskExecPollRequest, TaskExecPollResponse, TaskExecStartRequest, TaskExecStderrConfig,
+    TaskExecStdinWriteRequest, TaskExecStdioFileDescriptor, TaskExecStdioReadRequest,
+    TaskExecStdoutConfig, TaskExecWaitRequest,
 };
 use crate::volume::Volume;
 use std::collections::HashMap;
@@ -463,6 +463,8 @@ pub struct SandboxExecStream {
     stderr: Option<SandboxExecOutputStream>,
     /// Join handle that resolves when the exec exits.
     wait: Option<JoinHandle<Result<SandboxExecExitStatus>>>,
+    poll_client:
+        TaskCommandRouterClient<InterceptedService<Channel, TaskCommandRouterAuthInterceptor>>,
     stdin_client: Option<
         TaskCommandRouterClient<InterceptedService<Channel, TaskCommandRouterAuthInterceptor>>,
     >,
@@ -485,6 +487,15 @@ impl SandboxExecStream {
     /// Take ownership of the wait handle.
     pub fn take_wait(&mut self) -> Option<JoinHandle<Result<SandboxExecExitStatus>>> {
         self.wait.take()
+    }
+
+    /// Create a poller for checking exec exit status without waiting.
+    pub fn poller(&self) -> SandboxExecPoller {
+        SandboxExecPoller {
+            client: self.poll_client.clone(),
+            task_id: self.stdin_task_id.clone(),
+            exec_id: self.stdin_exec_id.clone(),
+        }
     }
 
     /// Write bytes to stdin for the exec.
@@ -526,6 +537,27 @@ impl SandboxExecStream {
             })
             .await?;
         Ok(())
+    }
+}
+
+/// Poller for checking exec exit status without blocking on TaskExecWait.
+pub struct SandboxExecPoller {
+    client: TaskCommandRouterClient<InterceptedService<Channel, TaskCommandRouterAuthInterceptor>>,
+    task_id: String,
+    exec_id: String,
+}
+
+impl SandboxExecPoller {
+    pub async fn poll_exit(&mut self) -> Result<Option<SandboxExecExitStatus>> {
+        let response = self
+            .client
+            .task_exec_poll(TaskExecPollRequest {
+                task_id: self.task_id.clone(),
+                exec_id: self.exec_id.clone(),
+            })
+            .await?
+            .into_inner();
+        Ok(map_poll_response(response))
     }
 }
 
@@ -1395,6 +1427,7 @@ async fn sandbox_exec_stream_inner(
         );
     }
 
+    let poll_client = command_router.clone();
     let stdin_client = if stdin_eof {
         None
     } else {
@@ -1433,6 +1466,7 @@ async fn sandbox_exec_stream_inner(
         stdout: Some(stdout_rx),
         stderr: Some(stderr_rx),
         wait: Some(wait),
+        poll_client,
         stdin_client,
         stdin_task_id: task_id,
         stdin_exec_id,
@@ -1598,6 +1632,17 @@ async fn read_exec_stream(
     Ok(output)
 }
 
+fn map_poll_response(response: TaskExecPollResponse) -> Option<SandboxExecExitStatus> {
+    response.exit_status.map(|status| match status {
+        crate::task_command_router::task_exec_poll_response::ExitStatus::Code(code) => {
+            SandboxExecExitStatus::Code(code)
+        }
+        crate::task_command_router::task_exec_poll_response::ExitStatus::Signal(signal) => {
+            SandboxExecExitStatus::Signal(signal)
+        }
+    })
+}
+
 fn format_task_result(result: &crate::api::GenericResult) -> String {
     let mut details = format!("{:?}", result.status());
     if !result.exception.is_empty() {
@@ -1640,12 +1685,13 @@ fn map_wait_result(result: GenericResult) -> Result<SandboxWaitResult> {
 mod tests {
     use super::{
         SandboxLogFileDescriptor, SandboxOptions, SandboxPtyInfo, SandboxPtyType,
-        SandboxVolumeMount, map_wait_result, normalize_command_router_url,
+        SandboxVolumeMount, map_poll_response, map_wait_result, normalize_command_router_url,
     };
     use crate::api::VolumeFsVersion;
     use crate::api::pty_info::PtyType;
     use crate::api::{GenericResult, generic_result::GenericStatus};
     use crate::error::Error;
+    use crate::task_command_router::TaskExecPollResponse;
     use crate::volume::Volume;
 
     #[test]
@@ -1714,6 +1760,38 @@ mod tests {
         assert_eq!(proto.env_term_program, "Terminal");
         assert_eq!(proto.pty_type, PtyType::Shell as i32);
         assert!(!proto.no_terminate_on_idle_stdin);
+    }
+
+    #[test]
+    fn poll_response_none_is_unset() {
+        let response = TaskExecPollResponse { exit_status: None };
+        assert!(map_poll_response(response).is_none());
+    }
+
+    #[test]
+    fn poll_response_code_maps_status() {
+        let response = TaskExecPollResponse {
+            exit_status: Some(
+                crate::task_command_router::task_exec_poll_response::ExitStatus::Code(7),
+            ),
+        };
+        assert_eq!(
+            map_poll_response(response),
+            Some(super::SandboxExecExitStatus::Code(7))
+        );
+    }
+
+    #[test]
+    fn poll_response_signal_maps_status() {
+        let response = TaskExecPollResponse {
+            exit_status: Some(
+                crate::task_command_router::task_exec_poll_response::ExitStatus::Signal(9),
+            ),
+        };
+        assert_eq!(
+            map_poll_response(response),
+            Some(super::SandboxExecExitStatus::Signal(9))
+        );
     }
 
     #[test]

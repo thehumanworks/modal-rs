@@ -1,4 +1,5 @@
 use std::io::IsTerminal;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -6,7 +7,7 @@ use clap::Args;
 use crossterm::terminal;
 use modal_rs::{ModalClient, SandboxExecOptions, SandboxPtyInfo};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::time::{Instant, sleep};
+use tokio::time::{Instant, MissedTickBehavior, sleep};
 
 #[derive(Args)]
 pub struct ShellArgs {
@@ -109,6 +110,7 @@ pub async fn run(args: ShellArgs, _env: Option<String>) -> Result<()> {
     let wait_handle = exec
         .take_wait()
         .context("exec stream did not provide wait handle")?;
+    let poller = exec.poller();
 
     let _raw = RawModeGuard::enter()?;
     // TODO: Update PTY size on resize once a command router resize RPC is available.
@@ -183,10 +185,16 @@ pub async fn run(args: ShellArgs, _env: Option<String>) -> Result<()> {
         Ok::<(), anyhow::Error>(())
     });
 
-    let exit_status = match wait_handle.await {
-        Ok(result) => result?,
-        Err(err) => bail!("exec wait task failed: {err}"),
-    };
+    let poller = Arc::new(tokio::sync::Mutex::new(poller));
+    let poller_handle = poller.clone();
+    let exit_status = await_exit_with_poll(wait_handle, Duration::from_millis(200), move || {
+        let poller_handle = poller_handle.clone();
+        async move {
+            let mut poller = poller_handle.lock().await;
+            poller.poll_exit().await
+        }
+    })
+    .await?;
 
     let _ = done_tx.send(true);
     let shutdown_timeout = Duration::from_millis(200);
@@ -249,6 +257,38 @@ async fn join_with_timeout(
     }
 }
 
+async fn await_exit_with_poll<F, Fut, E>(
+    mut wait_handle: tokio::task::JoinHandle<Result<modal_rs::SandboxExecExitStatus, E>>,
+    poll_interval: Duration,
+    mut poll: F,
+) -> Result<modal_rs::SandboxExecExitStatus>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<Option<modal_rs::SandboxExecExitStatus>, E>>,
+    E: std::error::Error + Send + Sync + 'static,
+{
+    let start = Instant::now() + poll_interval;
+    let mut ticker = tokio::time::interval_at(start, poll_interval);
+    ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+
+    loop {
+        tokio::select! {
+            res = &mut wait_handle => {
+                return match res {
+                    Ok(result) => result.map_err(anyhow::Error::from),
+                    Err(err) => bail!("exec wait task failed: {err}"),
+                };
+            }
+            _ = ticker.tick() => {
+                if let Some(status) = poll().await? {
+                    wait_handle.abort();
+                    return Ok(status);
+                }
+            }
+        }
+    }
+}
+
 struct StdinBatcher {
     max_bytes: usize,
     buffer: Vec<u8>,
@@ -278,8 +318,12 @@ impl StdinBatcher {
 
 #[cfg(test)]
 mod tests {
-    use super::{StdinBatcher, join_with_timeout};
-    use std::time::Instant;
+    use super::{StdinBatcher, await_exit_with_poll, join_with_timeout};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use std::time::{Duration, Instant};
 
     #[test]
     fn batcher_flushes_on_threshold() {
@@ -340,5 +384,54 @@ mod tests {
         let join_err = handle.await.unwrap_err();
         assert!(join_err.is_cancelled());
         assert!(start.elapsed() < std::time::Duration::from_secs(1));
+    }
+
+    #[tokio::test]
+    async fn await_exit_with_poll_returns_polled_status() {
+        let wait_handle = tokio::spawn(async {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            Ok::<_, modal_rs::Error>(modal_rs::SandboxExecExitStatus::Code(1))
+        });
+
+        let counter = Arc::new(AtomicUsize::new(0));
+        let poll_counter = counter.clone();
+        let status = await_exit_with_poll(wait_handle, Duration::from_millis(5), move || {
+            let poll_counter = poll_counter.clone();
+            async move {
+                let attempt = poll_counter.fetch_add(1, Ordering::SeqCst);
+                if attempt >= 2 {
+                    Ok::<_, modal_rs::Error>(Some(modal_rs::SandboxExecExitStatus::Code(0)))
+                } else {
+                    Ok::<_, modal_rs::Error>(None)
+                }
+            }
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(status, modal_rs::SandboxExecExitStatus::Code(0));
+        assert!(counter.load(Ordering::SeqCst) >= 3);
+    }
+
+    #[tokio::test]
+    async fn await_exit_with_poll_returns_wait_status() {
+        let wait_handle = tokio::spawn(async {
+            Ok::<_, modal_rs::Error>(modal_rs::SandboxExecExitStatus::Code(42))
+        });
+
+        let counter = Arc::new(AtomicUsize::new(0));
+        let poll_counter = counter.clone();
+        let status = await_exit_with_poll(wait_handle, Duration::from_secs(1), move || {
+            let poll_counter = poll_counter.clone();
+            async move {
+                poll_counter.fetch_add(1, Ordering::SeqCst);
+                Ok::<_, modal_rs::Error>(None)
+            }
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(status, modal_rs::SandboxExecExitStatus::Code(42));
+        assert_eq!(counter.load(Ordering::SeqCst), 0);
     }
 }
