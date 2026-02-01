@@ -1,16 +1,13 @@
-use std::path::Path;
-
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
 use modal_rs::{
     AppOptions, ModalClient, SandboxExecOptions, SandboxListOptions, SandboxLogFileDescriptor,
     SandboxLogsOptions, SandboxOptions, SandboxVolumeMount, VolumeFromNameOptions, VolumeFsVersion,
-    VolumeUploadFile, VolumeUploadOptions,
+    VolumeUploadOptions,
 };
 use tokio::time::{Duration, sleep};
-use walkdir::WalkDir;
 
-use crate::commands::env_name;
+use crate::commands::{env_name, helpers::collect_upload_files};
 
 #[derive(Args)]
 pub struct SandboxArgs {
@@ -24,8 +21,8 @@ pub enum SandboxCommands {
     Create {
         #[arg(help = "Sandbox name")]
         name: String,
-        #[arg(long, help = "Volume name to mount")]
-        volume: Option<String>,
+        #[arg(long, help = "Volume to mount (name or name:path). Can be specified multiple times.")]
+        volume: Vec<String>,
         #[arg(long, help = "App name", default_value = "msh")]
         app: String,
         #[arg(long, help = "Image ID")]
@@ -97,7 +94,7 @@ pub async fn run(args: SandboxArgs, env: Option<String>) -> Result<()> {
             create(CreateParams {
                 env,
                 name,
-                volume_name: volume,
+                volumes: volume,
                 app_name: app,
                 image_id: image,
                 workdir,
@@ -131,7 +128,7 @@ const DEFAULT_IMAGE_ID: &str = "im-WvQtea3MvL6X7KP65Rtv3n";
 struct CreateParams {
     env: Option<String>,
     name: String,
-    volume_name: Option<String>,
+    volumes: Vec<String>,
     app_name: String,
     image_id: Option<String>,
     workdir: String,
@@ -144,7 +141,7 @@ async fn create(params: CreateParams) -> Result<()> {
     let CreateParams {
         env,
         name,
-        volume_name,
+        volumes,
         app_name,
         image_id,
         workdir,
@@ -168,7 +165,21 @@ async fn create(params: CreateParams) -> Result<()> {
         .with_workdir(&workdir)
         .with_timeout(timeout);
 
-    if let Some(vol_name) = volume_name {
+    let mut mounts = Vec::new();
+    let mut upload_volume = None;
+
+    for vol_str in &volumes {
+        let (vol_name, mount_path) = if let Some((name, path)) = vol_str.split_once(':') {
+            (name.to_string(), path.to_string())
+        } else {
+            // Backward compatibility: if single volume and no path, use workdir
+            if volumes.len() == 1 {
+                (vol_str.clone(), workdir.clone())
+            } else {
+                (vol_str.clone(), format!("/mnt/{}", vol_str))
+            }
+        };
+
         let volume = client
             .volumes()
             .from_name(
@@ -178,10 +189,18 @@ async fn create(params: CreateParams) -> Result<()> {
             )
             .await?;
 
-        if upload_cwd {
-            let cwd = std::env::current_dir().context("resolve current working directory")?;
-            let files = collect_upload_files(&cwd)?;
-            client
+        if mount_path == workdir {
+            upload_volume = Some((volume.clone(), vol_name.clone()));
+        }
+        
+        mounts.push(SandboxVolumeMount::new(volume.id(), mount_path));
+    }
+
+    if upload_cwd {
+        if let Some((volume, vol_name)) = upload_volume {
+             let cwd = std::env::current_dir().context("resolve current working directory")?;
+             let files = collect_upload_files(&cwd, "").await?;
+             client
                 .volumes()
                 .upload(
                     &volume,
@@ -190,10 +209,13 @@ async fn create(params: CreateParams) -> Result<()> {
                 )
                 .await?;
             eprintln!("Uploaded current directory to volume '{}'", vol_name);
+        } else if !volumes.is_empty() {
+             eprintln!("Warning: --upload-cwd specified but no volume mounted at workdir '{}'. Skipping upload.", workdir);
         }
-
-        sandbox_options =
-            sandbox_options.with_volumes(vec![SandboxVolumeMount::new(volume.id(), workdir)]);
+    }
+    
+    if !mounts.is_empty() {
+        sandbox_options = sandbox_options.with_volumes(mounts);
     }
 
     let sandbox = client
@@ -257,40 +279,6 @@ async fn list(env: Option<String>, app: Option<String>, json: bool) -> Result<()
     }
 
     Ok(())
-}
-
-fn collect_upload_files(root: &Path) -> Result<Vec<VolumeUploadFile>> {
-    let mut files = Vec::new();
-
-    for entry in WalkDir::new(root)
-        .follow_links(false)
-        .into_iter()
-        .filter_entry(|e| {
-            let name = e.file_name().to_string_lossy();
-            name != ".git" && name != "target" && name != "node_modules"
-        })
-    {
-        let entry = entry.context("walk directory")?;
-        if entry.file_type().is_dir() {
-            continue;
-        }
-        let path = entry.path();
-        let rel = path
-            .strip_prefix(root)
-            .with_context(|| format!("path {} is not under {}", path.display(), root.display()))?;
-
-        let data = std::fs::read(path).with_context(|| format!("read file {}", path.display()))?;
-        files.push(VolumeUploadFile::new(
-            rel.to_string_lossy().to_string(),
-            data,
-        ));
-    }
-
-    if files.is_empty() {
-        bail!("No files found to upload in {}", root.display());
-    }
-
-    Ok(files)
 }
 
 async fn terminate(_env: Option<String>, sandbox_id: &str) -> Result<()> {

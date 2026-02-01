@@ -8,9 +8,8 @@ use modal_rs::{
     VolumeDownloadOptions, VolumeFromNameOptions, VolumeListOptions, VolumeRemoveOptions,
     VolumeUploadFile, VolumeUploadOptions,
 };
-use walkdir::WalkDir;
 
-use crate::commands::{env_name, helpers::confirm_or_bail};
+use crate::commands::{env_name, helpers::{confirm_or_bail, collect_upload_files}};
 
 #[derive(Args)]
 pub struct VolumeArgs {
@@ -270,7 +269,7 @@ async fn put(
     }
 
     let files = if local.is_dir() {
-        collect_upload_files(local, remote_path.as_deref().unwrap_or(""))?
+        collect_upload_files(local, remote_path.as_deref().unwrap_or("")).await?
     } else {
         let data =
             std::fs::read(local).with_context(|| format!("Failed to read file: {}", local_path))?;
@@ -293,40 +292,6 @@ async fn put(
     client.volumes().upload(&volume, files, options).await?;
     println!("Uploaded to volume '{}'", volume_name);
     Ok(())
-}
-
-fn collect_upload_files(root: &Path, base_remote: &str) -> Result<Vec<VolumeUploadFile>> {
-    let mut files = Vec::new();
-
-    for entry in WalkDir::new(root).follow_links(false) {
-        let entry = entry.context("walk directory")?;
-        if entry.file_type().is_dir() {
-            continue;
-        }
-        let path = entry.path();
-        let rel = path
-            .strip_prefix(root)
-            .with_context(|| format!("path {} is not under {}", path.display(), root.display()))?;
-
-        let remote = if base_remote.is_empty() {
-            rel.to_string_lossy().to_string()
-        } else {
-            format!(
-                "{}/{}",
-                base_remote.trim_end_matches('/'),
-                rel.to_string_lossy()
-            )
-        };
-
-        let data = std::fs::read(path).with_context(|| format!("read file {}", path.display()))?;
-        files.push(VolumeUploadFile::new(remote, data));
-    }
-
-    if files.is_empty() {
-        bail!("No files found to upload in {}", root.display());
-    }
-
-    Ok(files)
 }
 
 async fn rm(

@@ -386,7 +386,7 @@ mod tests {
                     put_concurrency,
                 } => {
                     assert_eq!(name, "my-sandbox");
-                    assert!(volume.is_none());
+                    assert!(volume.is_empty());
                     assert_eq!(app, "msh");
                     assert!(image.is_none());
                     assert_eq!(workdir, "/workdir");
@@ -434,7 +434,7 @@ mod tests {
                     put_concurrency,
                 } => {
                     assert_eq!(name, "my-sandbox");
-                    assert_eq!(volume.as_deref(), Some("my-vol"));
+                    assert_eq!(volume, vec!["my-vol"]);
                     assert_eq!(app, "my-app");
                     assert_eq!(image.as_deref(), Some("im-xxx"));
                     assert_eq!(workdir, "/work");

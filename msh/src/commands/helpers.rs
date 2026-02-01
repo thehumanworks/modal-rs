@@ -1,5 +1,9 @@
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
+use ignore::WalkBuilder;
+use modal_rs::VolumeUploadFile;
 use std::io::{self, BufRead, IsTerminal, Write};
+use std::path::Path;
+use tokio::task::JoinSet;
 
 pub fn confirm_or_bail(yes: bool, warning: &str) -> Result<()> {
     if yes {
@@ -38,6 +42,66 @@ fn confirm_with_io<R: BufRead, W: Write>(
     }
 
     bail!("Confirmation required");
+}
+
+pub async fn collect_upload_files(root: &Path, base_remote: &str) -> Result<Vec<VolumeUploadFile>> {
+    let walker = WalkBuilder::new(root)
+        .hidden(false)
+        .git_ignore(true)
+        .filter_entry(|e| e.file_name() != ".git")
+        .build();
+
+    let mut join_set = JoinSet::new();
+    // We need to collect paths first because WalkBuilder is not Send and cannot be used across await points easily if we were to iterate and spawn.
+    // Actually JoinSet::spawn takes a future.
+    // But the iterator yields results.
+    
+    let mut found_any = false;
+
+    for result in walker {
+        let entry = result.context("walk directory")?;
+        if entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false) {
+            continue;
+        }
+        found_any = true;
+        let path = entry.into_path();
+        let root = root.to_path_buf();
+        let base_remote = base_remote.to_string();
+
+        join_set.spawn(async move {
+            let rel = path
+                .strip_prefix(&root)
+                .with_context(|| format!("path {} is not under {}", path.display(), root.display()))?;
+
+            let remote = if base_remote.is_empty() {
+                rel.to_string_lossy().to_string()
+            } else {
+                format!(
+                    "{}/{}",
+                    base_remote.trim_end_matches('/'),
+                    rel.to_string_lossy()
+                )
+            };
+
+            let data = tokio::fs::read(&path).await.with_context(|| format!("read file {}", path.display()))?;
+            Ok::<_, anyhow::Error>(VolumeUploadFile::new(remote, data))
+        });
+    }
+
+    if !found_any {
+         bail!("No files found to upload in {}", root.display());
+    }
+
+    let mut files = Vec::new();
+    while let Some(res) = join_set.join_next().await {
+        files.push(res??);
+    }
+    
+    if files.is_empty() {
+        bail!("No files found to upload in {}", root.display());
+    }
+
+    Ok(files)
 }
 
 #[cfg(test)]
