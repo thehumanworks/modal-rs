@@ -9,7 +9,10 @@ use modal_rs::{
     VolumeUploadFile, VolumeUploadOptions,
 };
 
-use crate::commands::{env_name, helpers::{confirm_or_bail, collect_upload_files}};
+use crate::commands::{
+    env_name,
+    helpers::{collect_upload_files, confirm_or_bail},
+};
 
 #[derive(Args)]
 pub struct VolumeArgs {

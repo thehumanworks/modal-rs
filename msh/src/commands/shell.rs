@@ -82,20 +82,20 @@ pub async fn run(args: ShellArgs, _env: Option<String>) -> Result<()> {
 
     let (cols, rows) = terminal::size().unwrap_or((80, 24));
     let mut pty = SandboxPtyInfo::shell(rows as u32, cols as u32);
-    if let Ok(term) = std::env::var("TERM") {
-        if !term.trim().is_empty() {
-            pty = pty.with_env_term(term);
-        }
+    if let Ok(term) = std::env::var("TERM")
+        && !term.trim().is_empty()
+    {
+        pty = pty.with_env_term(term);
     }
-    if let Ok(colorterm) = std::env::var("COLORTERM") {
-        if !colorterm.trim().is_empty() {
-            pty = pty.with_env_colorterm(colorterm);
-        }
+    if let Ok(colorterm) = std::env::var("COLORTERM")
+        && !colorterm.trim().is_empty()
+    {
+        pty = pty.with_env_colorterm(colorterm);
     }
-    if let Ok(term_program) = std::env::var("TERM_PROGRAM") {
-        if !term_program.trim().is_empty() {
-            pty = pty.with_env_term_program(term_program);
-        }
+    if let Ok(term_program) = std::env::var("TERM_PROGRAM")
+        && !term_program.trim().is_empty()
+    {
+        pty = pty.with_env_term_program(term_program);
     }
 
     let options = SandboxExecOptions::new(vec![args.cmd]).with_pty_info(pty);

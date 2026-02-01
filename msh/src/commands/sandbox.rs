@@ -21,7 +21,10 @@ pub enum SandboxCommands {
     Create {
         #[arg(help = "Sandbox name")]
         name: String,
-        #[arg(long, help = "Volume to mount (name or name:path). Can be specified multiple times.")]
+        #[arg(
+            long,
+            help = "Volume to mount (name or name:path). Can be specified multiple times."
+        )]
         volume: Vec<String>,
         #[arg(long, help = "App name", default_value = "msh")]
         app: String,
@@ -170,8 +173,20 @@ async fn create(params: CreateParams) -> Result<()> {
 
     for vol_str in &volumes {
         let (vol_name, mount_path) = if let Some((name, path)) = vol_str.split_once(':') {
+            if name.is_empty() {
+                bail!("Volume name cannot be empty in '{}'", vol_str);
+            }
+            if path.is_empty() {
+                bail!("Mount path cannot be empty for volume '{}'", name);
+            }
+            if !path.starts_with('/') {
+                bail!("Mount path must be absolute: '{}'", path);
+            }
             (name.to_string(), path.to_string())
         } else {
+            if vol_str.is_empty() {
+                bail!("Volume name cannot be empty.");
+            }
             // Backward compatibility: if single volume and no path, use workdir
             if volumes.len() == 1 {
                 (vol_str.clone(), workdir.clone())
@@ -192,15 +207,15 @@ async fn create(params: CreateParams) -> Result<()> {
         if mount_path == workdir {
             upload_volume = Some((volume.clone(), vol_name.clone()));
         }
-        
+
         mounts.push(SandboxVolumeMount::new(volume.id(), mount_path));
     }
 
     if upload_cwd {
         if let Some((volume, vol_name)) = upload_volume {
-             let cwd = std::env::current_dir().context("resolve current working directory")?;
-             let files = collect_upload_files(&cwd, "").await?;
-             client
+            let cwd = std::env::current_dir().context("resolve current working directory")?;
+            let files = collect_upload_files(&cwd, "").await?;
+            client
                 .volumes()
                 .upload(
                     &volume,
@@ -209,11 +224,14 @@ async fn create(params: CreateParams) -> Result<()> {
                 )
                 .await?;
             eprintln!("Uploaded current directory to volume '{}'", vol_name);
-        } else if !volumes.is_empty() {
-             eprintln!("Warning: --upload-cwd specified but no volume mounted at workdir '{}'. Skipping upload.", workdir);
+        } else {
+            eprintln!(
+                "Warning: --upload-cwd specified but no volume mounted at workdir '{}'. Skipping upload.",
+                workdir
+            );
         }
     }
-    
+
     if !mounts.is_empty() {
         sandbox_options = sandbox_options.with_volumes(mounts);
     }

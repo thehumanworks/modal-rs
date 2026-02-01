@@ -9,7 +9,7 @@ Implemented (non-exhaustive):
 - `config`, `profile`
 - `secret`, `volume`
 - `sandbox` (create/list/exec/logs/wait/terminate)
-- `tui` scaffold
+- `tui` (dashboard, live sandboxes/volumes, volume delete/download, enter sandbox)
 - `shell` (interactive PTY, **sandbox IDs only**)
 
 Stubs / not yet implemented:
@@ -39,6 +39,9 @@ msh secret delete my-secret --yes
 # Create a sandbox and open an interactive shell
 sb_id=$(msh sandbox create my-sandbox)
 msh shell "$sb_id"
+
+# Create a sandbox with multiple volumes
+sb_id=$(msh sandbox create my-sandbox --volume my-vol:/workdir --volume data:/mnt/data)
 
 # Tail sandbox logs
 msh sandbox logs "$sb_id" --follow

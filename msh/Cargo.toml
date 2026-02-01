@@ -16,7 +16,6 @@ tokio.workspace = true
 tokio-stream.workspace = true
 tonic.workspace = true
 ignore = "0.4"
-walkdir = "2"
 
 [[bin]]
 name = "msh"

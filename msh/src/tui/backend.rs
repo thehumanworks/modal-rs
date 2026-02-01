@@ -106,9 +106,14 @@ async fn list_volumes(env: Option<String>) -> Result<Vec<VolumeRow>> {
 
     let items = volumes
         .into_iter()
-        .map(|v| VolumeRow {
-            id: v.id().to_string(),
-            name: v.name().unwrap_or(v.id()).to_string(),
+        .map(|v| {
+            let canonical_name = v.name().map(|name| name.to_string());
+            let display_name = canonical_name.clone().unwrap_or_else(|| v.id().to_string());
+            VolumeRow {
+                id: v.id().to_string(),
+                name: display_name,
+                canonical_name,
+            }
         })
         .collect();
 

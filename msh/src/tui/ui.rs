@@ -150,7 +150,7 @@ fn render_sandboxes(app: &App, frame: &mut Frame, area: Rect) {
         ),
     )
     .block(Block::default().borders(Borders::ALL).title("Sandboxes"))
-    .highlight_style(
+    .row_highlight_style(
         Style::default()
             .bg(Color::DarkGray)
             .add_modifier(Modifier::BOLD),
@@ -196,7 +196,7 @@ fn render_volumes(app: &App, frame: &mut Frame, area: Rect) {
         ),
     )
     .block(Block::default().borders(Borders::ALL).title("Volumes"))
-    .highlight_style(
+    .row_highlight_style(
         Style::default()
             .bg(Color::DarkGray)
             .add_modifier(Modifier::BOLD),

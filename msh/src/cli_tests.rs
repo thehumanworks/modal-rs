@@ -449,6 +449,30 @@ mod tests {
     }
 
     #[test]
+    fn parse_sandbox_create_with_multiple_volumes() {
+        let cli = Cli::parse_from([
+            "msh",
+            "sandbox",
+            "create",
+            "my-sandbox",
+            "--volume",
+            "vol-a:/data",
+            "--volume",
+            "vol-b",
+        ]);
+        match cli.command {
+            Commands::Sandbox(args) => match args.command {
+                SandboxCommands::Create { name, volume, .. } => {
+                    assert_eq!(name, "my-sandbox");
+                    assert_eq!(volume, vec!["vol-a:/data", "vol-b"]);
+                }
+                _ => panic!("expected SandboxCommands::Create"),
+            },
+            _ => panic!("expected Commands::Sandbox"),
+        }
+    }
+
+    #[test]
     fn parse_sandbox_terminate() {
         let cli = Cli::parse_from(["msh", "sandbox", "terminate", "sb-123456"]);
         match cli.command {

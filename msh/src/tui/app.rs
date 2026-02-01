@@ -12,6 +12,7 @@ pub struct SandboxRow {
 pub struct VolumeRow {
     pub id: String,
     pub name: String,
+    pub canonical_name: Option<String>,
 }
 
 #[derive(Debug)]
@@ -232,6 +233,7 @@ impl App {
             BackendEvent::VolumeDeleted(result) => match result {
                 Ok(name) => {
                     self.status_message = Some(format!("Deleted volume '{}'", name));
+                    self.volumes_loading = true;
                     self.queue_command(AppCommand::RefreshVolumes);
                 }
                 Err(err) => {
@@ -281,6 +283,11 @@ impl App {
                         prompt: format!("Delete volume '{}'? (y/n)", name),
                         kind: ConfirmKind::DeleteVolume { name },
                     });
+                } else if let Some(display) = self.selected_volume_display_name() {
+                    self.status_message = Some(format!(
+                        "Volume '{}' has no name; delete requires a named volume.",
+                        display
+                    ));
                 }
             }
             KeyCode::Char('g') => {
@@ -293,6 +300,11 @@ impl App {
                         buffer: String::new(),
                         kind: TextKind::DownloadVolume { name },
                     });
+                } else if let Some(display) = self.selected_volume_display_name() {
+                    self.status_message = Some(format!(
+                        "Volume '{}' has no name; download requires a named volume.",
+                        display
+                    ));
                 }
             }
             _ => {}
@@ -300,6 +312,17 @@ impl App {
     }
 
     fn handle_input(&mut self, key: KeyEvent) -> bool {
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            match key.code {
+                KeyCode::Char('c') | KeyCode::Char('q') => {
+                    self.running = false;
+                    self.input = None;
+                    return true;
+                }
+                _ => {}
+            }
+        }
+
         let Some(mode) = self.input.clone() else {
             return false;
         };
@@ -404,6 +427,12 @@ impl App {
     fn selected_volume_name(&self) -> Option<String> {
         self.volumes_selected
             .and_then(|idx| self.volumes.get(idx))
+            .and_then(|row| row.canonical_name.clone())
+    }
+
+    fn selected_volume_display_name(&self) -> Option<String> {
+        self.volumes_selected
+            .and_then(|idx| self.volumes.get(idx))
             .map(|row| row.name.clone())
     }
 
@@ -462,10 +491,10 @@ fn select_preserving_id<T: Identifiable>(items: &[T], previous: Option<String>) 
     if items.is_empty() {
         return None;
     }
-    if let Some(prev) = previous {
-        if let Some(idx) = items.iter().position(|item| item.id() == prev) {
-            return Some(idx);
-        }
+    if let Some(prev) = previous
+        && let Some(idx) = items.iter().position(|item| item.id() == prev)
+    {
+        return Some(idx);
     }
     Some(0)
 }

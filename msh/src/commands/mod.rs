@@ -25,10 +25,10 @@ pub fn not_implemented(command: &str) -> Result<()> {
 }
 
 pub async fn env_name(client: &mut ModalClient, cli_env: Option<String>) -> Result<String> {
-    if let Some(env) = cli_env {
-        if !env.trim().is_empty() {
-            return Ok(env);
-        }
+    if let Some(env) = cli_env
+        && !env.trim().is_empty()
+    {
+        return Ok(env);
     }
 
     if let Some(env) = client.environment() {

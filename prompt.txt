@@ -1,9 +1,0 @@
-Do focused web searches and gather expert knowledge on using Ratatui for TUIs.
-Learn more about styling, best practices, and common pitfalls.
-
-Once confident in the knowledge, plan the work to make the `msh` TUI work:
-- List sandboxes.
-- Enter a sandbox via PTY.
-- List volumes.
-- Delete or download volumes.
-- Ensure all tabs are integrated and working.
