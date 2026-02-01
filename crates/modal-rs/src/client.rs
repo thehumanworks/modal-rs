@@ -8,6 +8,7 @@ use tonic::{Request, Status};
 use crate::api::modal_client_client::ModalClientClient;
 use crate::api::{AppGetOrCreateRequest, ObjectCreationType};
 use crate::app::{App, AppService};
+use crate::dict::DictService;
 use crate::environment::EnvironmentService;
 use crate::error::Result;
 use crate::image::ImageService;
@@ -180,6 +181,16 @@ impl ModalClient {
     /// Access secret operations via a namespaced service (alias of `secrets`).
     pub fn secret(&mut self) -> SecretService<'_> {
         SecretService::new(self)
+    }
+
+    /// Access dict operations via a namespaced service.
+    pub fn dicts(&mut self) -> DictService<'_> {
+        DictService::new(self)
+    }
+
+    /// Access dict operations via a namespaced service (alias of `dicts`).
+    pub fn dict(&mut self) -> DictService<'_> {
+        DictService::new(self)
     }
 
     /// Access environment operations via a namespaced service.
