@@ -100,5 +100,20 @@ Known gaps:
   - Remaining: browse + upload progress.
   - Files: `msh/src/tui/app.rs`, `msh/src/tui/ui.rs`
 
+- [ ] MSH-TUI-004 Volume browser (list + preview without download).
+  - Behavior: Enter on a volume opens `/` listing; Enter on a directory lists it; Enter on a file renders contents in a viewer (preserve formatting); Left-arrow/Backspace goes up a directory; Esc returns to volumes list.
+  - Files:
+    - `msh/src/tui/app.rs` (browser state, path stack, selection, input handling)
+    - `msh/src/tui/ui.rs` (directory list + file viewer rendering + footer hints)
+    - `msh/src/tui/backend.rs` + `msh/src/tui/mod.rs` (list files + fetch file content commands)
+    - `crates/modal-rs/src/volume.rs` (add list-files helper using VolumeListFiles2/VolumeListFiles)
+  - Tests:
+    - App state: enter volume -> root listing; enter dir -> path stack updates; backspace/left pops; esc returns to volume list.
+    - File preview: empty file, utf-8 file, non-utf8/binary file -> show warning; large file truncation/scroll behavior.
+    - Backend: list files returns entries sorted (dir-first) and preserves selection on refresh.
+  - Sources:
+    - Modal Python/Go/JS SDK volume list/browse implementations (see `tasks/resources/` and modal-labs SDK repos referenced in `crates/modal-rs/AGENTS.md`).
+    - Modal API proto for VolumeListFiles2/FileEntry (`crates/modal-rs/src/api.proto`).
+
 - [ ] MSH-TUI-003 Logs screen streams stdout/stderr and supports paging/export.
   - Files: `msh/src/tui/app.rs`, `msh/src/tui/ui.rs`
