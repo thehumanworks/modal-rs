@@ -56,6 +56,19 @@ Known gaps:
 - [x] MSH-CLI-004 Implement `msh volume rm` (recursive).
   - File: `msh/src/commands/volume.rs`
 
+- [~] MSH-CLI-007 Implement `msh shell` interactive PTY (sandbox ID attach).
+  - File: `msh/src/commands/shell.rs`
+  - TODO: support container IDs and module/file refs.
+
+- [ ] MSH-CLI-008 Fix `msh shell` exit handling (no Ctrl+C after `exit`).
+  - File: `msh/src/commands/shell.rs`
+
+- [ ] MSH-CLI-009 Local file copy helpers (msh-only): upload into sandbox and volumes.
+  - Files: `msh/src/commands/sandbox.rs`, `msh/src/commands/volume.rs`
+
+- [ ] MSH-CLI-010 Multiple volume mounts in sandbox create using `--volume mount:path` format.
+  - File: `msh/src/commands/sandbox.rs`
+
 - [ ] MSH-CLI-005 Implement `msh dict *`:
   - create, list (`--json`), clear (`--yes`), delete (`--allow-missing`, `--yes`), get, items (`--all`, `--repr`, `--json`)
   - File: `msh/src/commands/dict.rs`

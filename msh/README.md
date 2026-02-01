@@ -1,0 +1,76 @@
+# msh — Modal Rust CLI
+
+`msh` is the Rust CLI companion to the `modal-rs` SDK. It mirrors the `modal` CLI surface and adds
+developer-focused sandbox utilities.
+
+## Current State
+
+Implemented (non-exhaustive):
+- `config`, `profile`
+- `secret`, `volume`
+- `sandbox` (create/list/exec/logs/wait/terminate)
+- `tui` scaffold
+- `shell` (interactive PTY, **sandbox IDs only**)
+
+Stubs / not yet implemented:
+- `app`, `deploy`, `run`, `serve`, `launch`, `container`, `environment`, `token`, `setup`
+- `dict`, `queue` (blocked on SDK support)
+
+## Environment Resolution
+
+If `--env` is not provided:
+1) Use profile default / `MODAL_ENVIRONMENT` if set.
+2) Otherwise list environments; if there is **exactly one**, use it (typically `main`).
+3) If multiple exist, error and require `--env`.
+
+## Usage Examples
+
+```bash
+# List volumes
+msh volume list
+
+# Create a volume and upload a file
+msh volume create my-vol
+msh volume put my-vol ./local.txt /remote.txt
+
+# Delete a secret (confirmation required unless --yes)
+msh secret delete my-secret --yes
+
+# Create a sandbox and open an interactive shell
+sb_id=$(msh sandbox create my-sandbox)
+msh shell "$sb_id"
+
+# Tail sandbox logs
+msh sandbox logs "$sb_id" --follow
+```
+
+## Shell
+
+`msh shell` opens an interactive PTY session in a sandbox and streams stdin/stdout/stderr.
+Currently supported:
+- Sandbox IDs only (`sb-...`).
+- Requires a TTY.
+- PTY size is set once at start (no resize RPC available).
+- Stdin is micro-batched (3ms / 4KiB) for responsiveness.
+
+## Build & Test
+
+```bash
+cargo build -p msh
+cargo test -p msh
+```
+
+Note: protobuf compilation requires `protoc` on your `PATH` when building `modal-rs`.
+
+## Performance Bench (Optional)
+
+There is an ignored microbench for stdin batching:
+
+```bash
+cargo test -p msh -- --ignored bench_batcher_throughput
+```
+
+## Related Docs
+
+- `msh/TASKS.md` — task list and roadmap
+- `specs/` — CLI parity specs

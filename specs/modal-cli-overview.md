@@ -41,7 +41,8 @@ Commands must exist with the same names and help-grouping:
 ### Errors and Exit Codes
 
 - Non-existent objects should map to a clear error message and non-zero exit code.
-- Confirmation gates (`--yes`) must fail fast when required and not set.
+- Confirmation gates (`--yes`) must fail fast when required and not set for non-interactive use.
+- When stdin is a TTY, destructive commands should prompt for confirmation and wait for input.
 
 ## Implementation Notes (msh)
 

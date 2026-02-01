@@ -10,7 +10,7 @@ use modal_rs::{
 };
 use walkdir::WalkDir;
 
-use crate::commands::env_name;
+use crate::commands::{env_name, helpers::confirm_or_bail};
 
 #[derive(Args)]
 pub struct VolumeArgs {
@@ -122,7 +122,7 @@ pub async fn run(args: VolumeArgs, env: Option<String>) -> Result<()> {
 
 async fn create(env: Option<String>, name: &str, version: Option<u32>) -> Result<()> {
     let mut client = ModalClient::connect().await?;
-    let environment = env_name(&client, env)?;
+    let environment = env_name(&mut client, env).await?;
 
     let mut options = VolumeCreateOptions::allow_existing();
     if let Some(v) = version {
@@ -141,7 +141,7 @@ async fn create(env: Option<String>, name: &str, version: Option<u32>) -> Result
 
 async fn list(env: Option<String>, json: bool) -> Result<()> {
     let mut client = ModalClient::connect().await?;
-    let environment = env_name(&client, env)?;
+    let environment = env_name(&mut client, env).await?;
 
     let volumes = client
         .volumes()
@@ -174,14 +174,13 @@ async fn list(env: Option<String>, json: bool) -> Result<()> {
 }
 
 async fn delete(env: Option<String>, name: &str, allow_missing: bool, yes: bool) -> Result<()> {
-    if !yes {
-        eprintln!("Warning: This will permanently delete volume '{}'.", name);
-        eprintln!("Use --yes to confirm.");
-        bail!("Confirmation required");
-    }
+    confirm_or_bail(
+        yes,
+        &format!("Warning: This will permanently delete volume '{}'.", name),
+    )?;
 
     let mut client = ModalClient::connect().await?;
-    let environment = env_name(&client, env)?;
+    let environment = env_name(&mut client, env).await?;
 
     let options = if allow_missing {
         VolumeDeleteOptions::allow_missing()
@@ -202,7 +201,7 @@ async fn get(
     force: bool,
 ) -> Result<()> {
     let mut client = ModalClient::connect().await?;
-    let environment = env_name(&client, env)?;
+    let environment = env_name(&mut client, env).await?;
 
     let volume = client
         .volumes()
@@ -258,7 +257,7 @@ async fn put(
     force: bool,
 ) -> Result<()> {
     let mut client = ModalClient::connect().await?;
-    let environment = env_name(&client, env)?;
+    let environment = env_name(&mut client, env).await?;
 
     let volume = client
         .volumes()
@@ -337,7 +336,7 @@ async fn rm(
     recursive: bool,
 ) -> Result<()> {
     let mut client = ModalClient::connect().await?;
-    let environment = env_name(&client, env)?;
+    let environment = env_name(&mut client, env).await?;
 
     let volume = client
         .volumes()
@@ -366,7 +365,7 @@ async fn cp(
     recursive: bool,
 ) -> Result<()> {
     let mut client = ModalClient::connect().await?;
-    let environment = env_name(&client, env)?;
+    let environment = env_name(&mut client, env).await?;
 
     let volume = client
         .volumes()

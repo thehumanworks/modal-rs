@@ -2,9 +2,10 @@
 //!
 //! Sandboxes are isolated container environments for running code.
 
+use crate::api::pty_info::PtyType;
 use crate::api::sandbox::OpenPortsOneof;
 use crate::api::{
-    FileDescriptor, GenericResult, PortSpec, PortSpecs, Sandbox as SandboxProto,
+    FileDescriptor, GenericResult, PortSpec, PortSpecs, PtyInfo, Sandbox as SandboxProto,
     SandboxCreateRequest, SandboxGetFromNameRequest, SandboxGetLogsRequest,
     SandboxGetTaskIdRequest, SandboxListRequest, SandboxTag as SandboxTagProto,
     SandboxTerminateRequest, SandboxWaitRequest, TaskGetCommandRouterAccessRequest, TaskLogsBatch,
@@ -24,6 +25,8 @@ use crate::task_command_router::{
 use crate::volume::Volume;
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 use tonic::codegen::InterceptedService;
 use tonic::metadata::MetadataValue;
 use tonic::transport::{Channel, ClientTlsConfig};
@@ -198,6 +201,94 @@ pub enum SandboxExecOutput {
     Stdout,
 }
 
+/// PTY mode selection for sandbox exec.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SandboxPtyType {
+    Unspecified,
+    Function,
+    Shell,
+}
+
+impl SandboxPtyType {
+    fn to_proto(self) -> PtyType {
+        match self {
+            SandboxPtyType::Unspecified => PtyType::Unspecified,
+            SandboxPtyType::Function => PtyType::Function,
+            SandboxPtyType::Shell => PtyType::Shell,
+        }
+    }
+}
+
+/// PTY configuration for sandbox exec.
+#[derive(Debug, Clone)]
+pub struct SandboxPtyInfo {
+    pub winsz_rows: u32,
+    pub winsz_cols: u32,
+    pub env_term: Option<String>,
+    pub env_colorterm: Option<String>,
+    pub env_term_program: Option<String>,
+    pub pty_type: SandboxPtyType,
+    pub no_terminate_on_idle_stdin: bool,
+}
+
+impl SandboxPtyInfo {
+    /// Create PTY settings for an interactive shell.
+    pub fn shell(winsz_rows: u32, winsz_cols: u32) -> Self {
+        Self {
+            winsz_rows,
+            winsz_cols,
+            env_term: None,
+            env_colorterm: None,
+            env_term_program: None,
+            pty_type: SandboxPtyType::Shell,
+            no_terminate_on_idle_stdin: true,
+        }
+    }
+
+    /// Set TERM.
+    pub fn with_env_term(mut self, value: impl Into<String>) -> Self {
+        self.env_term = Some(value.into());
+        self
+    }
+
+    /// Set COLORTERM.
+    pub fn with_env_colorterm(mut self, value: impl Into<String>) -> Self {
+        self.env_colorterm = Some(value.into());
+        self
+    }
+
+    /// Set TERM_PROGRAM.
+    pub fn with_env_term_program(mut self, value: impl Into<String>) -> Self {
+        self.env_term_program = Some(value.into());
+        self
+    }
+
+    /// Set PTY type.
+    pub fn with_pty_type(mut self, pty_type: SandboxPtyType) -> Self {
+        self.pty_type = pty_type;
+        self
+    }
+
+    /// Configure stdin idle termination.
+    pub fn with_no_terminate_on_idle_stdin(mut self, enabled: bool) -> Self {
+        self.no_terminate_on_idle_stdin = enabled;
+        self
+    }
+
+    fn to_proto(&self) -> PtyInfo {
+        PtyInfo {
+            enabled: true,
+            winsz_rows: self.winsz_rows,
+            winsz_cols: self.winsz_cols,
+            env_term: self.env_term.clone().unwrap_or_default(),
+            env_colorterm: self.env_colorterm.clone().unwrap_or_default(),
+            env_term_program: self.env_term_program.clone().unwrap_or_default(),
+            pty_type: self.pty_type.to_proto() as i32,
+            no_terminate_on_idle_stdin: self.no_terminate_on_idle_stdin,
+        }
+    }
+}
+
 /// Options for executing a command inside a sandbox.
 #[derive(Debug, Clone)]
 pub struct SandboxExecOptions {
@@ -219,6 +310,8 @@ pub struct SandboxExecOptions {
     pub exec_id: Option<String>,
     /// Secrets to mount into the exec context.
     pub secrets: Vec<Secret>,
+    /// Optional PTY configuration.
+    pub pty_info: Option<SandboxPtyInfo>,
     /// Timeout in seconds when waiting for sandbox task readiness.
     pub task_wait_timeout_secs: f32,
 }
@@ -235,6 +328,7 @@ impl Default for SandboxExecOptions {
             stdin_eof: false,
             exec_id: None,
             secrets: Vec::new(),
+            pty_info: None,
             task_wait_timeout_secs: DEFAULT_SANDBOX_TASK_ID_TIMEOUT_SECS,
         }
     }
@@ -303,6 +397,12 @@ impl SandboxExecOptions {
         self.secrets = secrets;
         self
     }
+
+    /// Attach PTY configuration for interactive sessions.
+    pub fn with_pty_info(mut self, info: SandboxPtyInfo) -> Self {
+        self.pty_info = Some(info);
+        self
+    }
 }
 
 /// Exit status for a sandbox exec.
@@ -348,6 +448,85 @@ pub struct SandboxExecResult {
     pub stdout: Option<Vec<u8>>,
     /// Collected stderr bytes, if streamed.
     pub stderr: Option<Vec<u8>>,
+}
+
+/// Streamed output bytes from sandbox exec.
+pub type SandboxExecOutputStream = mpsc::Receiver<Result<Vec<u8>>>;
+
+/// Live sandbox exec handle for interactive sessions.
+pub struct SandboxExecStream {
+    /// Exec ID used for the command.
+    pub exec_id: String,
+    /// Stream of stdout chunks (Ok bytes or Err on stream failure).
+    stdout: Option<SandboxExecOutputStream>,
+    /// Stream of stderr chunks (Ok bytes or Err on stream failure).
+    stderr: Option<SandboxExecOutputStream>,
+    /// Join handle that resolves when the exec exits.
+    wait: Option<JoinHandle<Result<SandboxExecExitStatus>>>,
+    stdin_client: Option<
+        TaskCommandRouterClient<InterceptedService<Channel, TaskCommandRouterAuthInterceptor>>,
+    >,
+    stdin_task_id: String,
+    stdin_exec_id: String,
+    stdin_offset: u64,
+}
+
+impl SandboxExecStream {
+    /// Take ownership of the stdout stream.
+    pub fn take_stdout(&mut self) -> Option<SandboxExecOutputStream> {
+        self.stdout.take()
+    }
+
+    /// Take ownership of the stderr stream.
+    pub fn take_stderr(&mut self) -> Option<SandboxExecOutputStream> {
+        self.stderr.take()
+    }
+
+    /// Take ownership of the wait handle.
+    pub fn take_wait(&mut self) -> Option<JoinHandle<Result<SandboxExecExitStatus>>> {
+        self.wait.take()
+    }
+
+    /// Write bytes to stdin for the exec.
+    pub async fn write_stdin(&mut self, data: &[u8]) -> Result<()> {
+        if data.is_empty() {
+            return Ok(());
+        }
+        let client = self
+            .stdin_client
+            .as_mut()
+            .ok_or_else(|| Error::Invalid("stdin is already closed".to_string()))?;
+        let offset = self.stdin_offset;
+        self.stdin_offset += data.len() as u64;
+        client
+            .task_exec_stdin_write(TaskExecStdinWriteRequest {
+                task_id: self.stdin_task_id.clone(),
+                exec_id: self.stdin_exec_id.clone(),
+                offset,
+                data: data.to_vec(),
+                eof: false,
+            })
+            .await?;
+        Ok(())
+    }
+
+    /// Close stdin for the exec (sends EOF).
+    pub async fn close_stdin(&mut self) -> Result<()> {
+        let Some(mut client) = self.stdin_client.take() else {
+            return Ok(());
+        };
+        let offset = self.stdin_offset;
+        client
+            .task_exec_stdin_write(TaskExecStdinWriteRequest {
+                task_id: self.stdin_task_id.clone(),
+                exec_id: self.stdin_exec_id.clone(),
+                offset,
+                data: Vec::new(),
+                eof: true,
+            })
+            .await?;
+        Ok(())
+    }
 }
 
 /// File descriptor selection for sandbox log streaming.
@@ -586,6 +765,15 @@ impl Sandbox {
         sandbox_exec_inner(client, self, options).await
     }
 
+    /// Execute a command inside this sandbox with live stdio streams.
+    pub async fn exec_stream(
+        &self,
+        client: &mut ModalClient,
+        options: SandboxExecOptions,
+    ) -> Result<SandboxExecStream> {
+        sandbox_exec_stream_inner(client, self, options).await
+    }
+
     /// Wait for the sandbox to finish.
     pub async fn wait(
         &self,
@@ -648,6 +836,15 @@ impl<'a> SandboxService<'a> {
         options: SandboxExecOptions,
     ) -> Result<SandboxExecResult> {
         sandbox_exec_inner(self.client, sandbox, options).await
+    }
+
+    /// Execute a command inside a sandbox with live stdio streams.
+    pub async fn exec_stream(
+        &mut self,
+        sandbox: &Sandbox,
+        options: SandboxExecOptions,
+    ) -> Result<SandboxExecStream> {
+        sandbox_exec_stream_inner(self.client, sandbox, options).await
     }
 
     /// List sandboxes for the given options.
@@ -921,6 +1118,7 @@ async fn sandbox_exec_inner(
         stdin_eof,
         exec_id,
         secrets,
+        pty_info,
         task_wait_timeout_secs,
     } = options;
 
@@ -978,7 +1176,7 @@ async fn sandbox_exec_inner(
             timeout_secs,
             workdir,
             secret_ids,
-            pty_info: None,
+            pty_info: pty_info.as_ref().map(SandboxPtyInfo::to_proto),
             runtime_debug: false,
         })
         .await?;
@@ -1079,6 +1277,169 @@ async fn sandbox_exec_inner(
     })
 }
 
+async fn sandbox_exec_stream_inner(
+    client: &mut ModalClient,
+    sandbox: &Sandbox,
+    options: SandboxExecOptions,
+) -> Result<SandboxExecStream> {
+    let SandboxExecOptions {
+        command,
+        timeout_secs,
+        workdir,
+        stdout,
+        stderr,
+        stdin,
+        stdin_eof,
+        exec_id,
+        secrets,
+        pty_info,
+        task_wait_timeout_secs,
+    } = options;
+
+    if command.is_empty() {
+        return Err(Error::Invalid(
+            "sandbox exec command args cannot be empty".to_string(),
+        ));
+    }
+
+    let task_id = sandbox_task_id(client, sandbox, task_wait_timeout_secs).await?;
+    let access = client
+        .inner_mut()
+        .task_get_command_router_access(TaskGetCommandRouterAccessRequest {
+            task_id: task_id.clone(),
+        })
+        .await?
+        .into_inner();
+
+    if access.jwt.is_empty() || access.url.is_empty() {
+        return Err(Error::Remote(
+            "task command router access missing jwt or url".to_string(),
+        ));
+    }
+
+    let exec_id = exec_id.unwrap_or_else(generate_exec_id);
+
+    let mut command_router = task_command_router_client(
+        &access.url,
+        &access.jwt,
+        client.task_command_router_insecure(),
+    )
+    .await?;
+
+    let stdout_config = map_stdout_config(stdout)?;
+    let stderr_config = map_stderr_config(stderr)?;
+
+    if stderr == SandboxExecOutput::Stdout && stdout == SandboxExecOutput::DevNull {
+        return Err(Error::Invalid(
+            "stderr cannot be merged into stdout when stdout is DevNull".to_string(),
+        ));
+    }
+
+    let secret_ids = secrets
+        .iter()
+        .map(|secret| secret.id().to_string())
+        .collect::<Vec<String>>();
+
+    command_router
+        .task_exec_start(TaskExecStartRequest {
+            task_id: task_id.clone(),
+            exec_id: exec_id.clone(),
+            command_args: command,
+            stdout_config: stdout_config as i32,
+            stderr_config: stderr_config as i32,
+            timeout_secs,
+            workdir,
+            secret_ids,
+            pty_info: pty_info.as_ref().map(SandboxPtyInfo::to_proto),
+            runtime_debug: false,
+        })
+        .await?;
+
+    let mut stdin_offset = 0u64;
+    if stdin.is_some() || stdin_eof {
+        let data = stdin.unwrap_or_default();
+        stdin_offset = data.len() as u64;
+        command_router
+            .task_exec_stdin_write(TaskExecStdinWriteRequest {
+                task_id: task_id.clone(),
+                exec_id: exec_id.clone(),
+                offset: 0,
+                data,
+                eof: stdin_eof,
+            })
+            .await?;
+    }
+
+    let collect_stdout = matches!(stdout_config, TaskExecStdoutConfig::Pipe);
+    let collect_stderr = matches!(stderr_config, TaskExecStderrConfig::Pipe);
+
+    let (stdout_tx, stdout_rx) = mpsc::channel(16);
+    if collect_stdout {
+        spawn_exec_output_forwarder(
+            command_router.clone(),
+            task_id.clone(),
+            exec_id.clone(),
+            TaskExecStdioFileDescriptor::Stdout,
+            stdout_tx,
+        );
+    }
+
+    let (stderr_tx, stderr_rx) = mpsc::channel(16);
+    if collect_stderr {
+        spawn_exec_output_forwarder(
+            command_router.clone(),
+            task_id.clone(),
+            exec_id.clone(),
+            TaskExecStdioFileDescriptor::Stderr,
+            stderr_tx,
+        );
+    }
+
+    let stdin_client = if stdin_eof {
+        None
+    } else {
+        Some(command_router.clone())
+    };
+
+    let mut wait_client = command_router.clone();
+    let wait_task_id = task_id.clone();
+    let wait_exec_id = exec_id.clone();
+    let wait = tokio::spawn(async move {
+        let status = wait_client
+            .task_exec_wait(TaskExecWaitRequest {
+                task_id: wait_task_id,
+                exec_id: wait_exec_id,
+            })
+            .await?
+            .into_inner()
+            .exit_status
+            .ok_or_else(|| Error::Remote("exec exited without status".to_string()))?;
+
+        let exit_status = match status {
+            crate::task_command_router::task_exec_wait_response::ExitStatus::Code(code) => {
+                SandboxExecExitStatus::Code(code)
+            }
+            crate::task_command_router::task_exec_wait_response::ExitStatus::Signal(signal) => {
+                SandboxExecExitStatus::Signal(signal)
+            }
+        };
+
+        Ok(exit_status)
+    });
+
+    let stdin_exec_id = exec_id.clone();
+    Ok(SandboxExecStream {
+        exec_id,
+        stdout: Some(stdout_rx),
+        stderr: Some(stderr_rx),
+        wait: Some(wait),
+        stdin_client,
+        stdin_task_id: task_id,
+        stdin_exec_id,
+        stdin_offset,
+    })
+}
+
 async fn sandbox_task_id(
     client: &mut ModalClient,
     sandbox: &Sandbox,
@@ -1166,6 +1527,50 @@ fn map_stderr_config(output: SandboxExecOutput) -> Result<TaskExecStderrConfig> 
     }
 }
 
+fn spawn_exec_output_forwarder(
+    mut client: TaskCommandRouterClient<
+        InterceptedService<Channel, TaskCommandRouterAuthInterceptor>,
+    >,
+    task_id: String,
+    exec_id: String,
+    file_descriptor: TaskExecStdioFileDescriptor,
+    sender: mpsc::Sender<Result<Vec<u8>>>,
+) {
+    tokio::spawn(async move {
+        let response = client
+            .task_exec_stdio_read(TaskExecStdioReadRequest {
+                task_id,
+                exec_id,
+                offset: 0,
+                file_descriptor: file_descriptor as i32,
+            })
+            .await;
+
+        let mut stream = match response {
+            Ok(resp) => resp.into_inner(),
+            Err(err) => {
+                let _ = sender.send(Err(err.into())).await;
+                return;
+            }
+        };
+
+        loop {
+            match stream.message().await {
+                Ok(Some(message)) => {
+                    if !message.data.is_empty() && sender.send(Ok(message.data)).await.is_err() {
+                        return;
+                    }
+                }
+                Ok(None) => break,
+                Err(err) => {
+                    let _ = sender.send(Err(err.into())).await;
+                    return;
+                }
+            }
+        }
+    });
+}
+
 async fn read_exec_stream(
     mut client: TaskCommandRouterClient<
         InterceptedService<Channel, TaskCommandRouterAuthInterceptor>,
@@ -1234,10 +1639,11 @@ fn map_wait_result(result: GenericResult) -> Result<SandboxWaitResult> {
 #[cfg(test)]
 mod tests {
     use super::{
-        SandboxLogFileDescriptor, SandboxOptions, SandboxVolumeMount, map_wait_result,
-        normalize_command_router_url,
+        SandboxLogFileDescriptor, SandboxOptions, SandboxPtyInfo, SandboxPtyType,
+        SandboxVolumeMount, map_wait_result, normalize_command_router_url,
     };
     use crate::api::VolumeFsVersion;
+    use crate::api::pty_info::PtyType;
     use crate::api::{GenericResult, generic_result::GenericStatus};
     use crate::error::Error;
     use crate::volume::Volume;
@@ -1288,6 +1694,26 @@ mod tests {
         let proto = value.to_proto();
         let back = SandboxLogFileDescriptor::from_proto(proto);
         assert_eq!(value, back);
+    }
+
+    #[test]
+    fn sandbox_pty_info_maps_fields() {
+        let info = SandboxPtyInfo::shell(24, 80)
+            .with_env_term("xterm-256color")
+            .with_env_colorterm("truecolor")
+            .with_env_term_program("Terminal")
+            .with_pty_type(SandboxPtyType::Shell)
+            .with_no_terminate_on_idle_stdin(false);
+
+        let proto = info.to_proto();
+        assert!(proto.enabled);
+        assert_eq!(proto.winsz_rows, 24);
+        assert_eq!(proto.winsz_cols, 80);
+        assert_eq!(proto.env_term, "xterm-256color");
+        assert_eq!(proto.env_colorterm, "truecolor");
+        assert_eq!(proto.env_term_program, "Terminal");
+        assert_eq!(proto.pty_type, PtyType::Shell as i32);
+        assert!(!proto.no_terminate_on_idle_stdin);
     }
 
     #[test]

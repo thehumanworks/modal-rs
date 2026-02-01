@@ -64,6 +64,7 @@ pub(crate) use modal::task_command_router;
 pub mod app;
 pub mod client;
 pub mod config;
+pub mod environment;
 pub mod error;
 pub mod image;
 pub mod sandbox;
@@ -75,13 +76,15 @@ pub mod volume;
 pub use api::VolumeFsVersion;
 pub use app::{App, AppCreateOptions, AppCreateResult, AppService};
 pub use client::{AppOptions, ModalClient};
+pub use environment::{EnvironmentInfo, EnvironmentService};
 pub use error::{Error, Result};
 pub use image::{Image, ImageDockerfileCommandsOptions, ImageService};
 pub use sandbox::{
-    Sandbox, SandboxExecExitStatus, SandboxExecOptions, SandboxExecOutput, SandboxExecResult,
-    SandboxInfo, SandboxListOptions, SandboxLogEntry, SandboxLogFileDescriptor, SandboxLogsBatch,
-    SandboxLogsOptions, SandboxLogsStream, SandboxOptions, SandboxService, SandboxTag,
-    SandboxTaskInfo, SandboxVolumeMount, SandboxWaitResult,
+    Sandbox, SandboxExecExitStatus, SandboxExecOptions, SandboxExecOutput, SandboxExecOutputStream,
+    SandboxExecResult, SandboxExecStream, SandboxInfo, SandboxListOptions, SandboxLogEntry,
+    SandboxLogFileDescriptor, SandboxLogsBatch, SandboxLogsOptions, SandboxLogsStream,
+    SandboxOptions, SandboxPtyInfo, SandboxPtyType, SandboxService, SandboxTag, SandboxTaskInfo,
+    SandboxVolumeMount, SandboxWaitResult,
 };
 pub use secret::{
     Secret, SecretDeleteOptions, SecretFromMapOptions, SecretFromNameOptions, SecretInfo,

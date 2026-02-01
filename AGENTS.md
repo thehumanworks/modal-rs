@@ -21,6 +21,16 @@ Common commands:
 - `cargo fmt --all`
 - `cargo clippy -p modal-rs -- -D warnings`
 
+## Standard Agent Workflow
+
+For each task, follow this sequence unless the request explicitly says otherwise:
+1) Read the problem and inspect relevant files.
+2) Plan the work and create clear subtasks.
+3) Research/confirm behavior against docs or repo specs as needed.
+4) Write tests and code (prefer tests first when feasible).
+5) Run `cargo fmt --all`, `cargo clippy -p modal-rs -- -D warnings`, `cargo test -p modal-rs`, and `cargo build -p modal-rs --release`.
+6) Update docs/roadmaps/AGENTS.md when behavior or expectations change.
+
 Note: protobuf compilation typically requires `protoc` available on `PATH`.
 
 ## Security & configuration
@@ -73,6 +83,11 @@ and adding follow-up tasks when necessary.
 
 - Modal shell task list: `msh/TASKS.md`
 - msh `secret create` currently uses `modal_rs::SecretService::from_map`, which creates an *ephemeral* secret; named secret creation still needs SDK support.
+- `modal shell` (CLI parity) runs an interactive command in a container; it can attach to a running Container ID or Sandbox ID and uses a PTY-style streamed exec rather than SSH.
+- Task command router currently exposes PTY start but no resize RPC; `msh shell` sets PTY size once.
+- `msh shell` batches stdin writes (3ms/4KiB defaults) to reduce per-keystroke lag; adjust in `msh/src/commands/shell.rs` if needed.
+- CLI env resolution falls back to the sole workspace environment (typically `main`) only when no default is configured; it should error if multiple environments exist.
+- For onboarding and examples, see `msh/README.md`; keep that doc updated as features land.
 
 ## Knowledge
 

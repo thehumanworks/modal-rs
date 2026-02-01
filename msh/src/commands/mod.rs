@@ -4,6 +4,7 @@ pub mod container;
 pub mod deploy;
 pub mod dict;
 pub mod environment;
+pub mod helpers;
 pub mod launch;
 pub mod profile;
 pub mod queue;
@@ -23,20 +24,35 @@ pub fn not_implemented(command: &str) -> Result<()> {
     bail!("{command}: not yet implemented")
 }
 
-pub fn env_name(client: &ModalClient, cli_env: Option<String>) -> Result<String> {
+pub async fn env_name(client: &mut ModalClient, cli_env: Option<String>) -> Result<String> {
     if let Some(env) = cli_env {
-        return Ok(env);
+        if !env.trim().is_empty() {
+            return Ok(env);
+        }
     }
 
     if let Some(env) = client.environment() {
         return Ok(env.to_string());
     }
 
-    if let Ok(env) = std::env::var("MODAL_ENVIRONMENT")
-        && !env.trim().is_empty()
-    {
-        return Ok(env);
-    }
+    let environments = client.environments().list().await?;
+    let mut environments: Vec<String> = environments
+        .into_iter()
+        .map(|item| item.name)
+        .filter(|name| !name.trim().is_empty())
+        .collect();
 
-    bail!("No environment specified. Use --env or set MODAL_ENVIRONMENT.")
+    environments.sort();
+    environments.dedup();
+
+    match environments.as_slice() {
+        [] => bail!(
+            "No environment specified and none found. Use --env or configure a default environment."
+        ),
+        [only] => Ok(only.clone()),
+        _ => bail!(
+            "Multiple environments found ({}). Use --env to select one.",
+            environments.join(", ")
+        ),
+    }
 }

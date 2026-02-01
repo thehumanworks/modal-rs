@@ -10,6 +10,7 @@ Purpose: capture the modal CLI parity requirements for the Rust CLI (`msh`), plu
 - `specs/modal-cli-storage.md` — `dict`, `queue`, `secret`, `volume`, `nfs` commands.
 - `specs/modal-cli-configuration.md` — `setup`, `config`, `environment`, `profile`, `token` commands.
 - `specs/msh-sandbox-extensions.md` — sandbox management beyond Python CLI parity.
+- `specs/msh-shell-pty-performance.md` — PTY input batching + performance tests for `msh shell`.
 - `specs/codex-loop.md` — Codex headless loop spec for iterative task execution.
 - `specs/task-queue.md` — initial task queue consumed by `codex-loop.sh`.
 

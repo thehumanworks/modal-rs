@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
 use modal_rs::{ModalClient, SecretDeleteOptions, SecretFromMapOptions, SecretListOptions};
 
-use crate::commands::env_name;
+use crate::commands::{env_name, helpers::confirm_or_bail};
 
 #[derive(Args)]
 pub struct SecretArgs {
@@ -63,7 +63,7 @@ pub async fn run(args: SecretArgs, env: Option<String>) -> Result<()> {
 
 async fn list(env: Option<String>, json: bool) -> Result<()> {
     let mut client = ModalClient::connect().await?;
-    let environment = env_name(&client, env)?;
+    let environment = env_name(&mut client, env).await?;
     let secrets = client
         .secrets()
         .list(&environment, SecretListOptions::default())
@@ -143,7 +143,7 @@ async fn create(
     }
 
     let mut client = ModalClient::connect().await?;
-    let environment = env_name(&client, env)?;
+    let environment = env_name(&mut client, env).await?;
 
     let secret = client
         .secrets()
@@ -155,14 +155,13 @@ async fn create(
 }
 
 async fn delete(env: Option<String>, name: &str, allow_missing: bool, yes: bool) -> Result<()> {
-    if !yes {
-        eprintln!("Warning: This will permanently delete secret '{}'.", name);
-        eprintln!("Use --yes to confirm.");
-        bail!("Confirmation required");
-    }
+    confirm_or_bail(
+        yes,
+        &format!("Warning: This will permanently delete secret '{}'.", name),
+    )?;
 
     let mut client = ModalClient::connect().await?;
-    let environment = env_name(&client, env)?;
+    let environment = env_name(&mut client, env).await?;
 
     let options = if allow_missing {
         SecretDeleteOptions::allow_missing()

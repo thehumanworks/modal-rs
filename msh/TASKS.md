@@ -43,3 +43,9 @@ Legend: [x] done, [~] in progress, [ ] not started
 - [ ] MSH-040 Add buffer-based UI tests for key screens.
 - [ ] MSH-041 Add unit tests for config parsing + task planner.
 - [ ] MSH-042 Add release packaging and CI checks (fmt/clippy/test).
+
+## Top Priority (User-Reported)
+
+- [x] MSH-050 Fix `msh shell` exit handling: typing `exit` should terminate cleanly without requiring Ctrl+C.
+- [ ] MSH-051 Local files: add CLI support to copy local files into sandboxes and volumes (msh-only extension).
+- [ ] MSH-052 Multiple volume mounts: accept repeated `--volume` args in sandbox create with required `mount-path:volume-name` format.

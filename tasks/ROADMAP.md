@@ -58,6 +58,7 @@ Implemented already (not exhaustive):
 - Apps: `AppService::from_name`, `AppService::create` and `ModalClient::get_or_create_app`. `crates/modal-rs/src/app.rs`, `crates/modal-rs/src/client.rs`
 - Images: layered dockerfile commands build + build streaming + GPU parsing + builder version override. `crates/modal-rs/src/image.rs`, `crates/modal-rs/src/client.rs`
 - Secrets: `from_name`, `from_map` (ephemeral), `delete`, `list`, env merge helper. `crates/modal-rs/src/secret.rs`
+- Environments: `EnvironmentService::list` + `EnvironmentInfo` mapping. `crates/modal-rs/src/environment.rs`
 - Sandboxes: create/from_id/from_name/terminate; exec through Task Command Router; basic sandbox options (env/secrets/workdir/idle timeout/volumes). `crates/modal-rs/src/sandbox.rs`
 - Volumes: from_name/create/list/delete + v2 upload/download/copy helpers (extra beyond Go/JS), and volume version tracking for v2 gating. `crates/modal-rs/src/volume.rs`
 
@@ -277,12 +278,11 @@ Implemented already (not exhaustive):
 ### Sandbox Exec + ContainerProcess
 
 - [~] SAN-009 ContainerProcess parity for sandbox exec. Files: `crates/modal-rs/src/sandbox.rs` (+ new `streams.rs`). DoD:
-  - Replace/augment `SandboxExecResult` with a `ContainerProcess`-style handle:
-    - async stdout/stderr readers (text/binary mode)
-    - stdin writer (streaming writes + EOF)
-    - `wait()` returning exit status
-  - Support `stdio` config (pipe/devnull/stderr->stdout) and PTY.
-  - Keep a convenience `exec_and_collect` helper (current behavior) if desired.
+  - [x] Add `SandboxExecStream` handle with stdin sender, stdout/stderr streams, and wait handle.
+  - [x] Support PTY info on sandbox exec (TaskExecStart `pty_info`).
+  - [ ] Expand to full `ContainerProcess`-style API (text/binary readers + structured wait).
+  - [ ] Support richer stdio plumbing (pipe/devnull/stderr->stdout) across stream helpers.
+  - [ ] Keep a convenience `exec_and_collect` helper (current behavior) if desired.
   - [ref: R-SANDBOX-PARITY], [ref: R-JS-EXPORTS], [ref: R-GO-OVERVIEW]
 
 ### Sandbox Filesystem (Task Command Router)

@@ -10,7 +10,7 @@ mod tests {
     use crate::cli::{Cli, Commands};
     use crate::commands::{
         config::ConfigCommands, dict::DictCommands, profile::ProfileCommands, queue::QueueCommands,
-        sandbox::SandboxCommands, secret::SecretCommands, volume::VolumeCommands,
+        sandbox::SandboxCommands, secret::SecretCommands, shell::ShellArgs, volume::VolumeCommands,
     };
 
     // ===== CLI Parsing Tests =====
@@ -122,6 +122,38 @@ mod tests {
                 _ => panic!("expected SecretCommands::Delete"),
             },
             _ => panic!("expected Commands::Secret"),
+        }
+    }
+
+    #[test]
+    fn parse_shell_default_cmd() {
+        let cli = Cli::parse_from(["msh", "shell", "sb-123456"]);
+        match cli.command {
+            Commands::Shell(ShellArgs {
+                reference,
+                cmd,
+                pty,
+                module,
+                ..
+            }) => {
+                assert_eq!(reference.as_deref(), Some("sb-123456"));
+                assert_eq!(cmd, "/bin/bash");
+                assert!(!pty);
+                assert!(!module);
+            }
+            _ => panic!("expected Commands::Shell"),
+        }
+    }
+
+    #[test]
+    fn parse_shell_with_cmd_and_pty() {
+        let cli = Cli::parse_from(["msh", "shell", "--cmd", "/bin/zsh", "--pty", "sb-123456"]);
+        match cli.command {
+            Commands::Shell(ShellArgs { cmd, pty, .. }) => {
+                assert_eq!(cmd, "/bin/zsh");
+                assert!(pty);
+            }
+            _ => panic!("expected Commands::Shell"),
         }
     }
 

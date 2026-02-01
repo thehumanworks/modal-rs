@@ -153,7 +153,7 @@ async fn create(params: CreateParams) -> Result<()> {
         put_concurrency,
     } = params;
     let mut client = ModalClient::connect().await?;
-    let environment = env_name(&client, env)?;
+    let environment = env_name(&mut client, env).await?;
 
     let app = client
         .app()
@@ -207,7 +207,7 @@ async fn create(params: CreateParams) -> Result<()> {
 
 async fn list(env: Option<String>, app: Option<String>, json: bool) -> Result<()> {
     let mut client = ModalClient::connect().await?;
-    let environment = env_name(&client, env)?;
+    let environment = env_name(&mut client, env).await?;
 
     let app_id = if let Some(app_name) = app {
         let app = client
