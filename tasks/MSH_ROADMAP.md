@@ -90,10 +90,14 @@ Known gaps:
 
 ## Priority 3 — TUI: Real Data
 
-- [ ] MSH-TUI-001 Sandboxes screen uses live sandbox list + terminate + exec.
+- [~] MSH-TUI-001 Sandboxes screen uses live sandbox list + terminate + exec.
+  - Done: live list + PTY enter.
+  - Remaining: terminate action.
   - Files: `msh/src/tui/app.rs`, `msh/src/tui/ui.rs`
 
-- [ ] MSH-TUI-002 Volumes screen uses live volume list + browse + upload progress.
+- [~] MSH-TUI-002 Volumes screen uses live volume list + browse + upload progress.
+  - Done: live list + delete + download.
+  - Remaining: browse + upload progress.
   - Files: `msh/src/tui/app.rs`, `msh/src/tui/ui.rs`
 
 - [ ] MSH-TUI-003 Logs screen streams stdout/stderr and supports paging/export.

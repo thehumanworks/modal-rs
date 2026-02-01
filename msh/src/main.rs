@@ -28,7 +28,33 @@ async fn main() -> Result<()> {
         Commands::Setup(args) => commands::setup::run(args).await,
         Commands::Shell(args) => commands::shell::run(args, cli.env).await,
         Commands::Token(args) => commands::token::run(args).await,
-        Commands::Tui => tui::run(),
+        Commands::Tui => {
+            let env = cli.env.clone();
+            loop {
+                match tui::run(env.clone())? {
+                    tui::TuiExit::Quit => break Ok(()),
+                    tui::TuiExit::Shell { sandbox_id } => {
+                        let args = commands::shell::ShellArgs {
+                            reference: Some(sandbox_id),
+                            cmd: "/bin/bash".to_string(),
+                            image: None,
+                            add_python: None,
+                            volume: Vec::new(),
+                            add_local: Vec::new(),
+                            secret: Vec::new(),
+                            cpu: None,
+                            memory: None,
+                            gpu: None,
+                            cloud: None,
+                            region: None,
+                            pty: true,
+                            module: false,
+                        };
+                        commands::shell::run(args, env.clone()).await?;
+                    }
+                }
+            }
+        }
         Commands::Volume(args) => commands::volume::run(args, cli.env).await,
         Commands::Sandbox(args) => commands::sandbox::run(args, cli.env).await,
     }

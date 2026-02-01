@@ -1,24 +1,54 @@
 //! TUI module for msh - Modal Shell interactive interface.
 
 mod app;
+mod backend;
 mod event;
 mod ui;
 
-pub use app::App;
+pub use app::{App, AppAction, AppCommand};
 pub use event::{Event, EventHandler};
 
 use anyhow::Result;
 use ratatui::DefaultTerminal;
+use tokio::sync::mpsc;
 
-pub fn run() -> Result<()> {
-    let app = App::default();
-    ratatui::run(|terminal| run_app(terminal, app)).map_err(|e| anyhow::anyhow!("TUI error: {}", e))
+use backend::Backend;
+
+#[derive(Debug)]
+pub enum TuiExit {
+    Quit,
+    Shell { sandbox_id: String },
 }
 
-fn run_app(terminal: &mut DefaultTerminal, mut app: App) -> std::io::Result<()> {
+pub fn run(env: Option<String>) -> Result<TuiExit> {
+    let app = App::default();
+    let (exit_tx, exit_rx) = std::sync::mpsc::channel();
+    ratatui::run(|terminal| run_app(terminal, app, env, exit_tx))
+        .map_err(|e| anyhow::anyhow!("TUI error: {}", e))?;
+    Ok(exit_rx.try_recv().unwrap_or(TuiExit::Quit))
+}
+
+fn run_app(
+    terminal: &mut DefaultTerminal,
+    mut app: App,
+    env: Option<String>,
+    exit_tx: std::sync::mpsc::Sender<TuiExit>,
+) -> std::io::Result<()> {
     let events = EventHandler::new(250);
+    let (backend_tx, mut backend_rx) = mpsc::unbounded_channel();
+    let backend = Backend::new(env, backend_tx);
+
+    app.sandboxes_loading = true;
+    app.volumes_loading = true;
+    app.queue_command(AppCommand::RefreshSandboxes);
+    app.queue_command(AppCommand::RefreshVolumes);
+    dispatch_commands(&mut app, &backend);
 
     while app.running {
+        while let Ok(event) = backend_rx.try_recv() {
+            app.apply_event(event);
+        }
+
         terminal.draw(|frame| ui::render(&app, frame))?;
 
         match events.next_blocking() {
@@ -28,7 +58,32 @@ fn run_app(terminal: &mut DefaultTerminal, mut app: App) -> std::io::Result<()> 
                 app.resize(width, height);
             }
         }
+
+        dispatch_commands(&mut app, &backend);
+    }
+
+    if let Some(action) = app.take_action() {
+        match action {
+            AppAction::EnterSandbox { id } => {
+                let _ = exit_tx.send(TuiExit::Shell { sandbox_id: id });
+            }
+        }
     }
 
     Ok(())
+}
+
+fn dispatch_commands(app: &mut App, backend: &Backend) {
+    for command in app.take_commands() {
+        match command {
+            AppCommand::RefreshSandboxes => backend.refresh_sandboxes(),
+            AppCommand::RefreshVolumes => backend.refresh_volumes(),
+            AppCommand::DeleteVolume { name } => backend.delete_volume(name),
+            AppCommand::DownloadVolume {
+                name,
+                remote_path,
+                local_destination,
+            } => backend.download_volume(name, remote_path, local_destination),
+        }
+    }
 }
