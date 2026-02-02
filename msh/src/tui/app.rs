@@ -19,6 +19,25 @@ pub struct VolumeRow {
     pub canonical_name: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+pub struct TunnelRow {
+    pub container_port: u32,
+    pub host: String,
+    pub port: u32,
+    pub unencrypted_host: Option<String>,
+    pub unencrypted_port: Option<u32>,
+}
+
+impl TunnelRow {
+    pub fn url(&self) -> String {
+        if let (Some(host), Some(port)) = (&self.unencrypted_host, self.unencrypted_port) {
+            format!("http://{}:{}", host, port)
+        } else {
+            format!("https://{}", self.host)
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VolumeEntryKind {
     File,
@@ -156,6 +175,8 @@ pub enum BackendEvent {
     VolumeFileCopied(Result<CopyOutcome, String>),
     VolumeFileDownloaded(Result<String, String>),
     VolumeDirectoryDownloaded(Result<String, String>),
+    TunnelsLoaded(Result<Vec<TunnelRow>, String>),
+    TextCopied(Result<(), String>),
 }
 
 #[derive(Debug)]
@@ -191,6 +212,12 @@ pub enum AppCommand {
         volume_id: String,
         path: String,
         local_destination: Option<String>,
+    },
+    RefreshTunnels {
+        sandbox_id: String,
+    },
+    CopyText {
+        text: String,
     },
 }
 
@@ -237,6 +264,7 @@ pub enum Screen {
     Volumes,
     Logs,
     Help,
+    Tunnels,
 }
 
 impl Screen {
@@ -247,6 +275,7 @@ impl Screen {
             Screen::Volumes => "Volumes",
             Screen::Logs => "Logs",
             Screen::Help => "Help",
+            Screen::Tunnels => "Tunnels",
         }
     }
 }
@@ -265,6 +294,10 @@ pub struct App {
     pub volumes_loading: bool,
     pub volumes_selected: Option<usize>,
     pub volume_browser: Option<VolumeBrowserState>,
+    pub tunnels: Vec<TunnelRow>,
+    pub tunnels_loading: bool,
+    pub tunnels_selected: Option<usize>,
+    pub current_sandbox_id: Option<String>,
     pub input: Option<InputMode>,
     pending_commands: Vec<AppCommand>,
     pending_action: Option<AppAction>,
@@ -285,6 +318,10 @@ impl Default for App {
             volumes_loading: false,
             volumes_selected: None,
             volume_browser: None,
+            tunnels: Vec::new(),
+            tunnels_loading: false,
+            tunnels_selected: None,
+            current_sandbox_id: None,
             input: None,
             pending_commands: Vec::new(),
             pending_action: None,
@@ -315,6 +352,10 @@ impl App {
             self.handle_volumes_key(key);
             return;
         }
+        if key.code == KeyCode::Esc && self.screen == Screen::Tunnels {
+            self.handle_tunnels_key(key);
+            return;
+        }
 
         match key.code {
             KeyCode::Char('q') | KeyCode::Esc => {
@@ -331,11 +372,6 @@ impl App {
             KeyCode::Char('1') => {
                 self.screen = Screen::Dashboard;
             }
-            KeyCode::Char('d')
-                if self.screen != Screen::Volumes || self.volume_browser.is_none() =>
-            {
-                self.screen = Screen::Dashboard;
-            }
             KeyCode::Char('2') | KeyCode::Char('s') => {
                 self.screen = Screen::Sandboxes;
             }
@@ -348,6 +384,7 @@ impl App {
             _ => match self.screen {
                 Screen::Sandboxes => self.handle_sandboxes_key(key),
                 Screen::Volumes => self.handle_volumes_key(key),
+                Screen::Tunnels => self.handle_tunnels_key(key),
                 _ => {}
             },
         }
@@ -415,6 +452,35 @@ impl App {
                     self.status_message = Some(format!("Deleted volume '{}'", name));
                     self.volumes_loading = true;
                     self.queue_command(AppCommand::RefreshVolumes);
+                }
+                Err(err) => {
+                    self.status_message = Some(err);
+                }
+            },
+            BackendEvent::TunnelsLoaded(result) => {
+                self.tunnels_loading = false;
+                match result {
+                    Ok(items) => {
+                        self.tunnels = items;
+                        // Preserve selection logic could be added here if needed,
+                        // for now just reset to first item if selection is invalid
+                        if !self.tunnels.is_empty() {
+                            if self.tunnels_selected.is_none() {
+                                self.tunnels_selected = Some(0);
+                            }
+                        } else {
+                            self.tunnels_selected = None;
+                        }
+                        self.status_message = Some("Tunnels updated".to_string());
+                    }
+                    Err(err) => {
+                        self.status_message = Some(err);
+                    }
+                }
+            }
+            BackendEvent::TextCopied(result) => match result {
+                Ok(()) => {
+                    self.status_message = Some("Copied to clipboard".to_string());
                 }
                 Err(err) => {
                     self.status_message = Some(err);
@@ -525,6 +591,43 @@ impl App {
                 if let Some(id) = self.selected_sandbox_id() {
                     self.pending_action = Some(AppAction::EnterSandbox { id });
                     self.running = false;
+                }
+            }
+            KeyCode::Char('t') => {
+                if let Some(id) = self.selected_sandbox_id() {
+                    self.current_sandbox_id = Some(id.clone());
+                    self.screen = Screen::Tunnels;
+                    self.tunnels_loading = true;
+                    self.tunnels.clear();
+                    self.tunnels_selected = None;
+                    self.queue_command(AppCommand::RefreshTunnels { sandbox_id: id });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_tunnels_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Backspace | KeyCode::Left => {
+                self.screen = Screen::Sandboxes;
+                self.current_sandbox_id = None;
+            }
+            KeyCode::Char('r') => {
+                if let Some(id) = self.current_sandbox_id.clone() {
+                    self.tunnels_loading = true;
+                    self.queue_command(AppCommand::RefreshTunnels { sandbox_id: id });
+                }
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.tunnels_selected = select_next(self.tunnels_selected, self.tunnels.len());
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.tunnels_selected = select_prev(self.tunnels_selected, self.tunnels.len());
+            }
+            KeyCode::Char('c') => {
+                if let Some(tunnel) = self.selected_tunnel() {
+                    self.queue_command(AppCommand::CopyText { text: tunnel.url() });
                 }
             }
             _ => {}
@@ -958,6 +1061,10 @@ impl App {
             .map(|row| row.name.clone())
     }
 
+    fn selected_tunnel(&self) -> Option<&TunnelRow> {
+        self.tunnels_selected.and_then(|idx| self.tunnels.get(idx))
+    }
+
     fn select_next_sandbox(&mut self) {
         self.sandboxes_selected = select_next(self.sandboxes_selected, self.sandboxes.len());
     }
@@ -1130,6 +1237,23 @@ mod tests {
         KeyEvent::new(code, KeyModifiers::NONE)
     }
 
+    fn sandbox_row(id: &str) -> SandboxRow {
+        SandboxRow {
+            id: id.to_string(),
+            name: id.to_string(),
+        }
+    }
+
+    fn tunnel_row(port: u32) -> TunnelRow {
+        TunnelRow {
+            container_port: port,
+            host: "example.com".to_string(),
+            port: 443,
+            unencrypted_host: None,
+            unencrypted_port: None,
+        }
+    }
+
     fn volume_row(id: &str) -> VolumeRow {
         VolumeRow {
             id: id.to_string(),
@@ -1146,6 +1270,60 @@ mod tests {
             entry_type,
             size: 0,
             mtime: 0,
+        }
+    }
+
+    #[test]
+    fn t_on_sandbox_opens_tunnels() {
+        let mut app = App::default();
+        app.screen = Screen::Sandboxes;
+        app.sandboxes = vec![sandbox_row("sb-1")];
+        app.sandboxes_selected = Some(0);
+
+        app.handle_key(key(KeyCode::Char('t')));
+
+        assert_eq!(app.screen, Screen::Tunnels);
+        assert_eq!(app.current_sandbox_id.as_deref(), Some("sb-1"));
+        assert!(app.tunnels_loading);
+
+        let commands = app.take_commands();
+        assert_eq!(commands.len(), 1);
+        match &commands[0] {
+            AppCommand::RefreshTunnels { sandbox_id } => {
+                assert_eq!(sandbox_id, "sb-1");
+            }
+            other => panic!("unexpected command: {:?}", other),
+        }
+    }
+
+    #[test]
+    fn esc_on_tunnels_returns_to_sandboxes() {
+        let mut app = App::default();
+        app.screen = Screen::Tunnels;
+        app.current_sandbox_id = Some("sb-1".to_string());
+
+        app.handle_key(key(KeyCode::Esc));
+
+        assert_eq!(app.screen, Screen::Sandboxes);
+        assert_eq!(app.current_sandbox_id, None);
+    }
+
+    #[test]
+    fn copy_on_tunnel_queues_copy_command() {
+        let mut app = App::default();
+        app.screen = Screen::Tunnels;
+        app.tunnels = vec![tunnel_row(8080)];
+        app.tunnels_selected = Some(0);
+
+        app.handle_key(key(KeyCode::Char('c')));
+
+        let commands = app.take_commands();
+        assert_eq!(commands.len(), 1);
+        match &commands[0] {
+            AppCommand::CopyText { text } => {
+                assert_eq!(text, "https://example.com");
+            }
+            other => panic!("unexpected command: {:?}", other),
         }
     }
 

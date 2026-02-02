@@ -15,8 +15,8 @@ use tokio_stream::StreamExt;
 use crate::commands::env_name;
 
 use super::app::{
-    BackendEvent, CopyOutcome, SandboxRow, VOLUME_PREVIEW_LIMIT, VolumeEntryKind, VolumeEntryRow,
-    VolumeRow,
+    BackendEvent, CopyOutcome, SandboxRow, TunnelRow, VOLUME_PREVIEW_LIMIT, VolumeEntryKind,
+    VolumeEntryRow, VolumeRow,
 };
 
 #[derive(Clone)]
@@ -140,6 +140,26 @@ impl Backend {
                 download_volume_directory_by_id(&volume_id, &path, local_destination).await;
             let result = result.map_err(|err| err.to_string());
             let _ = tx.send(BackendEvent::VolumeDirectoryDownloaded(result));
+        });
+    }
+
+    pub fn refresh_tunnels(&self, sandbox_id: String) {
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let result = fetch_tunnels(&sandbox_id)
+                .await
+                .map_err(|err| err.to_string());
+            let _ = tx.send(BackendEvent::TunnelsLoaded(result));
+        });
+    }
+
+    pub fn copy_text(&self, text: String) {
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let result = copy_bytes_to_clipboard(text.as_bytes())
+                .await
+                .map_err(|err| err.to_string());
+            let _ = tx.send(BackendEvent::TextCopied(result));
         });
     }
 }
@@ -443,6 +463,28 @@ async fn download_volume_directory_by_id(
     }
 
     Ok(local_root.display().to_string())
+}
+
+async fn fetch_tunnels(sandbox_id: &str) -> Result<Vec<TunnelRow>> {
+    let mut client = ModalClient::connect().await?;
+    let sandbox = client.sandboxes().from_id(sandbox_id).await?;
+    let tunnels_map = client.sandboxes().tunnels(&sandbox, 2.0).await?;
+
+    let mut tunnels: Vec<_> = tunnels_map.values().cloned().collect();
+    tunnels.sort_by_key(|t| t.container_port);
+
+    let rows = tunnels
+        .into_iter()
+        .map(|t| TunnelRow {
+            container_port: t.container_port,
+            host: t.host,
+            port: t.port,
+            unencrypted_host: t.unencrypted_host,
+            unencrypted_port: t.unencrypted_port,
+        })
+        .collect();
+
+    Ok(rows)
 }
 
 fn resolve_entry_path(base: &Path, entry_path: &str) -> PathBuf {

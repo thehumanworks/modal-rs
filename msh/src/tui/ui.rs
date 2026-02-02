@@ -39,6 +39,7 @@ fn render_header(app: &App, frame: &mut Frame, area: Rect) {
         Screen::Sandboxes => 1,
         Screen::Volumes => 2,
         Screen::Logs => 3,
+        Screen::Tunnels => 1, // Tunnels is a sub-view of Sandboxes
         Screen::Help => 0,
     };
 
@@ -61,6 +62,7 @@ fn render_body(app: &App, frame: &mut Frame, area: Rect) {
         Screen::Sandboxes => render_sandboxes(app, frame, area),
         Screen::Volumes => render_volumes(app, frame, area),
         Screen::Logs => frame.render_widget(render_logs_placeholder(), area),
+        Screen::Tunnels => render_tunnels(app, frame, area),
         Screen::Help => frame.render_widget(render_help(), area),
     }
 }
@@ -75,7 +77,8 @@ fn render_footer(app: &App, frame: &mut Frame, area: Rect) {
     } else {
         let hints = match app.screen {
             Screen::Dashboard => "1-4: switch tabs | q: quit | ?: help",
-            Screen::Sandboxes => "r: refresh | j/k: move | enter: shell | q: quit",
+            Screen::Sandboxes => "r: refresh | j/k: move | enter: shell | t: tunnels | q: quit",
+            Screen::Tunnels => "r: refresh | j/k: move | c: copy URL | q/esc: back",
             Screen::Volumes => {
                 if let Some(browser) = &app.volume_browser {
                     if browser.viewer.is_some() {
@@ -329,6 +332,80 @@ fn render_logs_placeholder() -> Paragraph<'static> {
         .block(Block::default().borders(Borders::ALL).title("Logs"))
 }
 
+fn render_tunnels(app: &App, frame: &mut Frame, area: Rect) {
+    let title = if let Some(id) = &app.current_sandbox_id {
+        format!("Tunnels: {}", id)
+    } else {
+        "Tunnels".to_string()
+    };
+
+    if app.tunnels_loading {
+        let block = Block::default().borders(Borders::ALL).title(title);
+        frame.render_widget(Paragraph::new("  Loading tunnels...").block(block), area);
+        return;
+    }
+
+    if app.tunnels.is_empty() {
+        let block = Block::default().borders(Borders::ALL).title(title);
+        frame.render_widget(
+            Paragraph::new("  No tunnels found. Press r to refresh.").block(block),
+            area,
+        );
+        return;
+    }
+
+    let rows = app.tunnels.iter().map(|t| {
+        Row::new(vec![
+            t.container_port.to_string(),
+            t.host.clone(),
+            t.port.to_string(),
+            t.unencrypted_host
+                .clone()
+                .unwrap_or_else(|| "-".to_string()),
+            t.unencrypted_port
+                .map(|p| p.to_string())
+                .unwrap_or_else(|| "-".to_string()),
+        ])
+    });
+
+    let mut state = TableState::default();
+    state.select(app.tunnels_selected);
+
+    let table = Table::new(
+        rows,
+        [
+            Constraint::Length(10),     // Container Port
+            Constraint::Percentage(30), // Host
+            Constraint::Length(6),      // Port
+            Constraint::Percentage(30), // Unencrypted Host
+            Constraint::Length(10),     // Unencrypted Port
+        ],
+    )
+    .header(
+        Row::new(vec![
+            "Cont. Port",
+            "Host",
+            "Port",
+            "Unenc. Host",
+            "Unenc. Port",
+        ])
+        .style(
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        ),
+    )
+    .block(Block::default().borders(Borders::ALL).title(title))
+    .row_highlight_style(
+        Style::default()
+            .bg(Color::DarkGray)
+            .add_modifier(Modifier::BOLD),
+    )
+    .column_spacing(2);
+
+    frame.render_stateful_widget(table, area, &mut state);
+}
+
 fn render_help() -> Paragraph<'static> {
     let text = vec![
         Line::from(""),
@@ -347,6 +424,13 @@ fn render_help() -> Paragraph<'static> {
         Line::from("    r        Refresh list"),
         Line::from("    j/k      Move selection"),
         Line::from("    Enter    Open shell"),
+        Line::from("    t        View tunnels"),
+        Line::from(""),
+        Line::from("  Tunnels:"),
+        Line::from("    r        Refresh list"),
+        Line::from("    j/k      Move selection"),
+        Line::from("    c        Copy URL"),
+        Line::from("    q/Esc    Back to sandboxes"),
         Line::from(""),
         Line::from("  Volumes:"),
         Line::from("    r        Refresh list"),

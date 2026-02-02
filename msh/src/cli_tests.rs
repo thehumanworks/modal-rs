@@ -691,6 +691,21 @@ mod tests {
     }
 
     #[test]
+    fn parse_sandbox_tunnels() {
+        let cli = Cli::parse_from(["msh", "sandbox", "tunnels", "sb-123456", "--json"]);
+        match cli.command {
+            Commands::Sandbox(args) => match args.command {
+                SandboxCommands::Tunnels { sandbox_id, json } => {
+                    assert_eq!(sandbox_id, "sb-123456");
+                    assert!(json);
+                }
+                _ => panic!("expected SandboxCommands::Tunnels"),
+            },
+            _ => panic!("expected Commands::Sandbox"),
+        }
+    }
+
+    #[test]
     fn parse_sandbox_terminate() {
         let cli = Cli::parse_from(["msh", "sandbox", "terminate", "sb-123456"]);
         match cli.command {

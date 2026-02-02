@@ -107,6 +107,12 @@ fn dispatch_commands(app: &mut App, backend: &Backend) {
             } => {
                 backend.download_volume_directory_by_id(volume_id, path, local_destination);
             }
+            AppCommand::RefreshTunnels { sandbox_id } => {
+                backend.refresh_tunnels(sandbox_id);
+            }
+            AppCommand::CopyText { text } => {
+                backend.copy_text(text);
+            }
         }
     }
 }

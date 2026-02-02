@@ -137,6 +137,13 @@ pub enum SandboxCommands {
         #[arg(long, default_value = "5", help = "Tunnel retries on timeout")]
         retries: u32,
     },
+    /// List tunnels for a sandbox
+    Tunnels {
+        #[arg(help = "Sandbox ID")]
+        sandbox_id: String,
+        #[arg(long, help = "Output as JSON")]
+        json: bool,
+    },
 }
 
 pub async fn run(args: SandboxArgs, env: Option<String>) -> Result<()> {
@@ -204,6 +211,7 @@ pub async fn run(args: SandboxArgs, env: Option<String>) -> Result<()> {
             tunnel_timeout,
             retries,
         } => ssh(&sandbox_id, secret_key, timeout, tunnel_timeout, retries).await,
+        SandboxCommands::Tunnels { sandbox_id, json } => tunnels(&sandbox_id, json).await,
     }
 }
 
@@ -578,6 +586,59 @@ fn write_log(
     }
     write!(writer, "{}", entry.message)?;
     writer.flush()?;
+    Ok(())
+}
+
+async fn tunnels(sandbox_id: &str, json: bool) -> Result<()> {
+    let mut client = ModalClient::connect().await?;
+    let sandbox = client.sandboxes().from_id(sandbox_id).await?;
+    // Default timeout of 2.0s to fetch tunnels
+    let tunnels_map = client.sandboxes().tunnels(&sandbox, 2.0).await?;
+
+    if json {
+        let items: Vec<serde_json::Value> = tunnels_map
+            .values()
+            .map(|t| {
+                serde_json::json!({
+                    "container_port": t.container_port,
+                    "host": t.host,
+                    "port": t.port,
+                    "unencrypted_host": t.unencrypted_host,
+                    "unencrypted_port": t.unencrypted_port,
+                })
+            })
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&items)?);
+    } else {
+        if tunnels_map.is_empty() {
+            println!("No tunnels found.");
+            return Ok(());
+        }
+
+        // Simple table output
+        println!(
+            "{:<15} {:<30} {:<10} {:<30} {:<10}",
+            "CONTAINER PORT", "HOST", "PORT", "UNENCRYPTED HOST", "UNENCRYPTED PORT"
+        );
+
+        // Sort by container port for consistent output
+        let mut tunnels: Vec<_> = tunnels_map.values().collect();
+        tunnels.sort_by_key(|t| t.container_port);
+
+        for t in tunnels {
+            println!(
+                "{:<15} {:<30} {:<10} {:<30} {:<10}",
+                t.container_port,
+                t.host,
+                t.port,
+                t.unencrypted_host.as_deref().unwrap_or("-"),
+                t.unencrypted_port
+                    .map(|p| p.to_string())
+                    .unwrap_or_else(|| "-".to_string())
+            );
+        }
+    }
+
     Ok(())
 }
 
