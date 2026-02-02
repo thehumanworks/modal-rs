@@ -10,6 +10,7 @@ Purpose: capture the modal CLI parity requirements for the Rust CLI (`modalrs`),
 - `specs/modal-cli-storage.md` — `dict`, `queue`, `secret`, `volume`, `nfs` commands.
 - `specs/modal-cli-configuration.md` — `setup`, `config`, `environment`, `profile`, `token` commands.
 - `specs/modalrs-sandbox-extensions.md` — sandbox management beyond Python CLI parity.
+- `specs/modalrs-sandbox-filesystem.md` — copy/upload/download/delete files and directories in sandboxes without Volumes.
 - `specs/modalrs-shell-pty-performance.md` — PTY input batching + performance tests for `modalrs shell`.
 - `specs/codex-loop.md` — Codex headless loop spec for iterative task execution.
 - `specs/task-queue.md` — initial task queue consumed by `codex-loop.sh`.

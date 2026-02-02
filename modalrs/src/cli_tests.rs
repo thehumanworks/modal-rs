@@ -179,7 +179,14 @@ mod tests {
 
     #[test]
     fn parse_shell_with_cmd_and_pty() {
-        let cli = Cli::parse_from(["modalrs", "shell", "--cmd", "/bin/zsh", "--pty", "sb-123456"]);
+        let cli = Cli::parse_from([
+            "modalrs",
+            "shell",
+            "--cmd",
+            "/bin/zsh",
+            "--pty",
+            "sb-123456",
+        ]);
         match cli.command {
             Commands::Shell(ShellArgs { cmd, pty, .. }) => {
                 assert_eq!(cmd, "/bin/zsh");
@@ -244,7 +251,14 @@ mod tests {
 
     #[test]
     fn parse_volume_create_with_version() {
-        let cli = Cli::parse_from(["modalrs", "volume", "create", "my-volume", "--fs-version", "2"]);
+        let cli = Cli::parse_from([
+            "modalrs",
+            "volume",
+            "create",
+            "my-volume",
+            "--fs-version",
+            "2",
+        ]);
         match cli.command {
             Commands::Volume(args) => match args.command {
                 VolumeCommands::Create { name, fs_version } => {
@@ -311,7 +325,14 @@ mod tests {
 
     #[test]
     fn parse_volume_get_to_stdout() {
-        let cli = Cli::parse_from(["modalrs", "volume", "get", "my-volume", "/data/file.txt", "-"]);
+        let cli = Cli::parse_from([
+            "modalrs",
+            "volume",
+            "get",
+            "my-volume",
+            "/data/file.txt",
+            "-",
+        ]);
         match cli.command {
             Commands::Volume(args) => match args.command {
                 VolumeCommands::Get {
@@ -330,7 +351,14 @@ mod tests {
 
     #[test]
     fn parse_volume_get_recursive() {
-        let cli = Cli::parse_from(["modalrs", "volume", "get", "my-volume", "/data", "--recursive"]);
+        let cli = Cli::parse_from([
+            "modalrs",
+            "volume",
+            "get",
+            "my-volume",
+            "/data",
+            "--recursive",
+        ]);
         match cli.command {
             Commands::Volume(args) => match args.command {
                 VolumeCommands::Get { recursive, .. } => {
@@ -403,7 +431,14 @@ mod tests {
 
     #[test]
     fn parse_volume_rm() {
-        let cli = Cli::parse_from(["modalrs", "volume", "rm", "my-volume", "/data/file.txt", "-r"]);
+        let cli = Cli::parse_from([
+            "modalrs",
+            "volume",
+            "rm",
+            "my-volume",
+            "/data/file.txt",
+            "-r",
+        ]);
         match cli.command {
             Commands::Volume(args) => match args.command {
                 VolumeCommands::Rm {
@@ -855,7 +890,14 @@ mod tests {
 
     #[test]
     fn parse_sandbox_wait() {
-        let cli = Cli::parse_from(["modalrs", "sandbox", "wait", "sb-123456", "--timeout", "120"]);
+        let cli = Cli::parse_from([
+            "modalrs",
+            "sandbox",
+            "wait",
+            "sb-123456",
+            "--timeout",
+            "120",
+        ]);
         match cli.command {
             Commands::Sandbox(args) => match args.command {
                 SandboxCommands::Wait {
@@ -1038,7 +1080,14 @@ mod tests {
 
     #[test]
     fn parse_dict_delete() {
-        let cli = Cli::parse_from(["modalrs", "dict", "delete", "my-dict", "--allow-missing", "--yes"]);
+        let cli = Cli::parse_from([
+            "modalrs",
+            "dict",
+            "delete",
+            "my-dict",
+            "--allow-missing",
+            "--yes",
+        ]);
         match cli.command {
             Commands::Dict(args) => match args.command {
                 DictCommands::Delete {

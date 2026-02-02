@@ -77,7 +77,9 @@ fn render_footer(app: &App, frame: &mut Frame, area: Rect) {
     } else {
         let hints = match app.screen {
             Screen::Dashboard => "1-4: switch tabs | q: quit | ?: help",
-            Screen::Sandboxes => "r: refresh | j/k: move | enter: shell | t: tunnels | q: quit",
+            Screen::Sandboxes => {
+                "r: refresh | j/k: move | enter: shell | t: tunnels | x: terminate | q: quit"
+            }
             Screen::Tunnels => "r: refresh | j/k: move | c: copy URL | q/esc: back",
             Screen::Volumes => {
                 if let Some(browser) = &app.volume_browser {
@@ -425,6 +427,7 @@ fn render_help() -> Paragraph<'static> {
         Line::from("    j/k      Move selection"),
         Line::from("    Enter    Open shell"),
         Line::from("    t        View tunnels"),
+        Line::from("    x        Terminate sandbox"),
         Line::from(""),
         Line::from("  Tunnels:"),
         Line::from("    r        Refresh list"),

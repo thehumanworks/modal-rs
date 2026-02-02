@@ -78,6 +78,9 @@ fn dispatch_commands(app: &mut App, backend: &Backend) {
         match command {
             AppCommand::RefreshSandboxes => backend.refresh_sandboxes(),
             AppCommand::RefreshVolumes => backend.refresh_volumes(),
+            AppCommand::TerminateSandbox { id, name } => {
+                backend.terminate_sandbox(id, name);
+            }
             AppCommand::DeleteVolume { name } => backend.delete_volume(name),
             AppCommand::DownloadVolume {
                 name,

@@ -39,6 +39,17 @@ impl Backend {
         });
     }
 
+    pub fn terminate_sandbox(&self, id: String, name: String) {
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let result = terminate_sandbox(&id)
+                .await
+                .map(|_| name)
+                .map_err(|err| err.to_string());
+            let _ = tx.send(BackendEvent::SandboxTerminated(result));
+        });
+    }
+
     pub fn refresh_volumes(&self) {
         let env = self.env.clone();
         let tx = self.tx.clone();
@@ -186,6 +197,13 @@ async fn list_sandboxes(env: Option<String>) -> Result<Vec<SandboxRow>> {
         .collect();
 
     Ok(items)
+}
+
+async fn terminate_sandbox(sandbox_id: &str) -> Result<()> {
+    let mut client = ModalClient::connect().await?;
+    let sandbox = client.sandboxes().from_id(sandbox_id).await?;
+    client.sandboxes().terminate(&sandbox).await?;
+    Ok(())
 }
 
 async fn list_volumes(env: Option<String>) -> Result<Vec<VolumeRow>> {

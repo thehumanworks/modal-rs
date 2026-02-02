@@ -159,6 +159,7 @@ impl VolumeBrowserState {
 #[derive(Debug)]
 pub enum BackendEvent {
     SandboxesLoaded(Result<Vec<SandboxRow>, String>),
+    SandboxTerminated(Result<String, String>),
     VolumesLoaded(Result<Vec<VolumeRow>, String>),
     VolumeDeleted(Result<String, String>),
     VolumeDownloaded(Result<String, String>),
@@ -183,6 +184,10 @@ pub enum BackendEvent {
 pub enum AppCommand {
     RefreshSandboxes,
     RefreshVolumes,
+    TerminateSandbox {
+        id: String,
+        name: String,
+    },
     DeleteVolume {
         name: String,
     },
@@ -229,6 +234,7 @@ pub enum AppAction {
 #[derive(Debug, Clone)]
 pub enum ConfirmKind {
     DeleteVolume { name: String },
+    TerminateSandbox { id: String, name: String },
 }
 
 #[derive(Debug, Clone)]
@@ -433,6 +439,16 @@ impl App {
                     }
                 }
             }
+            BackendEvent::SandboxTerminated(result) => match result {
+                Ok(name) => {
+                    self.status_message = Some(format!("Terminated sandbox '{}'", name));
+                    self.sandboxes_loading = true;
+                    self.queue_command(AppCommand::RefreshSandboxes);
+                }
+                Err(err) => {
+                    self.status_message = Some(err);
+                }
+            },
             BackendEvent::VolumesLoaded(result) => {
                 self.volumes_loading = false;
                 match result {
@@ -601,6 +617,16 @@ impl App {
                     self.tunnels.clear();
                     self.tunnels_selected = None;
                     self.queue_command(AppCommand::RefreshTunnels { sandbox_id: id });
+                }
+            }
+            KeyCode::Char('x') => {
+                if let (Some(id), Some(name)) =
+                    (self.selected_sandbox_id(), self.selected_sandbox_name())
+                {
+                    self.input = Some(InputMode::Confirm {
+                        prompt: format!("Terminate sandbox '{}'? (y/n)", name),
+                        kind: ConfirmKind::TerminateSandbox { id, name },
+                    });
                 }
             }
             _ => {}
@@ -947,6 +973,9 @@ impl App {
                             ConfirmKind::DeleteVolume { name } => {
                                 self.queue_command(AppCommand::DeleteVolume { name });
                             }
+                            ConfirmKind::TerminateSandbox { id, name } => {
+                                self.queue_command(AppCommand::TerminateSandbox { id, name });
+                            }
                         }
                     }
                     KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
@@ -1041,6 +1070,12 @@ impl App {
         self.sandboxes_selected
             .and_then(|idx| self.sandboxes.get(idx))
             .map(|row| row.id.clone())
+    }
+
+    fn selected_sandbox_name(&self) -> Option<String> {
+        self.sandboxes_selected
+            .and_then(|idx| self.sandboxes.get(idx))
+            .map(|row| row.name.clone())
     }
 
     fn selected_volume_id(&self) -> Option<String> {
@@ -1291,6 +1326,55 @@ mod tests {
         match &commands[0] {
             AppCommand::RefreshTunnels { sandbox_id } => {
                 assert_eq!(sandbox_id, "sb-1");
+            }
+            other => panic!("unexpected command: {:?}", other),
+        }
+    }
+
+    #[test]
+    fn x_on_sandbox_prompts_confirmation() {
+        let mut app = App::default();
+        app.screen = Screen::Sandboxes;
+        app.sandboxes = vec![sandbox_row("sb-1")];
+        app.sandboxes_selected = Some(0);
+
+        app.handle_key(key(KeyCode::Char('x')));
+
+        match app.input.clone() {
+            Some(InputMode::Confirm { prompt, kind }) => {
+                assert_eq!(prompt, "Terminate sandbox 'sb-1'? (y/n)");
+                match kind {
+                    ConfirmKind::TerminateSandbox { id, name } => {
+                        assert_eq!(id, "sb-1");
+                        assert_eq!(name, "sb-1");
+                    }
+                    other => panic!("unexpected confirm kind: {:?}", other),
+                }
+            }
+            other => panic!("expected confirm input, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn confirm_terminate_sandbox_queues_command() {
+        let mut app = App::default();
+        app.input = Some(InputMode::Confirm {
+            prompt: "Terminate sandbox 'sb-1'? (y/n)".to_string(),
+            kind: ConfirmKind::TerminateSandbox {
+                id: "sb-1".to_string(),
+                name: "sb-1".to_string(),
+            },
+        });
+
+        app.handle_key(key(KeyCode::Char('y')));
+
+        assert!(app.input.is_none());
+        let commands = app.take_commands();
+        assert_eq!(commands.len(), 1);
+        match &commands[0] {
+            AppCommand::TerminateSandbox { id, name } => {
+                assert_eq!(id, "sb-1");
+                assert_eq!(name, "sb-1");
             }
             other => panic!("unexpected command: {:?}", other),
         }

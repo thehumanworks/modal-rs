@@ -166,10 +166,7 @@ mod tests {
         write_file(&root.join("subdir/nested.txt"), "nested");
         write_file(&root.join(".git/HEAD"), "ref: refs/heads/main\n");
         write_file(&root.join(".venv/pyvenv.cfg"), "ignored");
-        write_file(
-            &root.join("__pycache__/module.cpython-311.pyc"),
-            "ignored",
-        );
+        write_file(&root.join("__pycache__/module.cpython-311.pyc"), "ignored");
         write_file(&root.join("target/ignored.txt"), "ignored");
         write_file(&root.join("node_modules/ignored.txt"), "ignored");
         write_file(&root.join("data.bin"), "ignored");

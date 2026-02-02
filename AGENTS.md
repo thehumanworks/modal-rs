@@ -88,6 +88,7 @@ and adding follow-up tasks when necessary.
 - modalrs `image build` parses a local Dockerfile (single `FROM`) or uses `--from` plus `--command` to build via `Image::dockerfile_commands`.
 - modalrs `sandbox create` allows no name and supports `--port` (encrypted), `--port-plain` (unencrypted), and `--idle-timeout`.
 - modalrs `sandbox create` defaults `--put-concurrency` to `max(num_cpus, 32)`.
+- Sandbox filesystem access (no Volume required) is available via `ContainerFilesystemExec` + `ContainerFilesystemExecGetOutput` (requires `SandboxGetTaskId` to obtain `task_id`). Supports open/read/write/flush/close/seek, plus `ls`/`mkdir`/`rm`/`watch`; `ls` and `watch` output is JSON bytes (e.g., `{\"paths\": [...]}`).
 - modalrs `volume get --recursive` mirrors a volume directory locally using `VolumeService::list_files`.
 - `modal shell` (CLI parity) runs an interactive command in a container; it can attach to a running Container ID or Sandbox ID and uses a PTY-style streamed exec rather than SSH.
 - Task command router currently exposes PTY start but no resize RPC; `modalrs shell` sets PTY size once.

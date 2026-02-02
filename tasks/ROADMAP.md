@@ -324,15 +324,21 @@ Implemented already (not exhaustive):
   - [ ] Keep a convenience `exec_and_collect` helper (current behavior) if desired.
   - [ref: R-SANDBOX-PARITY], [ref: R-JS-EXPORTS], [ref: R-GO-OVERVIEW]
 
-### Sandbox Filesystem (Task Command Router)
+### Sandbox Filesystem (ContainerFilesystemExec)
 
-- [ ] SFS-001 Sandbox file helpers parity. Files: `crates/modal-rs/src/sandbox_filesystem.rs` (new), `crates/modal-rs/src/sandbox.rs`. DoD:
-  - Implement `SandboxFile` abstraction similar to Go/JS:
-    - read/write/append/chmod/remove/stat/listdir
-  - Implement filesystem exec helper (for file operations that shell out).
+- [ ] SFS-001 Sandbox filesystem API wrappers (no Volume required). Files: `crates/modal-rs/src/sandbox_filesystem.rs` (new), `crates/modal-rs/src/sandbox.rs`. DoD:
+  - Implement the `ContainerFilesystemExec` + `ContainerFilesystemExecGetOutput` flow with retries (timeout=55, ~10 retries for retryable gRPC errors).
+  - Expose a `SandboxFile` handle:
+    - `read(n?)`, `write(bytes)`, `flush()`, `close()`, `seek(offset, whence)`
+    - Modes: `"r"`, `"w"`, `"a"`, `"r+"`, `"w+"`, `"a+"` (match Go/JS/Node-style).
+  - Expose directory helpers (needed by `modalrs` sandbox file transfer):
+    - `ls(path)` parses JSON output `{"paths":[...]}`
+    - `mkdir(path, parents)`
+    - `rm(path, recursive)`
+  - Map `FilesystemRuntimeOutputBatch.error` (`SystemErrorMessage{ error_code, error_message }`) into Rust errors (include the error_code).
   - [ref: R-SANDBOX-PARITY], [ref: R-JS-EXPORTS], [ref: R-GO-OVERVIEW], [ref: R-DOC-SANDBOX]
 
-- [ ] SFS-002 Experimental mount image + snapshot directory parity. Files: `crates/modal-rs/src/sandbox.rs` and task command router client. DoD:
+- [ ] SFS-002 Experimental mount image + snapshot directory parity (Task Command Router). Files: `crates/modal-rs/src/sandbox.rs` and task command router client. DoD:
   - `experimental_mount_image(path, image?)` -> `TaskMountDirectory`.
   - `snapshot_directory(path)` -> `TaskSnapshotDirectory` returning new `Image`.
   - [ref: R-SANDBOX-PARITY], [ref: R-JS-EXPORTS], [ref: R-GO-OVERVIEW]

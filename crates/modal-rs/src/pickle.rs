@@ -1,4 +1,3 @@
-
 //! Python pickle encoding/decoding for Modal compatibility.
 //!
 //! Modal's Python SDK uses cloudpickle to serialize Dict keys and values.
@@ -184,12 +183,12 @@ mod tests {
         // Python: pickle.dumps("🔥", protocol=4).hex()
         // 80049508000000000000008c04f09f94a5942e
         let expected: Vec<u8> = vec![
-            0x80, 0x04,                                     // PROTO 4
+            0x80, 0x04, // PROTO 4
             0x95, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // FRAME len=8
-            0x8c, 0x04,                                     // SHORT_BINUNICODE len=4
-            0xf0, 0x9f, 0x94, 0xa5,                         // "🔥"
-            0x94,                                           // MEMOIZE
-            0x2e                                            // STOP
+            0x8c, 0x04, // SHORT_BINUNICODE len=4
+            0xf0, 0x9f, 0x94, 0xa5, // "🔥"
+            0x94, // MEMOIZE
+            0x2e, // STOP
         ];
         assert_eq!(encoded, expected);
 
