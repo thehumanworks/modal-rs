@@ -42,9 +42,10 @@ Known gaps:
   - Roadmap refs: `VOL-EXTRA-002` in `tasks/ROADMAP.md`
   - Unblocks: `modalrs volume rm`
 
-- [ ] MODALRS-SDK-005 Sandboxes: implement sandbox filesystem wrappers (ContainerFilesystemExec).
-  - Files: `crates/modal-rs/src/sandbox_filesystem.rs` (new), `crates/modal-rs/src/sandbox.rs`
+- [x] MODALRS-SDK-005 Sandboxes: implement sandbox filesystem wrappers (ContainerFilesystemExec).
+  - Files: `crates/modal-rs/src/sandbox_filesystem.rs`, `crates/modal-rs/src/sandbox.rs`
   - Roadmap refs: `SFS-001` in `tasks/ROADMAP.md`
+  - Notes: added filesystem wrapper + unit tests
   - Unblocks: `modalrs sandbox ls|mkdir|rm|get|put|cp` (no Volume required)
 
 ## Priority 1 — CLI: Wire Subcommands To SDK
@@ -68,10 +69,11 @@ Known gaps:
 - [ ] MODALRS-CLI-008 Fix `modalrs shell` exit handling (no Ctrl+C after `exit`).
   - File: `modalrs/src/commands/shell.rs`
 
-- [ ] MODALRS-CLI-009 Sandbox filesystem transfers (no Volume required): `ls/mkdir/rm/get/put/cp`.
+- [x] MODALRS-CLI-009 Sandbox filesystem transfers (no Volume required): `ls/mkdir/rm/get/put/cp`.
   - Spec: `specs/modalrs-sandbox-filesystem.md`
   - Files: `modalrs/src/commands/sandbox.rs` (+ shared helpers if needed)
   - Depends on: `MODALRS-SDK-005` (`SFS-001`)
+  - Notes: added sandbox fs commands, parsing tests, and ignored round-trip test
   - DoD:
     - `modalrs sandbox put` uploads file/dir with `--force` overwrite
     - `modalrs sandbox get` downloads file/dir with `--recursive` and `--force`

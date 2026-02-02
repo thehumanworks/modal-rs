@@ -1301,6 +1301,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde-pickle",
+ "serde_json",
  "sha2",
  "tokio",
  "tokio-stream",

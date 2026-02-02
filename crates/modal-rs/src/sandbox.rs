@@ -15,6 +15,7 @@ use crate::app::App;
 use crate::client::ModalClient;
 use crate::error::{Error, Result};
 use crate::image::Image;
+use crate::sandbox_filesystem::SandboxFilesystem;
 use crate::secret::{Secret, merge_env_into_secrets};
 use crate::task_command_router::task_command_router_client::TaskCommandRouterClient;
 use crate::task_command_router::{
@@ -923,6 +924,11 @@ impl Sandbox {
         sandbox_exec_stream_inner(client, self, options).await
     }
 
+    /// Access sandbox filesystem operations.
+    pub async fn filesystem(&self, client: &mut ModalClient) -> Result<SandboxFilesystem> {
+        SandboxFilesystem::new(client, self).await
+    }
+
     /// List tunnels currently exposed for this sandbox.
     pub async fn tunnels(
         &self,
@@ -1053,6 +1059,11 @@ impl<'a> SandboxService<'a> {
         options: SandboxLogsOptions,
     ) -> Result<SandboxLogsStream> {
         sandbox_logs_inner(self.client, sandbox, options).await
+    }
+
+    /// Access sandbox filesystem operations.
+    pub async fn filesystem(&mut self, sandbox: &Sandbox) -> Result<SandboxFilesystem> {
+        SandboxFilesystem::new(self.client, sandbox).await
     }
 }
 
@@ -1733,7 +1744,7 @@ async fn sandbox_exec_stream_inner(
     })
 }
 
-async fn sandbox_task_id(
+pub(crate) async fn sandbox_task_id(
     client: &mut ModalClient,
     sandbox: &Sandbox,
     timeout_secs: f32,

@@ -1,11 +1,19 @@
+use std::collections::HashMap;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
+use futures_util::stream::{self, StreamExt};
+use ignore::WalkBuilder;
 use modal_rs::{
-    AppOptions, ModalClient, SandboxExecOptions, SandboxListOptions, SandboxLogFileDescriptor,
-    SandboxLogsOptions, SandboxOptions, SandboxSshOptions, SandboxVolumeMount,
-    SecretFromNameOptions, VolumeFromNameOptions, VolumeFsVersion, VolumeUploadOptions,
+    AppOptions, ModalClient, SandboxExecOptions, SandboxFilesystem, SandboxListOptions,
+    SandboxLogFileDescriptor, SandboxLogsOptions, SandboxOptions, SandboxSshOptions,
+    SandboxVolumeMount, SecretFromNameOptions, SystemErrorCode, VolumeFromNameOptions,
+    VolumeFsVersion, VolumeUploadOptions,
 };
-use std::collections::HashMap;
+use path_slash::PathExt;
+use tokio::io::AsyncReadExt;
 use tokio::time::{Duration, sleep};
 
 use crate::commands::{env_name, helpers::collect_upload_files};
@@ -13,6 +21,8 @@ use crate::commands::{env_name, helpers::collect_upload_files};
 pub(crate) fn default_put_concurrency() -> usize {
     std::cmp::max(num_cpus::get(), 32)
 }
+
+const SANDBOX_FS_CHUNK_SIZE: usize = 16 * 1024 * 1024;
 
 #[derive(Args)]
 pub struct SandboxArgs {
@@ -144,6 +154,78 @@ pub enum SandboxCommands {
         #[arg(long, help = "Output as JSON")]
         json: bool,
     },
+    /// List files in a sandbox filesystem
+    Ls {
+        #[arg(help = "Sandbox ID")]
+        sandbox_id: String,
+        #[arg(help = "Path to list")]
+        path: String,
+    },
+    /// Create a directory in a sandbox filesystem
+    Mkdir {
+        #[arg(help = "Sandbox ID")]
+        sandbox_id: String,
+        #[arg(help = "Path to create")]
+        path: String,
+        #[arg(short, long, help = "Create parent directories")]
+        parents: bool,
+    },
+    /// Remove a file or directory in a sandbox filesystem
+    Rm {
+        #[arg(help = "Sandbox ID")]
+        sandbox_id: String,
+        #[arg(help = "Path to remove")]
+        path: String,
+        #[arg(short, long, help = "Recursive delete")]
+        recursive: bool,
+    },
+    /// Upload a file or directory to a sandbox filesystem
+    Put {
+        #[arg(help = "Sandbox ID")]
+        sandbox_id: String,
+        #[arg(help = "Local path")]
+        local_path: String,
+        #[arg(help = "Remote path")]
+        remote_path: Option<String>,
+        #[arg(short, long, help = "Overwrite existing files")]
+        force: bool,
+        #[arg(
+            long,
+            default_value_t = default_put_concurrency(),
+            help = "Parallel upload concurrency"
+        )]
+        concurrency: usize,
+    },
+    /// Download a file or directory from a sandbox filesystem
+    Get {
+        #[arg(help = "Sandbox ID")]
+        sandbox_id: String,
+        #[arg(help = "Remote path")]
+        remote_path: String,
+        #[arg(help = "Local destination (- for stdout)")]
+        local_destination: Option<String>,
+        #[arg(short, long, help = "Download recursively")]
+        recursive: bool,
+        #[arg(short, long, help = "Overwrite existing files")]
+        force: bool,
+    },
+    /// Copy between local and sandbox filesystem paths
+    Cp {
+        #[arg(help = "Source path (local or SANDBOX_ID:/abs/path)")]
+        src: String,
+        #[arg(help = "Destination path (local or SANDBOX_ID:/abs/path)")]
+        dst: String,
+        #[arg(short, long, help = "Recursive copy")]
+        recursive: bool,
+        #[arg(short, long, help = "Overwrite existing files")]
+        force: bool,
+        #[arg(
+            long,
+            default_value_t = default_put_concurrency(),
+            help = "Parallel upload concurrency"
+        )]
+        concurrency: usize,
+    },
 }
 
 pub async fn run(args: SandboxArgs, env: Option<String>) -> Result<()> {
@@ -212,6 +294,56 @@ pub async fn run(args: SandboxArgs, env: Option<String>) -> Result<()> {
             retries,
         } => ssh(&sandbox_id, secret_key, timeout, tunnel_timeout, retries).await,
         SandboxCommands::Tunnels { sandbox_id, json } => tunnels(&sandbox_id, json).await,
+        SandboxCommands::Ls { sandbox_id, path } => ls(&sandbox_id, &path).await,
+        SandboxCommands::Mkdir {
+            sandbox_id,
+            path,
+            parents,
+        } => mkdir(&sandbox_id, &path, parents).await,
+        SandboxCommands::Rm {
+            sandbox_id,
+            path,
+            recursive,
+        } => rm(&sandbox_id, &path, recursive).await,
+        SandboxCommands::Put {
+            sandbox_id,
+            local_path,
+            remote_path,
+            force,
+            concurrency,
+        } => {
+            put(
+                &sandbox_id,
+                &local_path,
+                remote_path.as_deref(),
+                force,
+                concurrency,
+            )
+            .await
+        }
+        SandboxCommands::Get {
+            sandbox_id,
+            remote_path,
+            local_destination,
+            recursive,
+            force,
+        } => {
+            get(
+                &sandbox_id,
+                &remote_path,
+                local_destination.as_deref(),
+                recursive,
+                force,
+            )
+            .await
+        }
+        SandboxCommands::Cp {
+            src,
+            dst,
+            recursive,
+            force,
+            concurrency,
+        } => cp(&src, &dst, recursive, force, concurrency).await,
     }
 }
 
@@ -749,4 +881,504 @@ async fn exec(sandbox_id: &str, command: Vec<String>, _pty: bool) -> Result<()> 
             bail!("Command killed by signal {}", signal);
         }
     }
+}
+
+async fn ls(sandbox_id: &str, path: &str) -> Result<()> {
+    let mut client = ModalClient::connect().await?;
+    let mut fs = sandbox_filesystem(&mut client, sandbox_id).await?;
+    let entries = fs.ls(path).await?;
+    for entry in entries {
+        println!("{}", entry);
+    }
+    Ok(())
+}
+
+async fn mkdir(sandbox_id: &str, path: &str, parents: bool) -> Result<()> {
+    let mut client = ModalClient::connect().await?;
+    let mut fs = sandbox_filesystem(&mut client, sandbox_id).await?;
+    fs.mkdir(path, parents).await?;
+    println!("Created directory '{}'", path);
+    Ok(())
+}
+
+async fn rm(sandbox_id: &str, path: &str, recursive: bool) -> Result<()> {
+    let mut client = ModalClient::connect().await?;
+    let mut fs = sandbox_filesystem(&mut client, sandbox_id).await?;
+    fs.rm(path, recursive).await?;
+    println!("Removed '{}'", path);
+    Ok(())
+}
+
+async fn put(
+    sandbox_id: &str,
+    local_path: &str,
+    remote_path: Option<&str>,
+    force: bool,
+    concurrency: usize,
+) -> Result<()> {
+    let local = Path::new(local_path);
+    if !local.exists() {
+        bail!("Local path '{}' does not exist", local_path);
+    }
+
+    let remote_path = resolve_put_remote_path(local, remote_path)?;
+
+    let mut client = ModalClient::connect().await?;
+    let mut fs = sandbox_filesystem(&mut client, sandbox_id).await?;
+
+    if local.is_dir() {
+        upload_directory(&mut fs, local, &remote_path, force, concurrency).await?;
+    } else {
+        let remote_path = remote_path.trim_end_matches('/').to_string();
+        upload_file(&mut fs, local, &remote_path, force).await?;
+    }
+
+    println!("Uploaded '{}' to sandbox {}", local.display(), sandbox_id);
+    Ok(())
+}
+
+async fn get(
+    sandbox_id: &str,
+    remote_path: &str,
+    local_destination: Option<&str>,
+    recursive: bool,
+    force: bool,
+) -> Result<()> {
+    if local_destination == Some("-") && recursive {
+        bail!("--recursive cannot be used with stdout output.");
+    }
+
+    let mut client = ModalClient::connect().await?;
+    let mut fs = sandbox_filesystem(&mut client, sandbox_id).await?;
+
+    match fs.open(remote_path, "r").await {
+        Ok(mut file) => {
+            if local_destination == Some("-") {
+                let mut stdout = io::stdout();
+                download_file_to_writer(&mut file, &mut stdout).await?;
+                file.close().await?;
+                return Ok(());
+            }
+
+            let dest = match local_destination {
+                Some(dest) => PathBuf::from(dest),
+                None => PathBuf::from(remote_basename(remote_path)),
+            };
+
+            if dest.exists() && !force {
+                bail!(
+                    "File '{}' already exists. Use --force to overwrite.",
+                    dest.display()
+                );
+            }
+
+            if let Some(parent) = dest.parent() {
+                std::fs::create_dir_all(parent)
+                    .with_context(|| format!("Failed to create directory {}", parent.display()))?;
+            }
+
+            let mut output = std::fs::File::create(&dest)
+                .with_context(|| format!("Failed to create file: {}", dest.display()))?;
+            download_file_to_writer(&mut file, &mut output).await?;
+            output.flush()?;
+            file.close().await?;
+            println!("Downloaded to '{}'", dest.display());
+        }
+        Err(modal_rs::Error::SandboxFilesystem { code, .. }) if code == SystemErrorCode::Isdir => {
+            if !recursive {
+                bail!(
+                    "Remote path '{}' is a directory. Use --recursive to download.",
+                    remote_path
+                );
+            }
+            let local_root = match local_destination {
+                Some(dest) => PathBuf::from(dest),
+                None => std::env::current_dir()?.join(remote_basename(remote_path)),
+            };
+            download_directory(&mut fs, remote_path, &local_root, force).await?;
+            println!("Downloaded directory to '{}'", local_root.display());
+        }
+        Err(err) => return Err(err.into()),
+    }
+
+    Ok(())
+}
+
+async fn cp(src: &str, dst: &str, recursive: bool, force: bool, concurrency: usize) -> Result<()> {
+    let src = parse_cp_endpoint(src)?;
+    let dst = parse_cp_endpoint(dst)?;
+
+    match (src, dst) {
+        (CpEndpoint::Local(local), CpEndpoint::Remote { sandbox_id, path }) => {
+            put(
+                &sandbox_id,
+                local.to_str().unwrap_or_default(),
+                Some(&path),
+                force,
+                concurrency,
+            )
+            .await
+        }
+        (CpEndpoint::Remote { sandbox_id, path }, CpEndpoint::Local(local)) => {
+            get(
+                &sandbox_id,
+                &path,
+                Some(local.to_str().unwrap_or_default()),
+                recursive,
+                force,
+            )
+            .await
+        }
+        _ => bail!("cp requires exactly one remote path of the form SANDBOX_ID:/abs/path"),
+    }
+}
+
+async fn sandbox_filesystem(
+    client: &mut ModalClient,
+    sandbox_id: &str,
+) -> Result<SandboxFilesystem> {
+    let sandbox = client.sandboxes().from_id(sandbox_id).await?;
+    client
+        .sandboxes()
+        .filesystem(&sandbox)
+        .await
+        .map_err(Into::into)
+}
+
+async fn upload_directory(
+    fs: &mut SandboxFilesystem,
+    local_root: &Path,
+    remote_root: &str,
+    force: bool,
+    concurrency: usize,
+) -> Result<()> {
+    let files = collect_local_files(local_root)?;
+    let remote_root = normalize_remote_dir(remote_root);
+
+    ensure_remote_dir(fs, &remote_root).await?;
+
+    let mut dirs = std::collections::HashSet::new();
+    dirs.insert(remote_root.clone());
+    for (_, rel) in &files {
+        let remote_path = join_remote(&remote_root, rel);
+        if let Some(parent) = remote_parent(&remote_path) {
+            dirs.insert(parent);
+        }
+    }
+
+    for dir in dirs {
+        ensure_remote_dir(fs, &dir).await?;
+    }
+
+    let fs_template = fs.clone();
+    let concurrency = concurrency.max(1);
+    let results: Vec<Result<()>> = stream::iter(files.into_iter().map(|(local_path, rel)| {
+        let remote_path = join_remote(&remote_root, &rel);
+        let mut fs = fs_template.clone();
+        async move { upload_file(&mut fs, &local_path, &remote_path, force).await }
+    }))
+    .buffer_unordered(concurrency)
+    .collect()
+    .await;
+
+    for result in results {
+        result?;
+    }
+
+    Ok(())
+}
+
+async fn upload_file(
+    fs: &mut SandboxFilesystem,
+    local_path: &Path,
+    remote_path: &str,
+    force: bool,
+) -> Result<()> {
+    if !force {
+        match fs.open(remote_path, "r").await {
+            Ok(mut file) => {
+                file.close().await?;
+                bail!(
+                    "Remote file '{}' already exists. Use --force to overwrite.",
+                    remote_path
+                );
+            }
+            Err(modal_rs::Error::SandboxFilesystem { code, .. })
+                if code == SystemErrorCode::Noent => {}
+            Err(modal_rs::Error::SandboxFilesystem { code, .. })
+                if code == SystemErrorCode::Isdir =>
+            {
+                bail!("Remote path '{}' is a directory.", remote_path);
+            }
+            Err(err) => return Err(err.into()),
+        }
+    }
+
+    let mut remote_file = fs.open(remote_path, "w").await?;
+    let mut local_file = tokio::fs::File::open(local_path)
+        .await
+        .with_context(|| format!("Failed to open file {}", local_path.display()))?;
+    let mut buffer = vec![0u8; SANDBOX_FS_CHUNK_SIZE];
+
+    loop {
+        let read = local_file.read(&mut buffer).await?;
+        if read == 0 {
+            break;
+        }
+        remote_file.write(&buffer[..read]).await?;
+    }
+
+    remote_file.flush().await?;
+    remote_file.close().await?;
+    Ok(())
+}
+
+async fn download_directory(
+    fs: &mut SandboxFilesystem,
+    remote_root: &str,
+    local_root: &Path,
+    force: bool,
+) -> Result<()> {
+    let remote_root = normalize_remote_dir(remote_root);
+
+    if local_root.exists() && !local_root.is_dir() {
+        bail!(
+            "Local destination '{}' is not a directory.",
+            local_root.display()
+        );
+    }
+
+    if !local_root.exists() {
+        std::fs::create_dir_all(local_root).with_context(|| {
+            format!(
+                "Failed to create local destination directory {}",
+                local_root.display()
+            )
+        })?;
+    }
+
+    let mut pending = vec![remote_root.clone()];
+    while let Some(dir) = pending.pop() {
+        let entries = fs.ls(&dir).await?;
+        for entry in entries {
+            let child = modal_rs::sandbox_filesystem::join_ls_entry(&dir, &entry);
+            match fs.open(&child, "r").await {
+                Ok(mut file) => {
+                    let relative = relative_remote_path(&remote_root, &child);
+                    if relative.is_empty() {
+                        file.close().await?;
+                        continue;
+                    }
+
+                    let local_path = local_root.join(&relative);
+                    if local_path.exists() && !force {
+                        bail!(
+                            "File '{}' already exists. Use --force to overwrite.",
+                            local_path.display()
+                        );
+                    }
+
+                    if let Some(parent) = local_path.parent() {
+                        std::fs::create_dir_all(parent).with_context(|| {
+                            format!("Failed to create directory {}", parent.display())
+                        })?;
+                    }
+
+                    let mut output = std::fs::File::create(&local_path).with_context(|| {
+                        format!("Failed to create file: {}", local_path.display())
+                    })?;
+                    download_file_to_writer(&mut file, &mut output).await?;
+                    output.flush()?;
+                    file.close().await?;
+                }
+                Err(modal_rs::Error::SandboxFilesystem { code, .. })
+                    if code == SystemErrorCode::Isdir =>
+                {
+                    let relative = relative_remote_path(&remote_root, &child);
+                    if !relative.is_empty() {
+                        let local_dir = local_root.join(&relative);
+                        if local_dir.exists() && !local_dir.is_dir() {
+                            bail!(
+                                "Local path '{}' exists and is not a directory.",
+                                local_dir.display()
+                            );
+                        }
+                        if !local_dir.exists() {
+                            std::fs::create_dir_all(&local_dir).with_context(|| {
+                                format!("Failed to create directory {}", local_dir.display())
+                            })?;
+                        }
+                    }
+                    pending.push(child);
+                }
+                Err(err) => return Err(err.into()),
+            }
+        }
+    }
+
+    Ok(())
+}
+
+async fn download_file_to_writer(
+    file: &mut modal_rs::SandboxFile,
+    writer: &mut dyn Write,
+) -> Result<()> {
+    loop {
+        let chunk = file.read(Some(SANDBOX_FS_CHUNK_SIZE as u32)).await?;
+        if chunk.is_empty() {
+            break;
+        }
+        writer.write_all(&chunk)?;
+    }
+    writer.flush()?;
+    Ok(())
+}
+
+fn resolve_put_remote_path(local: &Path, remote_path: Option<&str>) -> Result<String> {
+    let local_name = local_basename(local);
+    let mut remote = match remote_path {
+        Some(path) if path.ends_with('/') => format!("{}{}", path, local_name),
+        Some(path) => path.to_string(),
+        None => format!("/{}", local_name),
+    };
+
+    if local.is_dir() && !remote.ends_with('/') {
+        remote.push('/');
+    }
+    Ok(remote)
+}
+
+fn local_basename(path: &Path) -> String {
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .or_else(|| {
+            path.components()
+                .last()
+                .and_then(|c| c.as_os_str().to_str())
+        })
+        .unwrap_or("upload");
+    if name.is_empty() || name == "/" {
+        "upload".to_string()
+    } else {
+        name.to_string()
+    }
+}
+
+fn remote_basename(remote_path: &str) -> String {
+    let trimmed = remote_path.trim_end_matches('/');
+    let name = trimmed.rsplit('/').next().unwrap_or("");
+    if name.is_empty() {
+        "download".to_string()
+    } else {
+        name.to_string()
+    }
+}
+
+fn normalize_remote_dir(path: &str) -> String {
+    if path == "/" {
+        "/".to_string()
+    } else {
+        path.trim_end_matches('/').to_string()
+    }
+}
+
+fn join_remote(base: &str, rel: &str) -> String {
+    if base.is_empty() {
+        return rel.to_string();
+    }
+    if base == "/" {
+        return format!("/{}", rel.trim_start_matches('/'));
+    }
+    format!(
+        "{}/{}",
+        base.trim_end_matches('/'),
+        rel.trim_start_matches('/')
+    )
+}
+
+fn remote_parent(path: &str) -> Option<String> {
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() || trimmed == "/" {
+        return None;
+    }
+    let (parent, _) = trimmed.rsplit_once('/')?;
+    if parent.is_empty() {
+        Some("/".to_string())
+    } else {
+        Some(parent.to_string())
+    }
+}
+
+async fn ensure_remote_dir(fs: &mut SandboxFilesystem, path: &str) -> Result<()> {
+    if path.trim().is_empty() {
+        return Ok(());
+    }
+    match fs.mkdir(path, true).await {
+        Ok(()) => Ok(()),
+        Err(modal_rs::Error::SandboxFilesystem { code, .. }) if code == SystemErrorCode::Exist => {
+            Ok(())
+        }
+        Err(err) => Err(err.into()),
+    }
+}
+
+fn relative_remote_path(remote_root: &str, full_path: &str) -> String {
+    if remote_root == "/" {
+        return full_path.trim_start_matches('/').to_string();
+    }
+
+    let stripped = full_path.strip_prefix(remote_root).unwrap_or(full_path);
+    stripped.trim_start_matches('/').to_string()
+}
+
+fn collect_local_files(root: &Path) -> Result<Vec<(PathBuf, String)>> {
+    let walker = WalkBuilder::new(root)
+        .hidden(false)
+        .git_ignore(true)
+        .git_global(true)
+        .git_exclude(true)
+        .ignore(false)
+        .parents(true)
+        .build();
+
+    let mut files = Vec::new();
+    for result in walker {
+        let entry = result.context("walk directory")?;
+        if entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false) {
+            continue;
+        }
+        let path = entry.into_path();
+        let rel = path
+            .strip_prefix(root)
+            .with_context(|| format!("path {} is not under {}", path.display(), root.display()))?;
+        let rel = rel.to_slash_lossy().into_owned();
+        files.push((path, rel));
+    }
+
+    if files.is_empty() {
+        bail!("No files found to upload in {}", root.display());
+    }
+
+    Ok(files)
+}
+
+enum CpEndpoint {
+    Local(PathBuf),
+    Remote { sandbox_id: String, path: String },
+}
+
+fn parse_cp_endpoint(raw: &str) -> Result<CpEndpoint> {
+    if let Some((sandbox_id, path)) = raw.split_once(':') {
+        if path.starts_with('/') {
+            if sandbox_id.trim().is_empty() {
+                bail!("Sandbox ID cannot be empty in '{}'", raw);
+            }
+            return Ok(CpEndpoint::Remote {
+                sandbox_id: sandbox_id.to_string(),
+                path: path.to_string(),
+            });
+        }
+    }
+    Ok(CpEndpoint::Local(PathBuf::from(raw)))
 }

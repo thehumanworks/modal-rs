@@ -326,7 +326,7 @@ Implemented already (not exhaustive):
 
 ### Sandbox Filesystem (ContainerFilesystemExec)
 
-- [ ] SFS-001 Sandbox filesystem API wrappers (no Volume required). Files: `crates/modal-rs/src/sandbox_filesystem.rs` (new), `crates/modal-rs/src/sandbox.rs`. DoD:
+- [x] SFS-001 Sandbox filesystem API wrappers (no Volume required). Files: `crates/modal-rs/src/sandbox_filesystem.rs`, `crates/modal-rs/src/sandbox.rs`. Notes: added filesystem wrapper, helpers, and unit tests. DoD:
   - Implement the `ContainerFilesystemExec` + `ContainerFilesystemExecGetOutput` flow with retries (timeout=55, ~10 retries for retryable gRPC errors).
   - Expose a `SandboxFile` handle:
     - `read(n?)`, `write(bytes)`, `flush()`, `close()`, `seek(offset, whence)`

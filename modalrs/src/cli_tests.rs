@@ -914,6 +914,176 @@ mod tests {
     }
 
     #[test]
+    fn parse_sandbox_ls() {
+        let cli = Cli::parse_from(["modalrs", "sandbox", "ls", "sb-123456", "/tmp"]);
+        match cli.command {
+            Commands::Sandbox(args) => match args.command {
+                SandboxCommands::Ls { sandbox_id, path } => {
+                    assert_eq!(sandbox_id, "sb-123456");
+                    assert_eq!(path, "/tmp");
+                }
+                _ => panic!("expected SandboxCommands::Ls"),
+            },
+            _ => panic!("expected Commands::Sandbox"),
+        }
+    }
+
+    #[test]
+    fn parse_sandbox_mkdir() {
+        let cli = Cli::parse_from([
+            "modalrs",
+            "sandbox",
+            "mkdir",
+            "sb-123456",
+            "/data",
+            "--parents",
+        ]);
+        match cli.command {
+            Commands::Sandbox(args) => match args.command {
+                SandboxCommands::Mkdir {
+                    sandbox_id,
+                    path,
+                    parents,
+                } => {
+                    assert_eq!(sandbox_id, "sb-123456");
+                    assert_eq!(path, "/data");
+                    assert!(parents);
+                }
+                _ => panic!("expected SandboxCommands::Mkdir"),
+            },
+            _ => panic!("expected Commands::Sandbox"),
+        }
+    }
+
+    #[test]
+    fn parse_sandbox_rm() {
+        let cli = Cli::parse_from([
+            "modalrs",
+            "sandbox",
+            "rm",
+            "sb-123456",
+            "/data",
+            "--recursive",
+        ]);
+        match cli.command {
+            Commands::Sandbox(args) => match args.command {
+                SandboxCommands::Rm {
+                    sandbox_id,
+                    path,
+                    recursive,
+                } => {
+                    assert_eq!(sandbox_id, "sb-123456");
+                    assert_eq!(path, "/data");
+                    assert!(recursive);
+                }
+                _ => panic!("expected SandboxCommands::Rm"),
+            },
+            _ => panic!("expected Commands::Sandbox"),
+        }
+    }
+
+    #[test]
+    fn parse_sandbox_put() {
+        let cli = Cli::parse_from([
+            "modalrs",
+            "sandbox",
+            "put",
+            "sb-123456",
+            "./data",
+            "/remote/",
+            "--force",
+            "--concurrency",
+            "8",
+        ]);
+        match cli.command {
+            Commands::Sandbox(args) => match args.command {
+                SandboxCommands::Put {
+                    sandbox_id,
+                    local_path,
+                    remote_path,
+                    force,
+                    concurrency,
+                } => {
+                    assert_eq!(sandbox_id, "sb-123456");
+                    assert_eq!(local_path, "./data");
+                    assert_eq!(remote_path.as_deref(), Some("/remote/"));
+                    assert!(force);
+                    assert_eq!(concurrency, 8);
+                }
+                _ => panic!("expected SandboxCommands::Put"),
+            },
+            _ => panic!("expected Commands::Sandbox"),
+        }
+    }
+
+    #[test]
+    fn parse_sandbox_get() {
+        let cli = Cli::parse_from([
+            "modalrs",
+            "sandbox",
+            "get",
+            "sb-123456",
+            "/remote/data",
+            "./local",
+            "--recursive",
+            "--force",
+        ]);
+        match cli.command {
+            Commands::Sandbox(args) => match args.command {
+                SandboxCommands::Get {
+                    sandbox_id,
+                    remote_path,
+                    local_destination,
+                    recursive,
+                    force,
+                } => {
+                    assert_eq!(sandbox_id, "sb-123456");
+                    assert_eq!(remote_path, "/remote/data");
+                    assert_eq!(local_destination.as_deref(), Some("./local"));
+                    assert!(recursive);
+                    assert!(force);
+                }
+                _ => panic!("expected SandboxCommands::Get"),
+            },
+            _ => panic!("expected Commands::Sandbox"),
+        }
+    }
+
+    #[test]
+    fn parse_sandbox_cp() {
+        let cli = Cli::parse_from([
+            "modalrs",
+            "sandbox",
+            "cp",
+            "sb-123456:/remote/data",
+            "./local",
+            "--recursive",
+            "--force",
+            "--concurrency",
+            "4",
+        ]);
+        match cli.command {
+            Commands::Sandbox(args) => match args.command {
+                SandboxCommands::Cp {
+                    src,
+                    dst,
+                    recursive,
+                    force,
+                    concurrency,
+                } => {
+                    assert_eq!(src, "sb-123456:/remote/data");
+                    assert_eq!(dst, "./local");
+                    assert!(recursive);
+                    assert!(force);
+                    assert_eq!(concurrency, 4);
+                }
+                _ => panic!("expected SandboxCommands::Cp"),
+            },
+            _ => panic!("expected Commands::Sandbox"),
+        }
+    }
+
+    #[test]
     fn parse_config_show() {
         let cli = Cli::parse_from(["modalrs", "config", "show"]);
         match cli.command {

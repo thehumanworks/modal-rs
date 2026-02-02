@@ -70,12 +70,13 @@ pub mod error;
 pub mod image;
 pub mod pickle;
 pub mod sandbox;
+pub mod sandbox_filesystem;
 pub mod secret;
 pub(crate) mod utils;
 pub mod volume;
 
 // Key public types
-pub use api::VolumeFsVersion;
+pub use api::{SeekWhence, SystemErrorCode, VolumeFsVersion};
 pub use app::{App, AppCreateOptions, AppCreateResult, AppService};
 pub use client::{AppOptions, ModalClient};
 pub use dict::{
@@ -93,6 +94,7 @@ pub use sandbox::{
     SandboxSshInfo, SandboxSshOptions, SandboxTag, SandboxTaskInfo, SandboxTunnel,
     SandboxVolumeMount, SandboxWaitResult,
 };
+pub use sandbox_filesystem::{SandboxFile, SandboxFilesystem};
 pub use secret::{
     Secret, SecretDeleteOptions, SecretFromMapOptions, SecretFromNameOptions, SecretInfo,
     SecretListOptions, SecretService,
