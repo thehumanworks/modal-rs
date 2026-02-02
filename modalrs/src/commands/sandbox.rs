@@ -38,7 +38,7 @@ pub enum SandboxCommands {
         name: Option<String>,
         #[arg(
             long,
-            help = "Volume to mount (name or name:path). Can be specified multiple times."
+            help = "Volume to mount (name or name:/abs/path). If multiple volumes are specified, mount paths are required."
         )]
         volume: Vec<String>,
         #[arg(long = "modal-secret", help = "Attach named Modal secret")]
@@ -57,7 +57,7 @@ pub enum SandboxCommands {
         #[arg(
             long,
             default_value = "/workdir",
-            help = "Working directory / mount path"
+            help = "Working directory / mount path (absolute path)"
         )]
         workdir: String,
         #[arg(long, help = "Encrypted port to open")]
@@ -388,6 +388,8 @@ async fn create(params: CreateParams) -> Result<()> {
     let mut client = ModalClient::connect().await?;
     let environment = env_name(&mut client, env).await?;
 
+    let workdir = normalize_abs_path(&workdir)?;
+
     let app = client
         .app()
         .from_name(&app_name, &environment, AppOptions::create_if_missing())
@@ -450,6 +452,7 @@ async fn create(params: CreateParams) -> Result<()> {
 
     let mut mounts = Vec::new();
     let mut upload_volume = None;
+    let mut used_mounts = std::collections::HashSet::new();
 
     for vol_str in &volumes {
         let (vol_name, mount_path) = if let Some((name, path)) = vol_str.split_once(':') {
@@ -459,21 +462,25 @@ async fn create(params: CreateParams) -> Result<()> {
             if path.is_empty() {
                 bail!("Mount path cannot be empty for volume '{}'", name);
             }
-            if !path.starts_with('/') {
-                bail!("Mount path must be absolute: '{}'", path);
-            }
-            (name.to_string(), path.to_string())
+            (name.to_string(), normalize_abs_path(path)?)
         } else {
             if vol_str.is_empty() {
                 bail!("Volume name cannot be empty.");
             }
-            // Backward compatibility: if single volume and no path, use workdir
-            if volumes.len() == 1 {
-                (vol_str.clone(), workdir.clone())
-            } else {
-                (vol_str.clone(), format!("/mnt/{}", vol_str))
+            if volumes.len() > 1 {
+                bail!(
+                    "Volume mount path required when multiple volumes are specified. Use NAME:/abs/path."
+                );
             }
+            (vol_str.clone(), workdir.clone())
         };
+
+        if !used_mounts.insert(mount_path.clone()) {
+            bail!(
+                "Volume mount path '{}' specified more than once.",
+                mount_path
+            );
+        }
 
         let volume = client
             .volumes()
@@ -1234,6 +1241,36 @@ async fn download_file_to_writer(
     Ok(())
 }
 
+fn normalize_abs_path(path: &str) -> Result<String> {
+    if path.trim().is_empty() {
+        bail!("Path cannot be empty.");
+    }
+    if !path.starts_with('/') {
+        bail!("Path must be absolute: '{}'", path);
+    }
+
+    let mut parts = Vec::new();
+    for part in path.split('/') {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        if part == ".." {
+            if parts.is_empty() {
+                bail!("Path must be absolute without leading '..': '{}'", path);
+            }
+            parts.pop();
+            continue;
+        }
+        parts.push(part);
+    }
+
+    if parts.is_empty() {
+        return Ok("/".to_string());
+    }
+
+    Ok(format!("/{}", parts.join("/")))
+}
+
 fn resolve_put_remote_path(local: &Path, remote_path: Option<&str>) -> Result<String> {
     let local_name = local_basename(local);
     let mut remote = match remote_path {
@@ -1381,4 +1418,30 @@ fn parse_cp_endpoint(raw: &str) -> Result<CpEndpoint> {
         }
     }
     Ok(CpEndpoint::Local(PathBuf::from(raw)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_abs_path;
+
+    #[test]
+    fn normalize_abs_path_accepts_absolute() {
+        assert_eq!(normalize_abs_path("/workdir").unwrap(), "/workdir");
+        assert_eq!(normalize_abs_path("/workdir/").unwrap(), "/workdir");
+        assert_eq!(normalize_abs_path("/a/./b").unwrap(), "/a/b");
+        assert_eq!(normalize_abs_path("/a//b///").unwrap(), "/a/b");
+        assert_eq!(normalize_abs_path("/a/../b").unwrap(), "/b");
+        assert_eq!(normalize_abs_path("/").unwrap(), "/");
+    }
+
+    #[test]
+    fn normalize_abs_path_rejects_relative() {
+        assert!(normalize_abs_path("workdir/").is_err());
+        assert!(normalize_abs_path("workdir").is_err());
+    }
+
+    #[test]
+    fn normalize_abs_path_rejects_traversal_from_root() {
+        assert!(normalize_abs_path("/../b").is_err());
+    }
 }
