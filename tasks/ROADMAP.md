@@ -233,8 +233,8 @@ Implemented already (not exhaustive):
 ### Dicts
 
 - [~] DCT-001 Dict service + ephemeral. Files: `crates/modal-rs/src/dict.rs`, `crates/modal-rs/src/client.rs`. DoD:
-  - Implemented: `DictService::create` (via get-or-create), `DictService::list`, `DictService::delete` (allow_missing via name lookup).
-  - Missing: `DictService::from_name`, `DictService::ephemeral`, heartbeat manager for ephemeral dicts.
+  - Implemented: `DictService::from_name`, `DictService::create` (via get-or-create), `DictService::list`, `DictService::delete` (allow_missing via name lookup).
+  - Missing: `DictService::ephemeral`, heartbeat manager for ephemeral dicts.
   - [ref: R-DICTS-PARITY], [ref: R-DOC-DICTS]
 
 - [~] DCT-002 Dict operations parity. Files: `crates/modal-rs/src/dict.rs`. DoD:

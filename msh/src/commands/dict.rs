@@ -1,4 +1,5 @@
 use anyhow::Result;
+use base64::{Engine as _, engine::general_purpose};
 use clap::{Args, Subcommand};
 use futures_util::StreamExt;
 use modal_rs::{DictCreateOptions, DictDeleteOptions, DictListOptions, ModalClient};
@@ -241,16 +242,18 @@ async fn items(
 
     while let Some(result) = stream.next().await {
         let (key_bytes, value) = result?;
-        let key = std::str::from_utf8(&key_bytes).unwrap_or("<binary>");
 
         if json {
-            // For JSON, we collect everything first (up to limit)
-            let val_str = std::str::from_utf8(&value).unwrap_or("<binary>");
+            let key_utf8 = std::str::from_utf8(&key_bytes).ok();
+            let value_utf8 = std::str::from_utf8(&value).ok();
             items.push(serde_json::json!({
-                "key": key,
-                "value": val_str,
+                "key": key_utf8,
+                "value": value_utf8,
+                "key_base64": general_purpose::STANDARD.encode(&key_bytes),
+                "value_base64": general_purpose::STANDARD.encode(&value),
             }));
         } else {
+            let key = std::str::from_utf8(&key_bytes).unwrap_or("<binary>");
             if repr {
                 println!("{}: {:?}", key, value);
             } else {

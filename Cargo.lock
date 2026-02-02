@@ -1302,6 +1302,7 @@ name = "msh"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64",
  "clap",
  "crossterm 0.28.1",
  "futures-util",

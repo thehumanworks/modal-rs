@@ -78,8 +78,8 @@ pub use api::VolumeFsVersion;
 pub use app::{App, AppCreateOptions, AppCreateResult, AppService};
 pub use client::{AppOptions, ModalClient};
 pub use dict::{
-    Dict, DictContentsStream, DictCreateOptions, DictDeleteOptions, DictInfo, DictListOptions,
-    DictService,
+    Dict, DictContentsStream, DictCreateOptions, DictDeleteOptions, DictFromNameOptions, DictInfo,
+    DictListOptions, DictService,
 };
 pub use environment::{EnvironmentInfo, EnvironmentService};
 pub use error::{Error, Result};

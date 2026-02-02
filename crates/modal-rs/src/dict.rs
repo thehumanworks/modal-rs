@@ -193,6 +193,9 @@ impl DictCreateOptions {
     }
 }
 
+/// Options for referencing a dict by name.
+pub type DictFromNameOptions = DictCreateOptions;
+
 /// Options for deleting a dict.
 #[derive(Debug, Clone, Default)]
 pub struct DictDeleteOptions {
@@ -262,12 +265,12 @@ impl<'a> DictService<'a> {
         Self { client }
     }
 
-    /// Create or get a Dict by name.
-    pub async fn create(
+    /// Reference a Dict by name.
+    pub async fn from_name(
         &mut self,
         name: &str,
         environment: &str,
-        options: DictCreateOptions,
+        options: DictFromNameOptions,
     ) -> Result<Dict> {
         let creation_type = if options.create_if_missing {
             ObjectCreationType::CreateIfMissing
@@ -294,6 +297,16 @@ impl<'a> DictService<'a> {
         ))
     }
 
+    /// Create or get a Dict by name.
+    pub async fn create(
+        &mut self,
+        name: &str,
+        environment: &str,
+        options: DictCreateOptions,
+    ) -> Result<Dict> {
+        self.from_name(name, environment, options).await
+    }
+
     /// Delete a named Dict.
     pub async fn delete(
         &mut self,
@@ -302,7 +315,7 @@ impl<'a> DictService<'a> {
         options: DictDeleteOptions,
     ) -> Result<()> {
         let dict = match self
-            .create(name, environment, DictCreateOptions::default())
+            .from_name(name, environment, DictFromNameOptions::default())
             .await
         {
             Ok(dict) => dict,
@@ -375,12 +388,7 @@ impl<'a> DictService<'a> {
                 dicts.push(dict_info_from_item(item));
             }
 
-            let last_created_at = response
-                .dicts
-                .last()
-                .and_then(|item| item.metadata.as_ref())
-                .and_then(|meta| meta.creation_info.as_ref())
-                .map(|info| info.created_at);
+            let last_created_at = response.dicts.last().and_then(dict_created_at);
 
             if response.dicts.len() < max_page_size as usize {
                 break;
@@ -400,6 +408,23 @@ impl<'a> DictService<'a> {
     }
 }
 
+fn dict_created_at(item: &crate::api::dict_list_response::DictInfo) -> Option<f64> {
+    let created_at = item
+        .metadata
+        .as_ref()
+        .and_then(|meta| meta.creation_info.as_ref())
+        .map(|info| info.created_at)
+        .filter(|value| *value > 0.0);
+
+    let fallback = if item.created_at > 0.0 {
+        Some(item.created_at)
+    } else {
+        None
+    };
+
+    created_at.or(fallback)
+}
+
 fn dict_info_from_item(item: &crate::api::dict_list_response::DictInfo) -> DictInfo {
     let metadata_name = item
         .metadata
@@ -416,17 +441,7 @@ fn dict_info_from_item(item: &crate::api::dict_list_response::DictInfo) -> DictI
 
     let name = metadata_name.or(label_name);
 
-    let created_at = item
-        .metadata
-        .as_ref()
-        .and_then(|meta| meta.creation_info.as_ref())
-        .map(|info| info.created_at)
-        .filter(|value| *value > 0.0)
-        .or(if item.created_at > 0.0 {
-            Some(item.created_at)
-        } else {
-            None
-        });
+    let created_at = dict_created_at(item);
 
     let created_by = item
         .metadata
