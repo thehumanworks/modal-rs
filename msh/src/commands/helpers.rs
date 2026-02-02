@@ -47,10 +47,10 @@ pub async fn collect_upload_files(root: &Path, base_remote: &str) -> Result<Vec<
     let walker = WalkBuilder::new(root)
         .hidden(false)
         .git_ignore(true)
-        .filter_entry(|e| {
-            let name = e.file_name().to_string_lossy();
-            name != ".git" && name != "target" && name != "node_modules"
-        })
+        .git_global(true)
+        .git_exclude(true)
+        .ignore(false)
+        .parents(true)
         .build();
 
     let mut paths = Vec::new();
@@ -93,8 +93,29 @@ pub async fn collect_upload_files(root: &Path, base_remote: &str) -> Result<Vec<
 
 #[cfg(test)]
 mod tests {
-    use super::confirm_with_io;
+    use super::{collect_upload_files, confirm_with_io};
     use std::io::Cursor;
+    use std::path::{Path, PathBuf};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn create_temp_dir(prefix: &str) -> PathBuf {
+        let mut dir = std::env::temp_dir();
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let pid = std::process::id();
+        dir.push(format!("msh-{prefix}-{pid}-{nanos}"));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    fn write_file(path: &Path, contents: &str) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("create parent dir");
+        }
+        std::fs::write(path, contents).expect("write file");
+    }
 
     #[test]
     fn confirm_accepts_yes() {
@@ -132,5 +153,45 @@ mod tests {
         let output_str = String::from_utf8(output).expect("utf8 output");
         assert!(output_str.contains("Warning: test"));
         assert!(output_str.contains("Use --yes to confirm."));
+    }
+
+    #[tokio::test]
+    async fn collect_upload_files_respects_gitignore() {
+        let root = create_temp_dir("collect-upload-files");
+        write_file(
+            &root.join(".gitignore"),
+            ".venv/\n__pycache__/\n*.bin\ntarget/\nnode_modules/\nignored.log\n",
+        );
+        write_file(&root.join("root.txt"), "root");
+        write_file(&root.join("subdir/nested.txt"), "nested");
+        write_file(&root.join(".git/HEAD"), "ref: refs/heads/main\n");
+        write_file(&root.join(".venv/pyvenv.cfg"), "ignored");
+        write_file(
+            &root.join("__pycache__/module.cpython-311.pyc"),
+            "ignored",
+        );
+        write_file(&root.join("target/ignored.txt"), "ignored");
+        write_file(&root.join("node_modules/ignored.txt"), "ignored");
+        write_file(&root.join("data.bin"), "ignored");
+        write_file(&root.join("ignored.log"), "ignored");
+
+        let files = collect_upload_files(&root, "").await.expect("files");
+        let mut paths: Vec<String> = files
+            .iter()
+            .map(|file| file.path.replace('\\', "/"))
+            .collect();
+        paths.sort();
+
+        assert!(paths.contains(&".git/HEAD".to_string()));
+        assert!(paths.contains(&"root.txt".to_string()));
+        assert!(paths.contains(&"subdir/nested.txt".to_string()));
+        assert!(!paths.contains(&".venv/pyvenv.cfg".to_string()));
+        assert!(!paths.contains(&"__pycache__/module.cpython-311.pyc".to_string()));
+        assert!(!paths.contains(&"target/ignored.txt".to_string()));
+        assert!(!paths.contains(&"node_modules/ignored.txt".to_string()));
+        assert!(!paths.contains(&"data.bin".to_string()));
+        assert!(!paths.contains(&"ignored.log".to_string()));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
