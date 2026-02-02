@@ -86,6 +86,16 @@ impl AppOptions {
   volume server-side.
 - V2 helpers use `VolumePutFiles2` / `VolumeGetFile2` / `VolumeCopyFiles2` and reject v1 volumes.
 
+### Dicts & Pickle
+
+- Modal Dicts use Python pickle for serialization.
+- `crates/modal-rs/src/pickle.rs` provides `serde-pickle` wrappers (Protocol 2/3) and a manual
+  Protocol 4 string encoder.
+- Dict keys MUST be encoded using Protocol 4 (`pickle::encode_string_proto4`) to match Python's
+  exact byte output for key lookup compatibility.
+- Dict values are encoded using Protocol 2 (compatible with Python decoding).
+- Raw byte access is available via `get_raw`/`put_raw` for advanced interop.
+
 ### Client headers + auth token manager parity (Go/JS)
 
 Go/JS send additional headers on *every* gRPC request and maintain a short-lived auth token:

@@ -68,6 +68,7 @@ pub mod dict;
 pub mod environment;
 pub mod error;
 pub mod image;
+pub mod pickle;
 pub mod sandbox;
 pub mod secret;
 pub(crate) mod utils;

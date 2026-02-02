@@ -966,6 +966,112 @@ mod tests {
     }
 
     #[test]
+    fn parse_dict_create() {
+        let cli = Cli::parse_from(["msh", "dict", "create", "my-dict"]);
+        match cli.command {
+            Commands::Dict(args) => match args.command {
+                DictCommands::Create { name } => {
+                    assert_eq!(name, "my-dict");
+                }
+                _ => panic!("expected DictCommands::Create"),
+            },
+            _ => panic!("expected Commands::Dict"),
+        }
+    }
+
+    #[test]
+    fn parse_dict_get() {
+        let cli = Cli::parse_from(["msh", "dict", "get", "my-dict", "my-key"]);
+        match cli.command {
+            Commands::Dict(args) => match args.command {
+                DictCommands::Get { name, key } => {
+                    assert_eq!(name, "my-dict");
+                    assert_eq!(key, "my-key");
+                }
+                _ => panic!("expected DictCommands::Get"),
+            },
+            _ => panic!("expected Commands::Dict"),
+        }
+    }
+
+    #[test]
+    fn parse_dict_put() {
+        let cli = Cli::parse_from(["msh", "dict", "put", "my-dict", "my-key", "my-value"]);
+        match cli.command {
+            Commands::Dict(args) => match args.command {
+                DictCommands::Put { name, key, value } => {
+                    assert_eq!(name, "my-dict");
+                    assert_eq!(key, "my-key");
+                    assert_eq!(value, "my-value");
+                }
+                _ => panic!("expected DictCommands::Put"),
+            },
+            _ => panic!("expected Commands::Dict"),
+        }
+    }
+
+    #[test]
+    fn parse_dict_items() {
+        let cli = Cli::parse_from([
+            "msh", "dict", "items", "my-dict", "10", "--all", "--repr", "--json",
+        ]);
+        match cli.command {
+            Commands::Dict(args) => match args.command {
+                DictCommands::Items {
+                    name,
+                    n,
+                    all,
+                    repr,
+                    json,
+                } => {
+                    assert_eq!(name, "my-dict");
+                    assert_eq!(n, 10);
+                    assert!(all);
+                    assert!(repr);
+                    assert!(json);
+                }
+                _ => panic!("expected DictCommands::Items"),
+            },
+            _ => panic!("expected Commands::Dict"),
+        }
+    }
+
+    #[test]
+    fn parse_dict_delete() {
+        let cli = Cli::parse_from(["msh", "dict", "delete", "my-dict", "--allow-missing", "--yes"]);
+        match cli.command {
+            Commands::Dict(args) => match args.command {
+                DictCommands::Delete {
+                    name,
+                    allow_missing,
+                    yes,
+                } => {
+                    assert_eq!(name, "my-dict");
+                    assert!(allow_missing);
+                    assert!(yes);
+                }
+                _ => panic!("expected DictCommands::Delete"),
+            },
+            _ => panic!("expected Commands::Dict"),
+        }
+    }
+
+    #[test]
+    fn parse_dict_clear() {
+        let cli = Cli::parse_from(["msh", "dict", "clear", "my-dict", "--yes"]);
+        match cli.command {
+            Commands::Dict(args) => match args.command {
+                DictCommands::Clear { name, yes } => {
+                    assert_eq!(name, "my-dict");
+                    assert!(yes);
+                }
+                _ => panic!("expected DictCommands::Clear"),
+            },
+            _ => panic!("expected Commands::Dict"),
+        }
+    }
+
+    #[test]
     fn parse_queue_list() {
         let cli = Cli::parse_from(["msh", "queue", "list"]);
         match cli.command {

@@ -6,6 +6,7 @@ use std::task::{Context, Poll};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use futures_util::Stream;
+use serde::{Serialize, de::DeserializeOwned};
 use tonic::Streaming;
 
 use crate::api::{
@@ -15,6 +16,7 @@ use crate::api::{
 };
 use crate::client::ModalClient;
 use crate::error::{Error, Result};
+use crate::pickle;
 
 /// Represents a Modal Dict.
 #[derive(Debug, Clone)]
@@ -44,29 +46,62 @@ impl Dict {
         self.name.as_deref()
     }
 
-    /// Get the value associated with the key.
-    pub async fn get(&mut self, key: impl Into<String>) -> Result<Option<Vec<u8>>> {
+    /// Get the value associated with the key (pickle-encoded).
+    ///
+    /// Keys and values are pickle-encoded for compatibility with Python SDK.
+    /// Use [`get_raw`](Self::get_raw) for raw byte access.
+    pub async fn get<T: DeserializeOwned>(&mut self, key: &str) -> Result<Option<T>> {
+        let key_bytes = pickle::encode_string_proto4(key)?;
         let response = self
             .client
             .inner_mut()
             .dict_get(DictGetRequest {
                 dict_id: self.id.clone(),
-                key: key.into().into_bytes(),
+                key: key_bytes,
             })
             .await?
             .into_inner();
 
-        Ok(response.value)
+        if response.found {
+            match response.value {
+                Some(bytes) => Ok(Some(pickle::decode(&bytes)?)),
+                None => Ok(None),
+            }
+        } else {
+            Ok(None)
+        }
     }
 
-    /// Check if the dict contains the key.
-    pub async fn contains(&mut self, key: impl Into<String>) -> Result<bool> {
+    /// Get the raw value bytes associated with a raw key.
+    ///
+    /// This bypasses pickle encoding - use for advanced interop scenarios.
+    pub async fn get_raw(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        let response = self
+            .client
+            .inner_mut()
+            .dict_get(DictGetRequest {
+                dict_id: self.id.clone(),
+                key: key.to_vec(),
+            })
+            .await?
+            .into_inner();
+
+        if response.found {
+            Ok(response.value)
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Check if the dict contains the key (pickle-encoded).
+    pub async fn contains(&mut self, key: &str) -> Result<bool> {
+        let key_bytes = pickle::encode_string_proto4(key)?;
         let response = self
             .client
             .inner_mut()
             .dict_contains(DictContainsRequest {
                 dict_id: self.id.clone(),
-                key: key.into().into_bytes(),
+                key: key_bytes,
             })
             .await?
             .into_inner();
@@ -99,36 +134,65 @@ impl Dict {
         Ok(())
     }
 
-    /// Remove and return the value associated with the key.
-    pub async fn pop(&mut self, key: impl Into<String>) -> Result<Option<Vec<u8>>> {
+    /// Remove and return the value associated with the key (pickle-encoded).
+    pub async fn pop<T: DeserializeOwned>(&mut self, key: &str) -> Result<Option<T>> {
+        let key_bytes = pickle::encode_string_proto4(key)?;
         let response = self
             .client
             .inner_mut()
             .dict_pop(DictPopRequest {
                 dict_id: self.id.clone(),
-                key: key.into().into_bytes(),
+                key: key_bytes,
             })
             .await?
             .into_inner();
 
-        Ok(response.value)
+        if response.found {
+            match response.value {
+                Some(bytes) => Ok(Some(pickle::decode(&bytes)?)),
+                None => Ok(None),
+            }
+        } else {
+            Ok(None)
+        }
     }
 
-    /// Set a value for a key.
-    pub async fn put(&mut self, key: impl Into<String>, value: Vec<u8>) -> Result<()> {
-        let mut updates = HashMap::new();
-        updates.insert(key.into(), value);
-        self.update(updates).await
+    /// Set a value for a key (pickle-encoded).
+    ///
+    /// Keys and values are pickle-encoded for compatibility with Python SDK.
+    /// Use [`put_raw`](Self::put_raw) for raw byte access.
+    pub async fn put<V: Serialize>(&mut self, key: &str, value: &V) -> Result<()> {
+        let key_bytes = pickle::encode_string_proto4(key)?;
+        let value_bytes = pickle::encode(value)?;
+        self.update_raw([(key_bytes, value_bytes)]).await
     }
 
-    /// Update the dict with multiple key-value pairs.
-    pub async fn update(&mut self, updates: HashMap<String, Vec<u8>>) -> Result<()> {
-        let updates_proto: Vec<DictEntry> = updates
+    /// Set a raw key-value pair (no pickle encoding).
+    pub async fn put_raw(&mut self, key: &[u8], value: Vec<u8>) -> Result<()> {
+        self.update_raw([(key.to_vec(), value)]).await
+    }
+
+    /// Update the dict with multiple key-value pairs (pickle-encoded).
+    pub async fn update<V: Serialize>(&mut self, updates: HashMap<String, V>) -> Result<()> {
+        let encoded: Result<Vec<(Vec<u8>, Vec<u8>)>> = updates
             .into_iter()
-            .map(|(k, v)| DictEntry {
-                key: k.into_bytes(),
-                value: v,
+            .map(|(k, v)| {
+                let key_bytes = pickle::encode_string_proto4(&k)?;
+                let value_bytes = pickle::encode(&v)?;
+                Ok((key_bytes, value_bytes))
             })
+            .collect();
+        self.update_raw(encoded?).await
+    }
+
+    /// Update the dict with raw key-value byte pairs.
+    pub async fn update_raw(
+        &mut self,
+        entries: impl IntoIterator<Item = (Vec<u8>, Vec<u8>)>,
+    ) -> Result<()> {
+        let updates_proto: Vec<DictEntry> = entries
+            .into_iter()
+            .map(|(key, value)| DictEntry { key, value })
             .collect();
 
         self.client

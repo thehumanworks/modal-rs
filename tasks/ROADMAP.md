@@ -238,8 +238,9 @@ Implemented already (not exhaustive):
   - [ref: R-DICTS-PARITY], [ref: R-DOC-DICTS]
 
 - [~] DCT-002 Dict operations parity. Files: `crates/modal-rs/src/dict.rs`. DoD:
-  - Implemented: `get`, `update/put`, `pop`, `clear`, `len`, `contains`, items-style contents streaming.
-  - Missing: keys-only/values-only streaming helpers; value encoding parity (cloudpickle/pickle helpers).
+- [~] DCT-002 Dict operations parity. Files: `crates/modal-rs/src/dict.rs`, `crates/modal-rs/src/pickle.rs`. DoD:
+  - Implemented: `get`, `update/put`, `pop`, `clear`, `len`, `contains`, items-style contents streaming, pickle encoding for Python SDK compatibility (Protocol 4 for keys), `get_raw`/`put_raw`/`update_raw` for raw bytes access.
+  - Missing: keys-only/values-only streaming helpers.
   - [ref: R-DICTS-PARITY], [ref: R-DOC-DICTS]
 
 ### Queues
@@ -365,7 +366,9 @@ Implemented already (not exhaustive):
   - [ref: R-FUNCTIONS-PARITY], [ref: R-JS-EXPORTS], [ref: R-GO-OVERVIEW]
 
 - [ ] SER-002 Python pickle compatibility parity (needed by Go/JS). Files: `crates/modal-rs/src/pickle.rs` (new). DoD:
-  - Encode/decode basic types to match Go/JS behavior for common outputs.
+- [~] SER-002 Python pickle compatibility parity (needed by Go/JS). Files: `crates/modal-rs/src/pickle.rs`. DoD:
+  - Implemented: encode/decode basic types via `serde-pickle`, Protocol 4 string encoding for Dict key lookup, decode works for all protocols.
+  - Missing: full CBOR integration for function invocations.
   - [ref: R-FUNCTIONS-PARITY], [ref: R-QUEUES-PARITY], [ref: R-JS-EXPORTS], [ref: R-GO-OVERVIEW]
 
 - [ ] SER-003 Large argument payload path (blob upload) parity. Files: `crates/modal-rs/src/blob.rs` (new), `crates/modal-rs/src/function.rs`. DoD:

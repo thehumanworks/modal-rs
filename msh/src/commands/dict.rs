@@ -6,6 +6,8 @@ use modal_rs::{DictCreateOptions, DictDeleteOptions, DictListOptions, ModalClien
 
 use crate::commands::{env_name, helpers::confirm_or_bail};
 
+use modal_rs::pickle;
+
 #[derive(Args)]
 pub struct DictArgs {
     #[command(subcommand)]
@@ -186,17 +188,12 @@ async fn get(env: Option<String>, name: &str, key: &str) -> Result<()> {
 
     let mut dict = client
         .dicts()
-        .create(name, &environment, DictCreateOptions::default())
+        .from_name(name, &environment, DictCreateOptions::default())
         .await?;
 
-    match dict.get(key).await? {
+    match dict.get::<String>(key).await? {
         Some(value) => {
-            // Try to print as UTF-8 string, otherwise print repr
-            if let Ok(s) = std::str::from_utf8(&value) {
-                println!("{}", s);
-            } else {
-                println!("{:?}", value);
-            }
+            println!("{}", value);
         }
         None => {
             eprintln!("Key '{}' not found in dict '{}'", key, name);
@@ -212,10 +209,10 @@ async fn put(env: Option<String>, name: &str, key: &str, value: &str) -> Result<
 
     let mut dict = client
         .dicts()
-        .create(name, &environment, DictCreateOptions::create_if_missing())
+        .from_name(name, &environment, DictCreateOptions::create_if_missing())
         .await?;
 
-    dict.put(key, value.as_bytes().to_vec()).await?;
+    dict.put(key, &value.to_string()).await?;
     println!("Set key '{}' in dict '{}'", key, name);
     Ok(())
 }
@@ -233,7 +230,7 @@ async fn items(
 
     let mut dict = client
         .dicts()
-        .create(name, &environment, DictCreateOptions::default())
+        .from_name(name, &environment, DictCreateOptions::default())
         .await?;
 
     let mut stream = dict.contents().await?;
@@ -243,22 +240,24 @@ async fn items(
     while let Some(result) = stream.next().await {
         let (key_bytes, value) = result?;
 
+        // Try to decode pickled keys/values as strings
+        let key_decoded: Option<String> = pickle::decode(&key_bytes).ok();
+        let value_decoded: Option<String> = pickle::decode(&value).ok();
+
         if json {
-            let key_utf8 = std::str::from_utf8(&key_bytes).ok();
-            let value_utf8 = std::str::from_utf8(&value).ok();
             items.push(serde_json::json!({
-                "key": key_utf8,
-                "value": value_utf8,
+                "key": key_decoded,
+                "value": value_decoded,
                 "key_base64": general_purpose::STANDARD.encode(&key_bytes),
                 "value_base64": general_purpose::STANDARD.encode(&value),
             }));
         } else {
-            let key = std::str::from_utf8(&key_bytes).unwrap_or("<binary>");
+            let key_display = key_decoded.as_deref().unwrap_or("<binary>");
             if repr {
-                println!("{}: {:?}", key, value);
+                println!("{}: {:?}", key_display, value);
             } else {
-                let val_str = std::str::from_utf8(&value).unwrap_or("<binary>");
-                println!("{}: {}", key, val_str);
+                let val_display = value_decoded.as_deref().unwrap_or("<binary>");
+                println!("{}: {}", key_display, val_display);
             }
         }
 
