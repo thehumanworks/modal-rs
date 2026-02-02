@@ -370,7 +370,6 @@ impl App {
                 } else {
                     self.running = false;
                 }
-                return;
             }
             KeyCode::Char('?') => {
                 self.screen = Screen::Help;
@@ -917,9 +916,7 @@ impl App {
     }
 
     fn open_volume_file(&mut self, entry: VolumeEntryRow) -> Option<AppCommand> {
-        let Some(browser) = self.volume_browser.as_mut() else {
-            return None;
-        };
+        let browser = self.volume_browser.as_mut()?;
 
         let volume_id = browser.volume_id.clone();
         let path = entry.path_slash.clone();
@@ -1170,7 +1167,7 @@ fn select_preserving_id<T: Identifiable>(items: &[T], previous: Option<String>) 
     Some(0)
 }
 
-fn sort_volume_entries(entries: &mut Vec<VolumeEntryRow>) {
+fn sort_volume_entries(entries: &mut [VolumeEntryRow]) {
     entries.sort_by(|a, b| {
         let a_dir = a.is_dir();
         let b_dir = b.is_dir();

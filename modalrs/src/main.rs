@@ -2,7 +2,9 @@ mod cli;
 #[cfg(test)]
 mod cli_tests;
 mod commands;
+mod io;
 mod tui;
+mod web;
 
 use anyhow::Result;
 use clap::Parser;
@@ -58,5 +60,6 @@ async fn main() -> Result<()> {
         }
         Commands::Volume(args) => commands::volume::run(args, cli.env).await,
         Commands::Sandbox(args) => commands::sandbox::run(args, cli.env).await,
+        Commands::Web(args) => commands::web::run(args).await,
     }
 }

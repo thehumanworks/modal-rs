@@ -94,6 +94,24 @@ impl ModalClient {
         Self::from_config(config).await
     }
 
+    /// Connect to Modal API using explicit credentials.
+    ///
+    /// This is useful for scenarios where credentials are provided at runtime
+    /// (e.g., web UI authentication) rather than from config files.
+    pub async fn connect_with_credentials(token_id: &str, token_secret: &str) -> Result<Self> {
+        let config = ModalConfig {
+            profile: "runtime".to_string(),
+            server_url: "https://api.modal.com".to_string(),
+            token_id: token_id.to_string(),
+            token_secret: token_secret.to_string(),
+            environment: None,
+            image_builder_version: None,
+            loglevel: None,
+            task_command_router_insecure: false,
+        };
+        Self::from_config(config).await
+    }
+
     /// Connect to Modal API using the provided configuration.
     pub async fn from_config(config: ModalConfig) -> Result<Self> {
         // Configure TLS

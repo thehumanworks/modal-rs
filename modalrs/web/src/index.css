@@ -1,0 +1,222 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html, body, #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+  }
+
+  body {
+    @apply bg-terminal-bg text-terminal-text font-sans antialiased;
+  }
+
+  /* Custom scrollbar styling */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    @apply bg-terminal-surface;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    @apply bg-terminal-muted rounded-full;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    @apply bg-terminal-subtle;
+  }
+
+  /* Firefox scrollbar */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: theme('colors.terminal.muted') theme('colors.terminal.surface');
+  }
+
+  /* Selection styling */
+  ::selection {
+    @apply bg-accent-primary/30;
+  }
+}
+
+@layer components {
+  /* Glass panel effect */
+  .glass-panel {
+    @apply bg-terminal-surface/80 backdrop-blur-md border border-terminal-border/50;
+  }
+
+  .glass-panel-elevated {
+    @apply bg-terminal-elevated/90 backdrop-blur-lg border border-terminal-border/60;
+  }
+
+  /* Glowing border effect */
+  .glow-border {
+    position: relative;
+  }
+
+  .glow-border::before {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    background: linear-gradient(135deg, theme('colors.accent.primary') 0%, theme('colors.accent.purple') 50%, theme('colors.accent.secondary') 100%);
+    opacity: 0;
+    transition: opacity 0.3s ease;
+    z-index: -1;
+    filter: blur(4px);
+  }
+
+  .glow-border:hover::before {
+    opacity: 0.4;
+  }
+
+  /* Status indicator dot */
+  .status-dot {
+    @apply w-2 h-2 rounded-full;
+    box-shadow: 0 0 6px currentColor;
+  }
+
+  .status-dot-connected {
+    @apply bg-accent-secondary text-accent-secondary;
+  }
+
+  .status-dot-connecting {
+    @apply bg-accent-warning text-accent-warning animate-pulse;
+  }
+
+  .status-dot-disconnected {
+    @apply bg-accent-error text-accent-error;
+  }
+
+  /* Terminal-style button */
+  .btn-terminal {
+    @apply px-3 py-1.5 rounded-md font-medium text-sm transition-all duration-200;
+    @apply bg-terminal-elevated border border-terminal-border;
+    @apply text-terminal-text hover:text-terminal-bright;
+    @apply hover:bg-terminal-muted hover:border-terminal-subtle;
+    @apply focus:outline-none focus:ring-2 focus:ring-accent-primary/50 focus:ring-offset-0;
+    @apply active:scale-[0.98];
+  }
+
+  .btn-primary {
+    @apply px-4 py-2 rounded-md font-medium text-sm transition-all duration-200;
+    @apply bg-accent-primary text-terminal-bg;
+    @apply hover:bg-accent-primary/90;
+    @apply focus:outline-none focus:ring-2 focus:ring-accent-primary/50 focus:ring-offset-0;
+    @apply active:scale-[0.98];
+    @apply disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100;
+  }
+
+  .btn-ghost {
+    @apply px-3 py-1.5 rounded-md font-medium text-sm transition-all duration-200;
+    @apply text-terminal-subtle hover:text-terminal-text;
+    @apply hover:bg-terminal-elevated;
+    @apply focus:outline-none focus:ring-2 focus:ring-terminal-border focus:ring-offset-0;
+  }
+
+  /* Input styling */
+  .input-terminal {
+    @apply w-full px-3 py-2 rounded-md font-mono text-sm transition-all duration-200;
+    @apply bg-terminal-bg border border-terminal-border;
+    @apply text-terminal-text placeholder-terminal-subtle;
+    @apply hover:border-terminal-muted;
+    @apply focus:outline-none focus:border-accent-primary focus:ring-1 focus:ring-accent-primary/30;
+  }
+
+  /* Tab styling */
+  .tab-item {
+    @apply flex items-center gap-2 px-4 py-2 text-sm transition-all duration-200;
+    @apply border-b-2 border-transparent;
+    @apply text-terminal-subtle hover:text-terminal-text;
+    @apply hover:bg-terminal-elevated/50;
+    @apply cursor-pointer select-none;
+  }
+
+  .tab-item-active {
+    @apply text-terminal-bright border-b-accent-primary bg-terminal-elevated/30;
+  }
+
+  /* Sidebar item styling */
+  .sidebar-item {
+    @apply w-full text-left p-3 transition-all duration-200;
+    @apply border-b border-terminal-border/50;
+    @apply hover:bg-terminal-elevated/80;
+    @apply focus:outline-none focus:bg-terminal-elevated;
+  }
+
+  .sidebar-item:hover .sidebar-item-id {
+    @apply text-terminal-subtle;
+  }
+
+  /* Card styling */
+  .card {
+    @apply rounded-lg overflow-hidden;
+    @apply bg-terminal-surface border border-terminal-border;
+  }
+
+  .card-elevated {
+    @apply rounded-lg overflow-hidden shadow-lg;
+    @apply bg-terminal-elevated border border-terminal-border;
+  }
+
+  /* Modal overlay */
+  .modal-overlay {
+    @apply fixed inset-0 bg-terminal-bg/80 backdrop-blur-sm;
+    @apply flex items-center justify-center;
+    @apply z-50;
+  }
+
+  .modal-content {
+    @apply w-full max-w-md mx-4;
+    @apply bg-terminal-elevated rounded-xl;
+    @apply border border-terminal-border;
+    @apply shadow-2xl shadow-terminal-bg/50;
+  }
+}
+
+@layer utilities {
+  /* Text gradient utility */
+  .text-gradient {
+    @apply bg-clip-text text-transparent;
+    background-image: linear-gradient(135deg, theme('colors.accent.primary'), theme('colors.accent.purple'));
+  }
+
+  /* Mesh background */
+  .bg-mesh {
+    background-image:
+      radial-gradient(at 40% 20%, rgba(88, 166, 255, 0.08) 0px, transparent 50%),
+      radial-gradient(at 80% 0%, rgba(163, 113, 247, 0.06) 0px, transparent 50%),
+      radial-gradient(at 0% 50%, rgba(126, 231, 135, 0.05) 0px, transparent 50%),
+      radial-gradient(at 80% 50%, rgba(247, 120, 186, 0.04) 0px, transparent 50%),
+      radial-gradient(at 0% 100%, rgba(88, 166, 255, 0.06) 0px, transparent 50%);
+  }
+
+  /* Noise texture overlay */
+  .noise-overlay {
+    position: relative;
+  }
+
+  .noise-overlay::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)'/%3E%3C/svg%3E");
+    opacity: 0.02;
+    pointer-events: none;
+    mix-blend-mode: overlay;
+  }
+
+  /* Subtle animation on hover */
+  .hover-lift {
+    @apply transition-transform duration-200;
+    @apply hover:-translate-y-0.5;
+  }
+}

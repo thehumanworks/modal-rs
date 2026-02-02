@@ -4,7 +4,7 @@ use crate::commands::{
     app::AppArgs, config::ConfigArgs, container::ContainerArgs, deploy::DeployArgs, dict::DictArgs,
     environment::EnvironmentArgs, image::ImageArgs, launch::LaunchArgs, profile::ProfileArgs,
     queue::QueueArgs, run::RunArgs, sandbox::SandboxArgs, secret::SecretArgs, serve::ServeArgs,
-    setup::SetupArgs, shell::ShellArgs, token::TokenArgs, volume::VolumeArgs,
+    setup::SetupArgs, shell::ShellArgs, token::TokenArgs, volume::VolumeArgs, web::WebArgs,
 };
 
 #[derive(Parser)]
@@ -83,4 +83,7 @@ pub enum Commands {
 
     /// Open interactive TUI (modalrs extension)
     Tui,
+
+    /// Start web UI server (modalrs extension)
+    Web(WebArgs),
 }
