@@ -457,7 +457,7 @@ fn current_timestamp_secs() -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{DictInfo, dict_info_from_item};
+    use super::dict_info_from_item;
     use crate::api::{CreationInfo, DictMetadata, dict_list_response};
 
     #[test]

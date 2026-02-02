@@ -242,7 +242,7 @@ async fn items(
     while let Some(result) = stream.next().await {
         let (key_bytes, value) = result?;
         let key = std::str::from_utf8(&key_bytes).unwrap_or("<binary>");
-        
+
         if json {
             // For JSON, we collect everything first (up to limit)
             let val_str = std::str::from_utf8(&value).unwrap_or("<binary>");

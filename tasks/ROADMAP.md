@@ -232,15 +232,15 @@ Implemented already (not exhaustive):
 
 ### Dicts
 
-- [ ] DCT-001 Dict service + ephemeral. Files: `crates/modal-rs/src/dict.rs` (new), `crates/modal-rs/src/client.rs`. DoD:
-  - `DictService::from_name`, `DictService::ephemeral`, `DictService::delete` (allow_missing), `DictService::list`.
-  - Heartbeat manager for ephemeral dicts.
+- [~] DCT-001 Dict service + ephemeral. Files: `crates/modal-rs/src/dict.rs`, `crates/modal-rs/src/client.rs`. DoD:
+  - Implemented: `DictService::create` (via get-or-create), `DictService::list`, `DictService::delete` (allow_missing via name lookup).
+  - Missing: `DictService::from_name`, `DictService::ephemeral`, heartbeat manager for ephemeral dicts.
   - [ref: R-DICTS-PARITY], [ref: R-DOC-DICTS]
 
-- [ ] DCT-002 Dict operations parity. Files: `crates/modal-rs/src/dict.rs`. DoD:
-  - Core operations: `get`, `update/put`, `pop`, `clear`, `len`, `contains`.
-  - Contents streaming for keys/values/items (maps to `DictContents` streaming RPC).
-  - Value encoding parity: cloudpickle/pickle where feasible; provide raw-bytes escape hatch. [ref: R-DICTS-PARITY], [ref: R-DOC-DICTS]
+- [~] DCT-002 Dict operations parity. Files: `crates/modal-rs/src/dict.rs`. DoD:
+  - Implemented: `get`, `update/put`, `pop`, `clear`, `len`, `contains`, items-style contents streaming.
+  - Missing: keys-only/values-only streaming helpers; value encoding parity (cloudpickle/pickle helpers).
+  - [ref: R-DICTS-PARITY], [ref: R-DOC-DICTS]
 
 ### Queues
 
