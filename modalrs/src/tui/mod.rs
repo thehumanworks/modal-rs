@@ -1,4 +1,4 @@
-//! TUI module for msh - Modal Shell interactive interface.
+//! TUI module for modalrs - Modal Rust CLI interactive interface.
 
 mod app;
 mod backend;

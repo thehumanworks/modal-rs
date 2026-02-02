@@ -1,8 +1,8 @@
-# msh shell PTY Performance
+# modalrs shell PTY Performance
 
 ## Goal
 
-Reduce perceived input lag in `msh shell` by batching stdin writes and minimizing per-keystroke
+Reduce perceived input lag in `modalrs shell` by batching stdin writes and minimizing per-keystroke
 Task Command Router RPCs.
 
 ## Behavior
@@ -30,7 +30,7 @@ Task Command Router RPCs.
    - Multiple pushes yield concatenated output in order.
 
 3) **TTY gating**
-   - `msh shell` requires a TTY for PTY sessions and exits with a clear message otherwise.
+   - `modalrs shell` requires a TTY for PTY sessions and exits with a clear message otherwise.
 
 ### Performance Benchmarks
 

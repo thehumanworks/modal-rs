@@ -105,7 +105,7 @@ mod tests {
             .unwrap_or_default()
             .as_nanos();
         let pid = std::process::id();
-        dir.push(format!("msh-{prefix}-{pid}-{nanos}"));
+        dir.push(format!("modalrs-{prefix}-{pid}-{nanos}"));
         std::fs::create_dir_all(&dir).expect("create temp dir");
         dir
     }

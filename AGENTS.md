@@ -79,22 +79,22 @@ active = true
 Update `tasks/ROADMAP.md` as features are implemented, including marking tasks as `[x]` / `[~]`
 and adding follow-up tasks when necessary.
 
-## msh notes
+## modalrs notes
 
-- Modal shell task list: `msh/TASKS.md`
+- Modal Rust CLI task list: `modalrs/TASKS.md`
 - Volume browser paths should use `Path/PathBuf` with `path_slash` normalization before API calls (Modal volume paths are POSIX-style).
-- msh `secret create` currently uses `modal_rs::SecretService::from_map`, which creates an *ephemeral* secret; named secret creation still needs SDK support.
-- msh `secret update`/`upsert` uses `SecretService::upsert` to overwrite or create named secrets.
-- msh `image build` parses a local Dockerfile (single `FROM`) or uses `--from` plus `--command` to build via `Image::dockerfile_commands`.
-- msh `sandbox create` allows no name and supports `--port` (encrypted), `--port-plain` (unencrypted), and `--idle-timeout`.
-- msh `sandbox create` defaults `--put-concurrency` to `max(num_cpus, 32)`.
-- msh `volume get --recursive` mirrors a volume directory locally using `VolumeService::list_files`.
+- modalrs `secret create` currently uses `modal_rs::SecretService::from_map`, which creates an *ephemeral* secret; named secret creation still needs SDK support.
+- modalrs `secret update`/`upsert` uses `SecretService::upsert` to overwrite or create named secrets.
+- modalrs `image build` parses a local Dockerfile (single `FROM`) or uses `--from` plus `--command` to build via `Image::dockerfile_commands`.
+- modalrs `sandbox create` allows no name and supports `--port` (encrypted), `--port-plain` (unencrypted), and `--idle-timeout`.
+- modalrs `sandbox create` defaults `--put-concurrency` to `max(num_cpus, 32)`.
+- modalrs `volume get --recursive` mirrors a volume directory locally using `VolumeService::list_files`.
 - `modal shell` (CLI parity) runs an interactive command in a container; it can attach to a running Container ID or Sandbox ID and uses a PTY-style streamed exec rather than SSH.
-- Task command router currently exposes PTY start but no resize RPC; `msh shell` sets PTY size once.
-- `msh shell` batches stdin writes (3ms/4KiB defaults) to reduce per-keystroke lag; adjust in `msh/src/commands/shell.rs` if needed.
-- `msh shell` now polls TaskExecPoll alongside TaskExecWait to avoid hangs on `exit` when the wait RPC stalls; shutdown is driven by the first exit status that arrives.
+- Task command router currently exposes PTY start but no resize RPC; `modalrs shell` sets PTY size once.
+- `modalrs shell` batches stdin writes (3ms/4KiB defaults) to reduce per-keystroke lag; adjust in `modalrs/src/commands/shell.rs` if needed.
+- `modalrs shell` now polls TaskExecPoll alongside TaskExecWait to avoid hangs on `exit` when the wait RPC stalls; shutdown is driven by the first exit status that arrives.
 - CLI env resolution falls back to the sole workspace environment (typically `main`) only when no default is configured; it should error if multiple environments exist.
-- For onboarding and examples, see `msh/README.md`; keep that doc updated as features land.
+- For onboarding and examples, see `modalrs/README.md`; keep that doc updated as features land.
 
 ## Knowledge
 

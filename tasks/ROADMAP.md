@@ -74,11 +74,11 @@ Implemented already (not exhaustive):
 
 ## Now — Usability (Priority Order)
 
-1) **CLI-IMG-001** Build images in `msh` and output image IDs for sandbox creation.
+1) **CLI-IMG-001** Build images in `modalrs` and output image IDs for sandbox creation.
 2) **CLI-SAN-001** Allow unnamed sandboxes; keep ID-only workflow.
-3) **CLI-SAN-002** Expose encrypted/unencrypted ports + timeout/idle_timeout flags on `msh sandbox create`.
+3) **CLI-SAN-002** Expose encrypted/unencrypted ports + timeout/idle_timeout flags on `modalrs sandbox create`.
 4) **CLI-VOL-001** Recursive volume download (mirror volume contents locally).
-5) **CLI-SEC-001** Secret update/upsert in `msh`.
+5) **CLI-SEC-001** Secret update/upsert in `modalrs`.
 6) **TUI-001** TUI volume file actions (copy/download).
 
 ---
@@ -205,26 +205,26 @@ Implemented already (not exhaustive):
 
 ### CLI / TUI
 
-- [x] CLI-IMG-001 Build images via `msh image build`. Files: `msh/src/commands/image.rs` (new), `msh/src/main.rs`, `msh/src/cli_tests.rs`. DoD:
+- [x] CLI-IMG-001 Build images via `modalrs image build`. Files: `modalctl/src/commands/image.rs` (new), `modalctl/src/main.rs`, `modalctl/src/cli_tests.rs`. DoD:
   - Build an image from a Dockerfile/context and print the resulting image ID.
-  - Allow using the returned image ID with `msh sandbox create --image`.
+  - Allow using the returned image ID with `modalrs sandbox create --image`.
 
-- [x] CLI-SAN-001 Unnamed sandbox create. Files: `msh/src/commands/sandbox.rs`, `msh/src/cli_tests.rs`. DoD:
-  - `msh sandbox create` no longer requires a positional name.
+- [x] CLI-SAN-001 Unnamed sandbox create. Files: `modalctl/src/commands/sandbox.rs`, `modalctl/src/cli_tests.rs`. DoD:
+  - `modalrs sandbox create` no longer requires a positional name.
   - When name is omitted, create a sandbox with no name (ID-only workflow).
 
-- [x] CLI-SAN-002 Sandbox create ports + timeouts. Files: `msh/src/commands/sandbox.rs`, `msh/src/cli_tests.rs`. DoD:
+- [x] CLI-SAN-002 Sandbox create ports + timeouts. Files: `modalctl/src/commands/sandbox.rs`, `modalctl/src/cli_tests.rs`. DoD:
   - Support encrypted ports and unencrypted ports (separate flags).
   - Add `--idle-timeout` (seconds) in addition to `--timeout`.
 
-- [x] CLI-VOL-001 Recursive volume download. Files: `msh/src/commands/volume.rs`, `msh/src/cli_tests.rs`. DoD:
+- [x] CLI-VOL-001 Recursive volume download. Files: `modalctl/src/commands/volume.rs`, `modalctl/src/cli_tests.rs`. DoD:
   - Add a recursive download option that mirrors a volume directory locally.
 
-- [x] CLI-SEC-001 Secret update/upsert. Files: `msh/src/commands/secret.rs`, `crates/modal-rs/src/secret.rs` (if needed), `msh/src/cli_tests.rs`. DoD:
+- [x] CLI-SEC-001 Secret update/upsert. Files: `modalctl/src/commands/secret.rs`, `crates/modal-rs/src/secret.rs` (if needed), `modalctl/src/cli_tests.rs`. DoD:
   - Update/overwrite a named secret from env/map inputs.
   - Explicitly document overwrite behavior (e.g., `--overwrite` or a dedicated `update` subcommand).
 
-- [x] TUI-001 TUI volume file actions (copy/download). Files: `msh/src/tui/{app,backend,ui}.rs`. DoD:
+- [x] TUI-001 TUI volume file actions (copy/download). Files: `modalctl/src/tui/{app,backend,ui}.rs`. DoD:
   - User story: as a user I want to be able to either copy the contents of a file when I'm using the TUI or download it.
   - When a file is selected, offer: copy to clipboard (macOS via `pbcopy`) or download.
   - When a directory is selected, offer: download recursively, mirroring the directory tree locally.

@@ -1,4 +1,4 @@
-//! UI rendering for the msh TUI.
+//! UI rendering for the modalrs TUI.
 
 use ratatui::{
     Frame,
@@ -44,7 +44,7 @@ fn render_header(app: &App, frame: &mut Frame, area: Rect) {
     };
 
     let tabs = Tabs::new(titles)
-        .block(Block::default().borders(Borders::ALL).title("msh"))
+        .block(Block::default().borders(Borders::ALL).title("modalrs"))
         .select(selected)
         .style(Style::default().fg(Color::White))
         .highlight_style(
@@ -108,13 +108,13 @@ fn render_dashboard() -> Paragraph<'static> {
     let text = vec![
         Line::from(""),
         Line::from(Span::styled(
-            "  Modal Shell (msh)",
+            "  Modal Rust CLI (modalrs)",
             Style::default()
                 .fg(Color::Cyan)
                 .add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
-        Line::from("  Welcome to msh - an interactive Modal management tool."),
+        Line::from("  Welcome to modalrs - an interactive Modal management tool."),
         Line::from(""),
         Line::from("  Quick Actions:"),
         Line::from("    s  View sandboxes"),

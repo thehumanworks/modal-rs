@@ -1,6 +1,6 @@
 # Specs Index
 
-Purpose: capture the modal CLI parity requirements for the Rust CLI (`msh`), plus extra sandbox management features and the Codex automation loop.
+Purpose: capture the modal CLI parity requirements for the Rust CLI (`modalrs`), plus extra sandbox management features and the Codex automation loop.
 
 ## Files
 
@@ -9,13 +9,13 @@ Purpose: capture the modal CLI parity requirements for the Rust CLI (`msh`), plu
 - `specs/modal-cli-runtime-and-containers.md` — `shell`, `launch`, `container` commands.
 - `specs/modal-cli-storage.md` — `dict`, `queue`, `secret`, `volume`, `nfs` commands.
 - `specs/modal-cli-configuration.md` — `setup`, `config`, `environment`, `profile`, `token` commands.
-- `specs/msh-sandbox-extensions.md` — sandbox management beyond Python CLI parity.
-- `specs/msh-shell-pty-performance.md` — PTY input batching + performance tests for `msh shell`.
+- `specs/modalrs-sandbox-extensions.md` — sandbox management beyond Python CLI parity.
+- `specs/modalrs-shell-pty-performance.md` — PTY input batching + performance tests for `modalrs shell`.
 - `specs/codex-loop.md` — Codex headless loop spec for iterative task execution.
 - `specs/task-queue.md` — initial task queue consumed by `codex-loop.sh`.
 
 ## Conventions
 
-- Specs are written for implementation in `msh` but reference Modal Python CLI parity.
+- Specs are written for implementation in `modalrs` but reference Modal Python CLI parity.
 - Each spec contains: scope, CLI contract, behavior, SDK dependencies, and test guidance.
 - All commands must respect `--env` semantics and Modal config resolution.

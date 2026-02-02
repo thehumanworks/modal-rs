@@ -40,7 +40,7 @@ pub enum SandboxCommands {
         local_secret: Vec<String>,
         #[arg(long, help = "Start sshd and print SSH connection info")]
         ssh: bool,
-        #[arg(long, help = "App name", default_value = "msh")]
+        #[arg(long, help = "App name", default_value = "modalrs")]
         app: String,
         #[arg(long, help = "Image ID")]
         image: Option<String>,

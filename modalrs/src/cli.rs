@@ -77,10 +77,10 @@ pub enum Commands {
     /// Manage tokens
     Token(TokenArgs),
 
-    // === msh Extensions ===
-    /// Manage sandboxes (msh extension)
+    // === modalrs Extensions ===
+    /// Manage sandboxes (modalrs extension)
     Sandbox(SandboxArgs),
 
-    /// Open interactive TUI (msh extension)
+    /// Open interactive TUI (modalrs extension)
     Tui,
 }

@@ -19,13 +19,13 @@ mod tests {
 
     #[test]
     fn parse_global_env_flag() {
-        let cli = Cli::parse_from(["msh", "--env", "staging", "secret", "list"]);
+        let cli = Cli::parse_from(["modalrs", "--env", "staging", "secret", "list"]);
         assert_eq!(cli.env.as_deref(), Some("staging"));
     }
 
     #[test]
     fn parse_secret_list() {
-        let cli = Cli::parse_from(["msh", "secret", "list"]);
+        let cli = Cli::parse_from(["modalrs", "secret", "list"]);
         match cli.command {
             Commands::Secret(args) => match args.command {
                 SecretCommands::List { json } => {
@@ -39,7 +39,7 @@ mod tests {
 
     #[test]
     fn parse_secret_list_json() {
-        let cli = Cli::parse_from(["msh", "secret", "list", "--json"]);
+        let cli = Cli::parse_from(["modalrs", "secret", "list", "--json"]);
         match cli.command {
             Commands::Secret(args) => match args.command {
                 SecretCommands::List { json } => {
@@ -54,7 +54,7 @@ mod tests {
     #[test]
     fn parse_secret_create() {
         let cli = Cli::parse_from([
-            "msh",
+            "modalrs",
             "secret",
             "create",
             "my-secret",
@@ -85,7 +85,7 @@ mod tests {
     #[test]
     fn parse_secret_update() {
         let cli = Cli::parse_from([
-            "msh",
+            "modalrs",
             "secret",
             "update",
             "my-secret",
@@ -115,7 +115,7 @@ mod tests {
     #[test]
     fn parse_secret_create_with_dotenv() {
         let cli = Cli::parse_from([
-            "msh",
+            "modalrs",
             "secret",
             "create",
             "my-secret",
@@ -139,7 +139,7 @@ mod tests {
 
     #[test]
     fn parse_secret_delete() {
-        let cli = Cli::parse_from(["msh", "secret", "delete", "my-secret", "--yes"]);
+        let cli = Cli::parse_from(["modalrs", "secret", "delete", "my-secret", "--yes"]);
         match cli.command {
             Commands::Secret(args) => match args.command {
                 SecretCommands::Delete {
@@ -159,7 +159,7 @@ mod tests {
 
     #[test]
     fn parse_shell_default_cmd() {
-        let cli = Cli::parse_from(["msh", "shell", "sb-123456"]);
+        let cli = Cli::parse_from(["modalrs", "shell", "sb-123456"]);
         match cli.command {
             Commands::Shell(ShellArgs {
                 reference,
@@ -179,7 +179,7 @@ mod tests {
 
     #[test]
     fn parse_shell_with_cmd_and_pty() {
-        let cli = Cli::parse_from(["msh", "shell", "--cmd", "/bin/zsh", "--pty", "sb-123456"]);
+        let cli = Cli::parse_from(["modalrs", "shell", "--cmd", "/bin/zsh", "--pty", "sb-123456"]);
         match cli.command {
             Commands::Shell(ShellArgs { cmd, pty, .. }) => {
                 assert_eq!(cmd, "/bin/zsh");
@@ -192,7 +192,7 @@ mod tests {
     #[test]
     fn parse_secret_delete_allow_missing() {
         let cli = Cli::parse_from([
-            "msh",
+            "modalrs",
             "secret",
             "delete",
             "my-secret",
@@ -215,7 +215,7 @@ mod tests {
 
     #[test]
     fn parse_volume_list() {
-        let cli = Cli::parse_from(["msh", "volume", "list"]);
+        let cli = Cli::parse_from(["modalrs", "volume", "list"]);
         match cli.command {
             Commands::Volume(args) => match args.command {
                 VolumeCommands::List { json } => {
@@ -229,7 +229,7 @@ mod tests {
 
     #[test]
     fn parse_volume_create() {
-        let cli = Cli::parse_from(["msh", "volume", "create", "my-volume"]);
+        let cli = Cli::parse_from(["modalrs", "volume", "create", "my-volume"]);
         match cli.command {
             Commands::Volume(args) => match args.command {
                 VolumeCommands::Create { name, fs_version } => {
@@ -244,7 +244,7 @@ mod tests {
 
     #[test]
     fn parse_volume_create_with_version() {
-        let cli = Cli::parse_from(["msh", "volume", "create", "my-volume", "--fs-version", "2"]);
+        let cli = Cli::parse_from(["modalrs", "volume", "create", "my-volume", "--fs-version", "2"]);
         match cli.command {
             Commands::Volume(args) => match args.command {
                 VolumeCommands::Create { name, fs_version } => {
@@ -259,7 +259,7 @@ mod tests {
 
     #[test]
     fn parse_volume_delete() {
-        let cli = Cli::parse_from(["msh", "volume", "delete", "my-volume", "--yes"]);
+        let cli = Cli::parse_from(["modalrs", "volume", "delete", "my-volume", "--yes"]);
         match cli.command {
             Commands::Volume(args) => match args.command {
                 VolumeCommands::Delete {
@@ -280,7 +280,7 @@ mod tests {
     #[test]
     fn parse_volume_get() {
         let cli = Cli::parse_from([
-            "msh",
+            "modalrs",
             "volume",
             "get",
             "my-volume",
@@ -311,7 +311,7 @@ mod tests {
 
     #[test]
     fn parse_volume_get_to_stdout() {
-        let cli = Cli::parse_from(["msh", "volume", "get", "my-volume", "/data/file.txt", "-"]);
+        let cli = Cli::parse_from(["modalrs", "volume", "get", "my-volume", "/data/file.txt", "-"]);
         match cli.command {
             Commands::Volume(args) => match args.command {
                 VolumeCommands::Get {
@@ -330,7 +330,7 @@ mod tests {
 
     #[test]
     fn parse_volume_get_recursive() {
-        let cli = Cli::parse_from(["msh", "volume", "get", "my-volume", "/data", "--recursive"]);
+        let cli = Cli::parse_from(["modalrs", "volume", "get", "my-volume", "/data", "--recursive"]);
         match cli.command {
             Commands::Volume(args) => match args.command {
                 VolumeCommands::Get { recursive, .. } => {
@@ -345,7 +345,7 @@ mod tests {
     #[test]
     fn parse_volume_put() {
         let cli = Cli::parse_from([
-            "msh",
+            "modalrs",
             "volume",
             "put",
             "my-volume",
@@ -374,7 +374,7 @@ mod tests {
     #[test]
     fn parse_volume_cp() {
         let cli = Cli::parse_from([
-            "msh",
+            "modalrs",
             "volume",
             "cp",
             "my-volume",
@@ -403,7 +403,7 @@ mod tests {
 
     #[test]
     fn parse_volume_rm() {
-        let cli = Cli::parse_from(["msh", "volume", "rm", "my-volume", "/data/file.txt", "-r"]);
+        let cli = Cli::parse_from(["modalrs", "volume", "rm", "my-volume", "/data/file.txt", "-r"]);
         match cli.command {
             Commands::Volume(args) => match args.command {
                 VolumeCommands::Rm {
@@ -423,7 +423,7 @@ mod tests {
 
     #[test]
     fn parse_sandbox_create() {
-        let cli = Cli::parse_from(["msh", "sandbox", "create", "my-sandbox"]);
+        let cli = Cli::parse_from(["modalrs", "sandbox", "create", "my-sandbox"]);
         match cli.command {
             Commands::Sandbox(args) => match args.command {
                 SandboxCommands::Create {
@@ -447,7 +447,7 @@ mod tests {
                     assert!(modal_secret.is_empty());
                     assert!(local_secret.is_empty());
                     assert!(!ssh);
-                    assert_eq!(app, "msh");
+                    assert_eq!(app, "modalrs");
                     assert!(image.is_none());
                     assert_eq!(workdir, "/workdir");
                     assert!(port.is_empty());
@@ -465,7 +465,7 @@ mod tests {
 
     #[test]
     fn parse_sandbox_create_without_name() {
-        let cli = Cli::parse_from(["msh", "sandbox", "create"]);
+        let cli = Cli::parse_from(["modalrs", "sandbox", "create"]);
         match cli.command {
             Commands::Sandbox(args) => match args.command {
                 SandboxCommands::Create { name, .. } => {
@@ -480,7 +480,7 @@ mod tests {
     #[test]
     fn parse_sandbox_create_with_options() {
         let cli = Cli::parse_from([
-            "msh",
+            "modalrs",
             "sandbox",
             "create",
             "my-sandbox",
@@ -546,7 +546,7 @@ mod tests {
     #[test]
     fn parse_sandbox_create_with_multiple_volumes() {
         let cli = Cli::parse_from([
-            "msh",
+            "modalrs",
             "sandbox",
             "create",
             "my-sandbox",
@@ -570,7 +570,7 @@ mod tests {
     #[test]
     fn parse_sandbox_create_with_secrets() {
         let cli = Cli::parse_from([
-            "msh",
+            "modalrs",
             "sandbox",
             "create",
             "my-sandbox",
@@ -603,7 +603,7 @@ mod tests {
 
     #[test]
     fn parse_sandbox_create_with_ssh() {
-        let cli = Cli::parse_from(["msh", "sandbox", "create", "my-sandbox", "--ssh"]);
+        let cli = Cli::parse_from(["modalrs", "sandbox", "create", "my-sandbox", "--ssh"]);
         match cli.command {
             Commands::Sandbox(args) => match args.command {
                 SandboxCommands::Create { name, ssh, .. } => {
@@ -619,7 +619,7 @@ mod tests {
     #[test]
     fn parse_sandbox_create_with_ports() {
         let cli = Cli::parse_from([
-            "msh",
+            "modalrs",
             "sandbox",
             "create",
             "--port",
@@ -654,7 +654,7 @@ mod tests {
     #[test]
     fn parse_sandbox_ssh() {
         let cli = Cli::parse_from([
-            "msh",
+            "modalrs",
             "sandbox",
             "ssh",
             "sb-123456",
@@ -692,7 +692,7 @@ mod tests {
 
     #[test]
     fn parse_sandbox_tunnels() {
-        let cli = Cli::parse_from(["msh", "sandbox", "tunnels", "sb-123456", "--json"]);
+        let cli = Cli::parse_from(["modalrs", "sandbox", "tunnels", "sb-123456", "--json"]);
         match cli.command {
             Commands::Sandbox(args) => match args.command {
                 SandboxCommands::Tunnels { sandbox_id, json } => {
@@ -707,7 +707,7 @@ mod tests {
 
     #[test]
     fn parse_sandbox_terminate() {
-        let cli = Cli::parse_from(["msh", "sandbox", "terminate", "sb-123456"]);
+        let cli = Cli::parse_from(["modalrs", "sandbox", "terminate", "sb-123456"]);
         match cli.command {
             Commands::Sandbox(args) => match args.command {
                 SandboxCommands::Terminate {
@@ -728,7 +728,7 @@ mod tests {
     #[test]
     fn parse_sandbox_terminate_by_name() {
         let cli = Cli::parse_from([
-            "msh",
+            "modalrs",
             "sandbox",
             "terminate",
             "--name",
@@ -756,7 +756,7 @@ mod tests {
     #[test]
     fn parse_sandbox_exec() {
         let cli = Cli::parse_from([
-            "msh",
+            "modalrs",
             "sandbox",
             "exec",
             "sb-123456",
@@ -783,7 +783,7 @@ mod tests {
 
     #[test]
     fn parse_sandbox_id() {
-        let cli = Cli::parse_from(["msh", "sandbox", "id", "my-sandbox", "--app", "my-app"]);
+        let cli = Cli::parse_from(["modalrs", "sandbox", "id", "my-sandbox", "--app", "my-app"]);
         match cli.command {
             Commands::Sandbox(args) => match args.command {
                 SandboxCommands::Id { sandbox_name, app } => {
@@ -798,7 +798,7 @@ mod tests {
 
     #[test]
     fn parse_sandbox_exec_with_pty() {
-        let cli = Cli::parse_from(["msh", "sandbox", "exec", "sb-123456", "--pty", "bash"]);
+        let cli = Cli::parse_from(["modalrs", "sandbox", "exec", "sb-123456", "--pty", "bash"]);
         match cli.command {
             Commands::Sandbox(args) => match args.command {
                 SandboxCommands::Exec { pty, command, .. } => {
@@ -813,7 +813,7 @@ mod tests {
 
     #[test]
     fn parse_sandbox_list() {
-        let cli = Cli::parse_from(["msh", "sandbox", "list", "--app", "my-app", "--json"]);
+        let cli = Cli::parse_from(["modalrs", "sandbox", "list", "--app", "my-app", "--json"]);
         match cli.command {
             Commands::Sandbox(args) => match args.command {
                 SandboxCommands::List { app, json } => {
@@ -829,7 +829,7 @@ mod tests {
     #[test]
     fn parse_sandbox_logs() {
         let cli = Cli::parse_from([
-            "msh",
+            "modalrs",
             "sandbox",
             "logs",
             "sb-123456",
@@ -855,7 +855,7 @@ mod tests {
 
     #[test]
     fn parse_sandbox_wait() {
-        let cli = Cli::parse_from(["msh", "sandbox", "wait", "sb-123456", "--timeout", "120"]);
+        let cli = Cli::parse_from(["modalrs", "sandbox", "wait", "sb-123456", "--timeout", "120"]);
         match cli.command {
             Commands::Sandbox(args) => match args.command {
                 SandboxCommands::Wait {
@@ -873,7 +873,7 @@ mod tests {
 
     #[test]
     fn parse_config_show() {
-        let cli = Cli::parse_from(["msh", "config", "show"]);
+        let cli = Cli::parse_from(["modalrs", "config", "show"]);
         match cli.command {
             Commands::Config(args) => match args.command {
                 ConfigCommands::Show { no_redact } => {
@@ -887,7 +887,7 @@ mod tests {
 
     #[test]
     fn parse_config_show_no_redact() {
-        let cli = Cli::parse_from(["msh", "config", "show", "--no-redact"]);
+        let cli = Cli::parse_from(["modalrs", "config", "show", "--no-redact"]);
         match cli.command {
             Commands::Config(args) => match args.command {
                 ConfigCommands::Show { no_redact } => {
@@ -901,7 +901,7 @@ mod tests {
 
     #[test]
     fn parse_config_set_environment() {
-        let cli = Cli::parse_from(["msh", "config", "set-environment", "production"]);
+        let cli = Cli::parse_from(["modalrs", "config", "set-environment", "production"]);
         match cli.command {
             Commands::Config(args) => match args.command {
                 ConfigCommands::SetEnvironment { name } => {
@@ -915,7 +915,7 @@ mod tests {
 
     #[test]
     fn parse_profile_current() {
-        let cli = Cli::parse_from(["msh", "profile", "current"]);
+        let cli = Cli::parse_from(["modalrs", "profile", "current"]);
         match cli.command {
             Commands::Profile(args) => match args.command {
                 ProfileCommands::Current => {}
@@ -927,7 +927,7 @@ mod tests {
 
     #[test]
     fn parse_profile_list() {
-        let cli = Cli::parse_from(["msh", "profile", "list", "--json"]);
+        let cli = Cli::parse_from(["modalrs", "profile", "list", "--json"]);
         match cli.command {
             Commands::Profile(args) => match args.command {
                 ProfileCommands::List { json } => {
@@ -941,7 +941,7 @@ mod tests {
 
     #[test]
     fn parse_profile_activate() {
-        let cli = Cli::parse_from(["msh", "profile", "activate", "dev"]);
+        let cli = Cli::parse_from(["modalrs", "profile", "activate", "dev"]);
         match cli.command {
             Commands::Profile(args) => match args.command {
                 ProfileCommands::Activate { profile } => {
@@ -955,7 +955,7 @@ mod tests {
 
     #[test]
     fn parse_dict_list() {
-        let cli = Cli::parse_from(["msh", "dict", "list"]);
+        let cli = Cli::parse_from(["modalrs", "dict", "list"]);
         match cli.command {
             Commands::Dict(args) => match args.command {
                 DictCommands::List { .. } => {}
@@ -967,7 +967,7 @@ mod tests {
 
     #[test]
     fn parse_dict_create() {
-        let cli = Cli::parse_from(["msh", "dict", "create", "my-dict"]);
+        let cli = Cli::parse_from(["modalrs", "dict", "create", "my-dict"]);
         match cli.command {
             Commands::Dict(args) => match args.command {
                 DictCommands::Create { name } => {
@@ -981,7 +981,7 @@ mod tests {
 
     #[test]
     fn parse_dict_get() {
-        let cli = Cli::parse_from(["msh", "dict", "get", "my-dict", "my-key"]);
+        let cli = Cli::parse_from(["modalrs", "dict", "get", "my-dict", "my-key"]);
         match cli.command {
             Commands::Dict(args) => match args.command {
                 DictCommands::Get { name, key } => {
@@ -996,7 +996,7 @@ mod tests {
 
     #[test]
     fn parse_dict_put() {
-        let cli = Cli::parse_from(["msh", "dict", "put", "my-dict", "my-key", "my-value"]);
+        let cli = Cli::parse_from(["modalrs", "dict", "put", "my-dict", "my-key", "my-value"]);
         match cli.command {
             Commands::Dict(args) => match args.command {
                 DictCommands::Put { name, key, value } => {
@@ -1013,7 +1013,7 @@ mod tests {
     #[test]
     fn parse_dict_items() {
         let cli = Cli::parse_from([
-            "msh", "dict", "items", "my-dict", "10", "--all", "--repr", "--json",
+            "modalrs", "dict", "items", "my-dict", "10", "--all", "--repr", "--json",
         ]);
         match cli.command {
             Commands::Dict(args) => match args.command {
@@ -1038,7 +1038,7 @@ mod tests {
 
     #[test]
     fn parse_dict_delete() {
-        let cli = Cli::parse_from(["msh", "dict", "delete", "my-dict", "--allow-missing", "--yes"]);
+        let cli = Cli::parse_from(["modalrs", "dict", "delete", "my-dict", "--allow-missing", "--yes"]);
         match cli.command {
             Commands::Dict(args) => match args.command {
                 DictCommands::Delete {
@@ -1058,7 +1058,7 @@ mod tests {
 
     #[test]
     fn parse_dict_clear() {
-        let cli = Cli::parse_from(["msh", "dict", "clear", "my-dict", "--yes"]);
+        let cli = Cli::parse_from(["modalrs", "dict", "clear", "my-dict", "--yes"]);
         match cli.command {
             Commands::Dict(args) => match args.command {
                 DictCommands::Clear { name, yes } => {
@@ -1073,7 +1073,7 @@ mod tests {
 
     #[test]
     fn parse_queue_list() {
-        let cli = Cli::parse_from(["msh", "queue", "list"]);
+        let cli = Cli::parse_from(["modalrs", "queue", "list"]);
         match cli.command {
             Commands::Queue(args) => match args.command {
                 QueueCommands::List { .. } => {}
@@ -1085,14 +1085,14 @@ mod tests {
 
     #[test]
     fn parse_tui() {
-        let cli = Cli::parse_from(["msh", "tui"]);
+        let cli = Cli::parse_from(["modalrs", "tui"]);
         assert!(matches!(cli.command, Commands::Tui));
     }
 
     #[test]
     fn parse_image_build() {
         let cli = Cli::parse_from([
-            "msh",
+            "modalrs",
             "image",
             "build",
             "--context",
@@ -1216,19 +1216,19 @@ mod tests {
 
     #[test]
     fn parse_error_missing_required_arg() {
-        let result = Cli::try_parse_from(["msh", "secret", "create"]);
+        let result = Cli::try_parse_from(["modalrs", "secret", "create"]);
         assert!(result.is_err());
     }
 
     #[test]
     fn parse_error_unknown_subcommand() {
-        let result = Cli::try_parse_from(["msh", "unknown"]);
+        let result = Cli::try_parse_from(["modalrs", "unknown"]);
         assert!(result.is_err());
     }
 
     #[test]
     fn parse_error_unknown_flag() {
-        let result = Cli::try_parse_from(["msh", "secret", "list", "--unknown-flag"]);
+        let result = Cli::try_parse_from(["modalrs", "secret", "list", "--unknown-flag"]);
         assert!(result.is_err());
     }
 }

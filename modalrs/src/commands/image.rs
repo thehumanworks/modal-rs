@@ -22,7 +22,7 @@ pub enum ImageCommands {
         context: String,
         #[arg(long = "from", help = "Base image tag")]
         from: Option<String>,
-        #[arg(long, help = "App name", default_value = "msh")]
+        #[arg(long, help = "App name", default_value = "modalrs")]
         app: String,
         #[arg(long, help = "Dockerfile command")]
         command: Vec<String>,

@@ -44,11 +44,11 @@ Commands must exist with the same names and help-grouping:
 - Confirmation gates (`--yes`) must fail fast when required and not set for non-interactive use.
 - When stdin is a TTY, destructive commands should prompt for confirmation and wait for input.
 
-## Implementation Notes (msh)
+## Implementation Notes (modalrs)
 
-- The `msh` binary should either:
+- The `modalrs` binary should either:
   - Provide a `modal`-compatible subcommand layout, or
-  - Provide a `modal` alias binary that forwards to `msh` (preferred for parity).
+  - Provide a `modal` alias binary that forwards to `modalrs` (preferred for parity).
 - The CLI structure should be implemented with a standard parser (e.g., `clap`) to mirror help output and flag semantics.
 
 ## SDK Dependencies

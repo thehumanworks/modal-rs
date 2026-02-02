@@ -1,4 +1,4 @@
-//! Application state for the msh TUI.
+//! Application state for the modalrs TUI.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use path_slash::{PathBufExt, PathExt};

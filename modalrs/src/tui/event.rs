@@ -1,4 +1,4 @@
-//! Event handling for the msh TUI.
+//! Event handling for the modalrs TUI.
 //!
 //! Provides an event handler that polls for terminal events with tick-based
 //! timeouts to support idle CPU throttling.

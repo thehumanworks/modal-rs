@@ -1,4 +1,4 @@
-# Ratatui 0.30 Notes (msh TUI)
+# Ratatui 0.30 Notes (modalrs TUI)
 
 Sources:
 - https://docs.rs/ratatui/latest/ratatui/

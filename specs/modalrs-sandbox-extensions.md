@@ -1,13 +1,13 @@
-# msh Sandbox Extensions (Beyond Python CLI Parity)
+# modalrs Sandbox Extensions (Beyond Python CLI Parity)
 
 ## Scope
 
-Extend the Rust CLI (`msh`) to provide sandbox management that is not available in the Python `modal` CLI while still preserving parity with existing `modal` commands.
+Extend the Rust CLI (`modalrs`) to provide sandbox management that is not available in the Python `modal` CLI while still preserving parity with existing `modal` commands.
 
 ## Current State (as of 2026-01-30)
 
-- `msh create <SANDBOX_NAME> <VOLUME_NAME>`: creates app, volume, uploads CWD, spawns sandbox.
-- `msh terminate <SANDBOX_ID>`: terminates sandbox by id.
+- `modalrs create <SANDBOX_NAME> <VOLUME_NAME>`: creates app, volume, uploads CWD, spawns sandbox.
+- `modalrs terminate <SANDBOX_ID>`: terminates sandbox by id.
 
 ## Goals
 
@@ -18,9 +18,9 @@ Extend the Rust CLI (`msh`) to provide sandbox management that is not available 
 
 ## Proposed CLI Surface
 
-### `msh sandbox create`
+### `modalrs sandbox create`
 
-**Usage**: `msh sandbox create [OPTIONS] NAME`
+**Usage**: `modalrs sandbox create [OPTIONS] NAME`
 
 **Options**
 - `--app TEXT` (default: `boxed`)
@@ -41,9 +41,9 @@ Extend the Rust CLI (`msh`) to provide sandbox management that is not available 
 - When `--count` > 1, create sandboxes concurrently with a semaphore cap (`--concurrency`).
 - Print sandbox ids as they are created (newline-delimited; `--json` optional future).
 
-### `msh sandbox list`
+### `modalrs sandbox list`
 
-**Usage**: `msh sandbox list [OPTIONS]`
+**Usage**: `modalrs sandbox list [OPTIONS]`
 
 **Options**
 - `--env TEXT`
@@ -55,9 +55,9 @@ Extend the Rust CLI (`msh`) to provide sandbox management that is not available 
 **Behavior**
 - List active sandboxes. Support filtering by name/tag/app.
 
-### `msh sandbox exec`
+### `modalrs sandbox exec`
 
-**Usage**: `msh sandbox exec [OPTIONS] SANDBOX_ID -- COMMAND...`
+**Usage**: `modalrs sandbox exec [OPTIONS] SANDBOX_ID -- COMMAND...`
 
 **Options**
 - `--pty/--no-pty`
@@ -68,9 +68,9 @@ Extend the Rust CLI (`msh`) to provide sandbox management that is not available 
 **Behavior**
 - Execute command via sandbox exec API; supports streaming output.
 
-### `msh sandbox logs`
+### `modalrs sandbox logs`
 
-**Usage**: `msh sandbox logs [OPTIONS] SANDBOX_ID`
+**Usage**: `modalrs sandbox logs [OPTIONS] SANDBOX_ID`
 
 **Options**
 - `--timestamps`
@@ -79,9 +79,9 @@ Extend the Rust CLI (`msh`) to provide sandbox management that is not available 
 **Behavior**
 - Stream logs (stdout/stderr) from sandbox processes.
 
-### `msh sandbox terminate`
+### `modalrs sandbox terminate`
 
-**Usage**: `msh sandbox terminate [OPTIONS] SANDBOX_ID...`
+**Usage**: `modalrs sandbox terminate [OPTIONS] SANDBOX_ID...`
 
 **Options**
 - `--yes/-y`
@@ -92,9 +92,9 @@ Extend the Rust CLI (`msh`) to provide sandbox management that is not available 
 
 ## Volume/CWD Sync Extensions
 
-### `msh volume sync`
+### `modalrs volume sync`
 
-**Usage**: `msh volume sync [OPTIONS] VOLUME_NAME [PATH]`
+**Usage**: `modalrs volume sync [OPTIONS] VOLUME_NAME [PATH]`
 
 **Options**
 - `--env TEXT`

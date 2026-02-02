@@ -1,6 +1,6 @@
-# msh — Modal Rust CLI
+# modalrs — Modal Rust CLI
 
-`msh` is the Rust CLI companion to the `modal-rs` SDK. It mirrors the `modal` CLI surface and adds
+`modalrs` is the Rust CLI companion to the `modal-rs` SDK. It mirrors the `modal` CLI surface and adds
 developer-focused sandbox utilities.
 
 ## Current State
@@ -28,57 +28,57 @@ If `--env` is not provided:
 
 ```bash
 # List volumes
-msh volume list
+modalrs volume list
 
 # Create a volume and upload a file
-msh volume create my-vol
-msh volume put my-vol ./local.txt /remote.txt
+modalrs volume create my-vol
+modalrs volume put my-vol ./local.txt /remote.txt
 
 # Delete a secret (confirmation required unless --yes)
-msh secret delete my-secret --yes
+modalrs secret delete my-secret --yes
 
 # Create a sandbox and open an interactive shell
-sb_id=$(msh sandbox create my-sandbox)
-msh shell "$sb_id"
+sb_id=$(modalrs sandbox create my-sandbox)
+modalrs shell "$sb_id"
 
 # Create a sandbox without a name
-sb_id=$(msh sandbox create)
+sb_id=$(modalrs sandbox create)
 
 # Create a sandbox with multiple volumes
-sb_id=$(msh sandbox create my-sandbox --volume my-vol:/workdir --volume data:/mnt/data)
+sb_id=$(modalrs sandbox create my-sandbox --volume my-vol:/workdir --volume data:/mnt/data)
 
 # Create a sandbox with secrets
-sb_id=$(msh sandbox create my-sandbox --modal-secret my-secret --local-secret API_TOKEN)
+sb_id=$(modalrs sandbox create my-sandbox --modal-secret my-secret --local-secret API_TOKEN)
 
 # Start sshd and print SSH connection info
-msh sandbox ssh "$sb_id"
+modalrs sandbox ssh "$sb_id"
 #
 # Or create with --ssh to open port 22 and print the SSH command.
 # (Sandbox ID is still printed to stdout; SSH info prints to stderr.)
-sb_id=$(msh sandbox create my-sandbox --ssh)
+sb_id=$(modalrs sandbox create my-sandbox --ssh)
 #
 # If you pass --local-secret KEY, the SSH command will include:
 #   -o SendEnv=KEY
 
 # Tail sandbox logs
-msh sandbox logs "$sb_id" --follow
+modalrs sandbox logs "$sb_id" --follow
 
 # Build an image from a Dockerfile
-image_id=$(msh image build --context .)
+image_id=$(modalrs image build --context .)
 
 # Build an image without a Dockerfile
-image_id=$(msh image build --from ubuntu:22.04 --command "RUN apt-get update")
+image_id=$(modalrs image build --from ubuntu:22.04 --command "RUN apt-get update")
 
 # Update (upsert) a named secret
-msh secret update my-secret KEY=value --from-dotenv .env
+modalrs secret update my-secret KEY=value --from-dotenv .env
 
 # Recursively download a volume directory
-msh volume get my-vol /data --recursive ./data
+modalrs volume get my-vol /data --recursive ./data
 ```
 
 ## Shell
 
-`msh shell` opens an interactive PTY session in a sandbox and streams stdin/stdout/stderr.
+`modalrs shell` opens an interactive PTY session in a sandbox and streams stdin/stdout/stderr.
 Currently supported:
 - Sandbox IDs only (`sb-...`).
 - Requires a TTY.
@@ -88,8 +88,8 @@ Currently supported:
 ## Build & Test
 
 ```bash
-cargo build -p msh
-cargo test -p msh
+cargo build -p modalrs
+cargo test -p modalrs
 ```
 
 Note: protobuf compilation requires `protoc` on your `PATH` when building `modal-rs`.
@@ -99,10 +99,10 @@ Note: protobuf compilation requires `protoc` on your `PATH` when building `modal
 There is an ignored microbench for stdin batching:
 
 ```bash
-cargo test -p msh -- --ignored bench_batcher_throughput
+cargo test -p modalrs -- --ignored bench_batcher_throughput
 ```
 
 ## Related Docs
 
-- `msh/TASKS.md` — task list and roadmap
+- `modalrs/TASKS.md` — task list and roadmap
 - `specs/` — CLI parity specs
