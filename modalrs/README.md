@@ -12,6 +12,7 @@ Implemented (non-exhaustive):
 - `image` (build)
 - `tui` (dashboard, live sandboxes/volumes, volume browse/preview, delete/download, enter sandbox)
 - `shell` (interactive PTY, **sandbox IDs only**)
+- `web` (browser-based terminal UI)
 
 Stubs / not yet implemented:
 - `app`, `deploy`, `run`, `serve`, `launch`, `container`, `environment`, `token`, `setup`
@@ -84,6 +85,34 @@ Currently supported:
 - Requires a TTY.
 - PTY size is set once at start (no resize RPC available).
 - Stdin is micro-batched (3ms / 4KiB) for responsiveness.
+
+## Web UI
+
+`modalrs web` launches a local web server with a browser-based terminal interface for sandboxes.
+
+```bash
+# Start web UI on default port (3000)
+modalrs web
+
+# Custom port
+modalrs web -p 8080
+
+# Open browser automatically
+modalrs web --open
+```
+
+The web UI provides:
+- Sandbox list with real-time status
+- Multi-tab terminal sessions with WebSocket-based PTY
+- Token-based authentication (credentials stored in browser session)
+
+Frontend development:
+```bash
+cd modalrs/web
+npm install
+npm run dev   # Dev server with HMR
+npm run build # Production build
+```
 
 ## Build & Test
 

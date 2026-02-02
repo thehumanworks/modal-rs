@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { api, type Sandbox } from '../api/client';
 import { useTerminalStore } from '../stores/terminalStore';
@@ -11,7 +11,7 @@ export function Sidebar() {
   const token = useAuthStore(s => s.getToken());
   const addTab = useTerminalStore(s => s.addTab);
 
-  const refresh = async () => {
+  const refresh = useCallback(async () => {
     if (!token) return;
     setLoading(true);
     setError(null);
@@ -23,11 +23,11 @@ export function Sidebar() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [token]);
 
   useEffect(() => {
     refresh();
-  }, [token]);
+  }, [refresh]);
 
   const handleConnect = (sandbox: Sandbox) => {
     const name = sandbox.name || sandbox.id.slice(0, 12);

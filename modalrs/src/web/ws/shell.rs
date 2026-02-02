@@ -98,8 +98,16 @@ async fn handle_socket(
     }
 
     // Run shell session
-    if let Err(e) =
-        run_shell_session(socket, &sandbox_id, &token_id, &token_secret, cols, rows, &state).await
+    if let Err(e) = run_shell_session(
+        socket,
+        &sandbox_id,
+        &token_id,
+        &token_secret,
+        cols,
+        rows,
+        &state,
+    )
+    .await
     {
         eprintln!("Shell session error for {}: {}", sandbox_id, e);
     }

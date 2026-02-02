@@ -79,7 +79,8 @@ impl AppState {
         }
 
         // Create new client (outside lock to avoid holding during async connect)
-        let client = modal_rs::ModalClient::connect_with_credentials(token_id, token_secret).await?;
+        let client =
+            modal_rs::ModalClient::connect_with_credentials(token_id, token_secret).await?;
 
         // Store in cache (write lock)
         {
@@ -88,10 +89,13 @@ impl AppState {
             if let Some(cached) = clients.get(&key) {
                 return Ok(cached.client.clone());
             }
-            clients.insert(key, CachedModalClient {
-                client: client.clone(),
-                last_used: std::time::Instant::now(),
-            });
+            clients.insert(
+                key,
+                CachedModalClient {
+                    client: client.clone(),
+                    last_used: std::time::Instant::now(),
+                },
+            );
         }
 
         Ok(client)

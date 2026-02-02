@@ -991,7 +991,10 @@ async fn get(
             file.close().await?;
             println!("Downloaded to '{}'", dest.display());
         }
-        Err(modal_rs::Error::SandboxFilesystem { code, .. }) if code == SystemErrorCode::Isdir => {
+        Err(modal_rs::Error::SandboxFilesystem {
+            code: SystemErrorCode::Isdir,
+            ..
+        }) => {
             if !recursive {
                 bail!(
                     "Remote path '{}' is a directory. Use --recursive to download.",
@@ -1110,11 +1113,14 @@ async fn upload_file(
                     remote_path
                 );
             }
-            Err(modal_rs::Error::SandboxFilesystem { code, .. })
-                if code == SystemErrorCode::Noent => {}
-            Err(modal_rs::Error::SandboxFilesystem { code, .. })
-                if code == SystemErrorCode::Isdir =>
-            {
+            Err(modal_rs::Error::SandboxFilesystem {
+                code: SystemErrorCode::Noent,
+                ..
+            }) => {}
+            Err(modal_rs::Error::SandboxFilesystem {
+                code: SystemErrorCode::Isdir,
+                ..
+            }) => {
                 bail!("Remote path '{}' is a directory.", remote_path);
             }
             Err(err) => return Err(err.into()),
@@ -1198,9 +1204,10 @@ async fn download_directory(
                     output.flush()?;
                     file.close().await?;
                 }
-                Err(modal_rs::Error::SandboxFilesystem { code, .. })
-                    if code == SystemErrorCode::Isdir =>
-                {
+                Err(modal_rs::Error::SandboxFilesystem {
+                    code: SystemErrorCode::Isdir,
+                    ..
+                }) => {
                     let relative = relative_remote_path(&remote_root, &child);
                     if !relative.is_empty() {
                         let local_dir = local_root.join(&relative);
@@ -1291,7 +1298,7 @@ fn local_basename(path: &Path) -> String {
         .and_then(|s| s.to_str())
         .or_else(|| {
             path.components()
-                .last()
+                .next_back()
                 .and_then(|c| c.as_os_str().to_str())
         })
         .unwrap_or("upload");
@@ -1353,9 +1360,10 @@ async fn ensure_remote_dir(fs: &mut SandboxFilesystem, path: &str) -> Result<()>
     }
     match fs.mkdir(path, true).await {
         Ok(()) => Ok(()),
-        Err(modal_rs::Error::SandboxFilesystem { code, .. }) if code == SystemErrorCode::Exist => {
-            Ok(())
-        }
+        Err(modal_rs::Error::SandboxFilesystem {
+            code: SystemErrorCode::Exist,
+            ..
+        }) => Ok(()),
         Err(err) => Err(err.into()),
     }
 }
@@ -1406,16 +1414,16 @@ enum CpEndpoint {
 }
 
 fn parse_cp_endpoint(raw: &str) -> Result<CpEndpoint> {
-    if let Some((sandbox_id, path)) = raw.split_once(':') {
-        if path.starts_with('/') {
-            if sandbox_id.trim().is_empty() {
-                bail!("Sandbox ID cannot be empty in '{}'", raw);
-            }
-            return Ok(CpEndpoint::Remote {
-                sandbox_id: sandbox_id.to_string(),
-                path: path.to_string(),
-            });
+    if let Some((sandbox_id, path)) = raw.split_once(':')
+        && path.starts_with('/')
+    {
+        if sandbox_id.trim().is_empty() {
+            bail!("Sandbox ID cannot be empty in '{}'", raw);
         }
+        return Ok(CpEndpoint::Remote {
+            sandbox_id: sandbox_id.to_string(),
+            path: path.to_string(),
+        });
     }
     Ok(CpEndpoint::Local(PathBuf::from(raw)))
 }
