@@ -17,6 +17,7 @@ pub mod setup;
 pub mod shell;
 pub mod token;
 pub mod volume;
+pub mod web;
 
 use anyhow::{Result, bail};
 use modal_rs::ModalClient;

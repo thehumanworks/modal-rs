@@ -21,6 +21,14 @@ path-slash = "0.2"
 num_cpus = "1.16"
 futures-util = "0.3.31"
 
+# Web server
+axum = { version = "0.8", features = ["ws", "macros"] }
+axum-extra = { version = "0.10", features = ["typed-header"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["cors", "fs", "trace"] }
+mime_guess = "2"
+open = "5"
+
 [[bin]]
 name = "modalrs"
 path = "src/main.rs"

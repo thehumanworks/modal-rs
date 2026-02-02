@@ -1139,6 +1139,55 @@ mod tests {
     }
 
     #[test]
+    fn parse_web_defaults() {
+        let cli = Cli::parse_from(["modalrs", "web"]);
+        match cli.command {
+            Commands::Web(args) => {
+                assert_eq!(args.port, 8080);
+                assert_eq!(args.bind, "127.0.0.1");
+                assert!(args.frontend_dir.is_none());
+                assert!(!args.open);
+            }
+            _ => panic!("expected Commands::Web"),
+        }
+    }
+
+    #[test]
+    fn parse_web_with_options() {
+        let cli = Cli::parse_from([
+            "modalrs",
+            "web",
+            "--port",
+            "3000",
+            "--bind",
+            "0.0.0.0",
+            "--frontend-dir",
+            "./dist",
+            "--open",
+        ]);
+        match cli.command {
+            Commands::Web(args) => {
+                assert_eq!(args.port, 3000);
+                assert_eq!(args.bind, "0.0.0.0");
+                assert_eq!(args.frontend_dir.as_deref(), Some("./dist"));
+                assert!(args.open);
+            }
+            _ => panic!("expected Commands::Web"),
+        }
+    }
+
+    #[test]
+    fn parse_web_short_port() {
+        let cli = Cli::parse_from(["modalrs", "web", "-p", "9000"]);
+        match cli.command {
+            Commands::Web(args) => {
+                assert_eq!(args.port, 9000);
+            }
+            _ => panic!("expected Commands::Web"),
+        }
+    }
+
+    #[test]
     fn parse_image_build() {
         let cli = Cli::parse_from([
             "modalrs",

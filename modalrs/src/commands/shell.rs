@@ -9,6 +9,8 @@ use modal_rs::{ModalClient, SandboxExecOptions, SandboxPtyInfo};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::{Instant, MissedTickBehavior, sleep};
 
+use crate::io::InputBatcher;
+
 #[derive(Args)]
 pub struct ShellArgs {
     #[arg(help = "Reference (container ID, sandbox ID, file path, or module)")]
@@ -120,7 +122,7 @@ pub async fn run(args: ShellArgs, _env: Option<String>) -> Result<()> {
     let mut stdin_task = tokio::spawn(async move {
         let mut stdin = tokio::io::stdin();
         let mut buf = [0u8; 4096];
-        let mut batcher = StdinBatcher::new(4096);
+        let mut batcher = InputBatcher::new(4096);
         let mut timer_active = false;
         let timer = sleep(Duration::from_secs(3600));
         tokio::pin!(timer);
@@ -289,85 +291,14 @@ where
     }
 }
 
-struct StdinBatcher {
-    max_bytes: usize,
-    buffer: Vec<u8>,
-}
-
-impl StdinBatcher {
-    fn new(max_bytes: usize) -> Self {
-        Self {
-            max_bytes: max_bytes.max(1),
-            buffer: Vec::new(),
-        }
-    }
-
-    fn push(&mut self, data: &[u8]) -> bool {
-        self.buffer.extend_from_slice(data);
-        self.buffer.len() >= self.max_bytes
-    }
-
-    fn take(&mut self) -> Vec<u8> {
-        std::mem::take(&mut self.buffer)
-    }
-
-    fn is_empty(&self) -> bool {
-        self.buffer.is_empty()
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{StdinBatcher, await_exit_with_poll, join_with_timeout};
+    use super::{await_exit_with_poll, join_with_timeout};
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
     use std::time::{Duration, Instant};
-
-    #[test]
-    fn batcher_flushes_on_threshold() {
-        let mut batcher = StdinBatcher::new(4);
-        assert!(!batcher.push(b"ab"));
-        assert!(batcher.push(b"cd"));
-        assert_eq!(batcher.take(), b"abcd");
-        assert!(batcher.is_empty());
-    }
-
-    #[test]
-    fn batcher_preserves_order() {
-        let mut batcher = StdinBatcher::new(8);
-        assert!(!batcher.push(b"hello"));
-        assert!(batcher.push(b"world"));
-        assert_eq!(batcher.take(), b"helloworld");
-    }
-
-    #[test]
-    #[ignore]
-    fn bench_batcher_throughput() {
-        let mut batcher = StdinBatcher::new(4096);
-        let start = Instant::now();
-        let mut flushes = 0usize;
-
-        for _ in 0..1_000_000 {
-            if batcher.push(&[b'a']) {
-                batcher.take();
-                flushes += 1;
-            }
-        }
-        if !batcher.is_empty() {
-            batcher.take();
-            flushes += 1;
-        }
-
-        let elapsed = start.elapsed();
-        eprintln!(
-            "bench_batcher_throughput: flushes={}, elapsed_ms={}",
-            flushes,
-            elapsed.as_millis()
-        );
-        assert!(flushes > 0);
-    }
 
     #[tokio::test]
     async fn join_with_timeout_aborts_long_task() {

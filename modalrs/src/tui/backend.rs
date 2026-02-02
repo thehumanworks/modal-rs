@@ -515,7 +515,7 @@ fn resolve_entry_path(base: &Path, entry_path: &str) -> PathBuf {
     if !base_trimmed.is_empty()
         && (entry_path == base_trimmed || entry_path.starts_with(&format!("{}/", base_trimmed)))
     {
-        return PathBuf::from_slash(&format!("/{}", entry_path));
+        return PathBuf::from_slash(format!("/{}", entry_path));
     }
 
     base.join(PathBuf::from_slash(entry_path))
