@@ -64,6 +64,7 @@ pub(crate) use modal::task_command_router;
 pub mod app;
 pub mod client;
 pub mod config;
+pub mod dict;
 pub mod environment;
 pub mod error;
 pub mod image;
@@ -76,6 +77,10 @@ pub mod volume;
 pub use api::VolumeFsVersion;
 pub use app::{App, AppCreateOptions, AppCreateResult, AppService};
 pub use client::{AppOptions, ModalClient};
+pub use dict::{
+    Dict, DictContentsStream, DictCreateOptions, DictDeleteOptions, DictInfo, DictListOptions,
+    DictService,
+};
 pub use environment::{EnvironmentInfo, EnvironmentService};
 pub use error::{Error, Result};
 pub use image::{Image, ImageDockerfileCommandsOptions, ImageService};

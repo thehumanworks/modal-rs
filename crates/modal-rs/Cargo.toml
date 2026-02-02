@@ -10,6 +10,7 @@ categories = ["api-bindings", "asynchronous"]
 build = "build.rs"
 
 [dependencies]
+futures-util = "0.3.31"
 prost.workspace = true
 prost-types.workspace = true
 reqwest.workspace = true
