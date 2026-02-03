@@ -20,6 +20,8 @@ ignore = "0.4"
 path-slash = "0.2"
 num_cpus = "1.16"
 futures-util = "0.3.31"
+owo-colors = { version = "4", features = ["supports-colors"] }
+toml.workspace = true
 
 # Web server
 axum = { version = "0.8", features = ["ws", "macros"] }

@@ -1,3 +1,4 @@
+pub mod alias;
 pub mod app;
 pub mod config;
 pub mod container;
@@ -7,6 +8,7 @@ pub mod environment;
 pub mod helpers;
 pub mod image;
 pub mod launch;
+pub mod output;
 pub mod profile;
 pub mod queue;
 pub mod run;

@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
 use modal_rs::{ModalClient, SecretDeleteOptions, SecretFromMapOptions, SecretListOptions};
 
-use crate::commands::{env_name, helpers::confirm_or_bail};
+use crate::commands::{env_name, helpers::confirm_or_bail, output::OutputStyle};
 
 #[derive(Args)]
 pub struct SecretArgs {
@@ -102,13 +102,18 @@ async fn list(env: Option<String>, json: bool) -> Result<()> {
             .collect();
         println!("{}", serde_json::to_string_pretty(&items)?);
     } else {
+        let style = OutputStyle::stdout();
         if secrets.is_empty() {
-            println!("No secrets found.");
+            println!("{}", style.subtle("No secrets found."));
             return Ok(());
+        }
+        if style.is_tty() {
+            println!("{}", style.header_with_count("Secrets", secrets.len()));
+            println!("{}", style.separator());
         }
         for secret in &secrets {
             let name = secret.name.as_deref().unwrap_or(&secret.id);
-            println!("{}", name);
+            println!("{}", style.bullet(style.accent(name)));
         }
     }
 
@@ -133,7 +138,15 @@ async fn create(
         .from_map(env_map, &environment, SecretFromMapOptions::default())
         .await?;
 
-    println!("Created secret '{}' with ID: {}", name, secret.id());
+    let style = OutputStyle::stdout();
+    println!(
+        "{}",
+        style.success(&format!(
+            "Created secret '{}' with ID: {}",
+            name,
+            secret.id()
+        ))
+    );
     Ok(())
 }
 
@@ -151,7 +164,11 @@ async fn update(
 
     let secret = client.secrets().upsert(name, env_map, &environment).await?;
 
-    println!("Updated secret '{}' (id: {})", name, secret.id());
+    let style = OutputStyle::stdout();
+    println!(
+        "{}",
+        style.success(&format!("Updated secret '{}' (id: {})", name, secret.id()))
+    );
     Ok(())
 }
 
@@ -216,6 +233,7 @@ async fn delete(env: Option<String>, name: &str, allow_missing: bool, yes: bool)
     };
 
     client.secrets().delete(name, &environment, options).await?;
-    println!("Deleted secret '{}'", name);
+    let style = OutputStyle::stdout();
+    println!("{}", style.success(&format!("Deleted secret '{}'", name)));
     Ok(())
 }

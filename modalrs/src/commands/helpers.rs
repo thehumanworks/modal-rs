@@ -7,6 +7,8 @@ use std::ffi::OsString;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::Path;
 
+use crate::commands::output::OutputStyle;
+
 pub fn confirm_or_bail(yes: bool, warning: &str) -> Result<()> {
     if yes {
         return Ok(());
@@ -26,14 +28,15 @@ fn confirm_with_io<R: BufRead, W: Write>(
     stderr: &mut W,
     is_tty: bool,
 ) -> Result<()> {
-    writeln!(stderr, "{warning}")?;
+    let style = OutputStyle::stderr();
+    writeln!(stderr, "{}", style.warning(warning))?;
 
     if !is_tty {
-        writeln!(stderr, "Use --yes to confirm.")?;
+        writeln!(stderr, "{}", style.subtle("Use --yes to confirm."))?;
         bail!("Confirmation required");
     }
 
-    write!(stderr, "Proceed? [y/N]: ")?;
+    write!(stderr, "{}", style.section("Proceed? [y/N]: "))?;
     stderr.flush()?;
 
     let mut input = String::new();

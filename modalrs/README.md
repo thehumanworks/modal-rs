@@ -6,7 +6,7 @@ developer-focused sandbox utilities.
 ## Current State
 
 Implemented (non-exhaustive):
-- `config`, `profile`
+- `config`, `profile`, `alias`
 - `secret` (create/delete/update), `volume` (get/put/list/cp/rm, recursive get)
 - `sandbox` (create/list/exec/logs/wait/terminate/ssh)
 - `image` (build)
@@ -96,7 +96,16 @@ modalrs secret update my-secret KEY=value --from-dotenv .env
 
 # Recursively download a volume directory
 modalrs volume get my-vol /data --recursive ./data
+
+# Save and run a command alias
+modalrs alias set vols volume list --json
+modalrs alias run vols
 ```
+
+## Aliases
+
+Aliases are stored in `~/.config/modalrs/aliases.toml` by default. Override the location with
+`MODALRS_ALIAS_PATH`.
 
 ## Shell
 
