@@ -50,6 +50,14 @@ pub enum SandboxCommands {
         local_secret: Vec<String>,
         #[arg(long, help = "Start sshd and print SSH connection info")]
         ssh: bool,
+        #[arg(
+            long = "pub-key-source",
+            alias = "pubkey-source",
+            short = 'k',
+            help = "SSH public key sources (file path or URL)",
+            requires = "ssh"
+        )]
+        pub_key_source: Vec<String>,
         #[arg(long, help = "App name", default_value = "modalrs")]
         app: String,
         #[arg(long, help = "Image ID")]
@@ -138,7 +146,12 @@ pub enum SandboxCommands {
     Ssh {
         #[arg(help = "Sandbox ID")]
         sandbox_id: String,
-        #[arg(long = "pubkey-source", short = 'k', help = "SSH public key sources")]
+        #[arg(
+            long = "pub-key-source",
+            alias = "pubkey-source",
+            short = 'k',
+            help = "SSH public key sources (file path or URL)"
+        )]
         pub_key_source: Vec<String>,
         #[arg(long = "secret-key", help = "Env keys to export in SSH sessions")]
         secret_key: Vec<String>,
@@ -238,6 +251,7 @@ pub async fn run(args: SandboxArgs, env: Option<String>) -> Result<()> {
             modal_secret,
             local_secret,
             ssh,
+            pub_key_source,
             app,
             image,
             workdir,
@@ -255,6 +269,7 @@ pub async fn run(args: SandboxArgs, env: Option<String>) -> Result<()> {
                 modal_secrets: modal_secret,
                 local_secrets: local_secret,
                 ssh,
+                pub_key_sources: pub_key_source,
                 app_name: app,
                 image_id: image,
                 workdir,
@@ -295,7 +310,17 @@ pub async fn run(args: SandboxArgs, env: Option<String>) -> Result<()> {
             timeout,
             tunnel_timeout,
             retries,
-        } => ssh(&sandbox_id, &pub_key_source, secret_key, timeout, tunnel_timeout, retries).await,
+        } => {
+            ssh(
+                &sandbox_id,
+                &pub_key_source,
+                secret_key,
+                timeout,
+                tunnel_timeout,
+                retries,
+            )
+            .await
+        }
         SandboxCommands::Tunnels { sandbox_id, json } => tunnels(&sandbox_id, json).await,
         SandboxCommands::Ls { sandbox_id, path } => ls(&sandbox_id, &path).await,
         SandboxCommands::Mkdir {
@@ -359,6 +384,7 @@ struct CreateParams {
     modal_secrets: Vec<String>,
     local_secrets: Vec<String>,
     ssh: bool,
+    pub_key_sources: Vec<String>,
     app_name: String,
     image_id: Option<String>,
     workdir: String,
@@ -378,6 +404,7 @@ async fn create(params: CreateParams) -> Result<()> {
         modal_secrets,
         local_secrets,
         ssh,
+        pub_key_sources,
         app_name,
         image_id,
         workdir,
@@ -534,13 +561,13 @@ async fn create(params: CreateParams) -> Result<()> {
     println!("{}", sandbox.id());
 
     if ssh {
-        let mut keys = Vec::new();
-        for key in &local_secrets {
-            if !keys.iter().any(|existing| existing == key) {
-                keys.push(key.clone());
-            }
-        }
-        let options = SandboxSshOptions::default().with_secret_keys(keys.clone());
+        let options = apply_ssh_sources(
+            SandboxSshOptions::default(),
+            &pub_key_sources,
+            &local_secrets,
+        )
+        .await?;
+        let keys = options.secret_keys.clone();
         let info = client
             .sandboxes()
             .start_ssh_tunnel(&sandbox, options)
@@ -731,6 +758,31 @@ fn write_log(
     Ok(())
 }
 
+fn dedupe_strings(values: &[String]) -> Vec<String> {
+    let mut output = Vec::new();
+    for value in values {
+        if !output.iter().any(|existing| existing == value) {
+            output.push(value.clone());
+        }
+    }
+    output
+}
+
+async fn apply_ssh_sources(
+    mut options: SandboxSshOptions,
+    pub_key_sources: &[String],
+    secret_keys: &[String],
+) -> Result<SandboxSshOptions> {
+    if !pub_key_sources.is_empty() {
+        options = options.with_public_key_sources(pub_key_sources).await?;
+    }
+    let keys = dedupe_strings(secret_keys);
+    if !keys.is_empty() {
+        options = options.with_secret_keys(keys);
+    }
+    Ok(options)
+}
+
 async fn tunnels(sandbox_id: &str, json: bool) -> Result<()> {
     let mut client = ModalClient::connect().await?;
     let sandbox = client.sandboxes().from_id(sandbox_id).await?;
@@ -829,20 +881,12 @@ async fn ssh(
     let mut client = ModalClient::connect().await?;
     let sandbox = client.sandboxes().from_id(sandbox_id).await?;
 
-    let mut options = SandboxSshOptions::default()
+    let options = SandboxSshOptions::default()
         .with_timeout(timeout)
-        .with_public_key_sources(&pub_key_sources).await?
         .with_tunnel_timeout(tunnel_timeout)
         .with_retries(retries);
-    let mut keys = Vec::new();
-    for key in &secret_key {
-        if !keys.iter().any(|existing| existing == key) {
-            keys.push(key.clone());
-        }
-    }
-    if !keys.is_empty() {
-        options = options.with_secret_keys(keys.clone());
-    }
+    let options = apply_ssh_sources(options, pub_key_sources, &secret_key).await?;
+    let keys = options.secret_keys.clone();
 
     let info = client
         .sandboxes()

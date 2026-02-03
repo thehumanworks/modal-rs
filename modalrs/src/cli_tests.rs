@@ -467,6 +467,7 @@ mod tests {
                     modal_secret,
                     local_secret,
                     ssh,
+                    pub_key_source,
                     app,
                     image,
                     workdir,
@@ -482,6 +483,7 @@ mod tests {
                     assert!(modal_secret.is_empty());
                     assert!(local_secret.is_empty());
                     assert!(!ssh);
+                    assert!(pub_key_source.is_empty());
                     assert_eq!(app, "modalrs");
                     assert!(image.is_none());
                     assert_eq!(workdir, "/workdir");
@@ -547,6 +549,7 @@ mod tests {
                     modal_secret,
                     local_secret,
                     ssh,
+                    pub_key_source,
                     app,
                     image,
                     workdir,
@@ -562,6 +565,7 @@ mod tests {
                     assert!(modal_secret.is_empty());
                     assert!(local_secret.is_empty());
                     assert!(!ssh);
+                    assert!(pub_key_source.is_empty());
                     assert_eq!(app, "my-app");
                     assert_eq!(image.as_deref(), Some("im-xxx"));
                     assert_eq!(workdir, "/work");
@@ -644,6 +648,35 @@ mod tests {
                 SandboxCommands::Create { name, ssh, .. } => {
                     assert_eq!(name.as_deref(), Some("my-sandbox"));
                     assert!(ssh);
+                }
+                _ => panic!("expected SandboxCommands::Create"),
+            },
+            _ => panic!("expected Commands::Sandbox"),
+        }
+    }
+
+    #[test]
+    fn parse_sandbox_create_with_pub_key_source() {
+        let cli = Cli::parse_from([
+            "modalrs",
+            "sandbox",
+            "create",
+            "my-sandbox",
+            "--ssh",
+            "--pub-key-source",
+            "~/.ssh/id_ed25519.pub",
+        ]);
+        match cli.command {
+            Commands::Sandbox(args) => match args.command {
+                SandboxCommands::Create {
+                    name,
+                    ssh,
+                    pub_key_source,
+                    ..
+                } => {
+                    assert_eq!(name.as_deref(), Some("my-sandbox"));
+                    assert!(ssh);
+                    assert_eq!(pub_key_source, vec!["~/.ssh/id_ed25519.pub"]);
                 }
                 _ => panic!("expected SandboxCommands::Create"),
             },

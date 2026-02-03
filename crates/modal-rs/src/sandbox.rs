@@ -24,10 +24,10 @@ use crate::task_command_router::{
     TaskExecStdoutConfig, TaskExecWaitRequest,
 };
 use crate::volume::Volume;
-use std::collections::HashMap;
-use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 use reqwest::Url;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::{Duration, sleep};
@@ -43,6 +43,8 @@ const DEFAULT_SSH_TUNNEL_RETRIES: u32 = 5;
 const DEFAULT_SSH_RETRY_BACKOFF_SECONDS: f32 = 0.5;
 const DEFAULT_SSH_MAX_BACKOFF_SECONDS: f32 = 4.0;
 const SSH_PORT: u32 = 22;
+const SSH_PUBKEY_MAX_BYTES: usize = 1024 * 1024;
+const SSH_PUBKEY_HTTP_TIMEOUT_SECS: u64 = 10;
 
 /// Options for creating a sandbox.
 #[derive(Debug, Clone)]
@@ -237,6 +239,7 @@ impl SandboxTunnel {
 /// Options for starting SSH in a sandbox.
 #[derive(Debug, Clone)]
 pub struct SandboxSshOptions {
+    /// Public keys to install into /root/.ssh/authorized_keys.
     pub pub_keys: Vec<Vec<u8>>,
     /// Environment keys to export into SSH sessions.
     pub secret_keys: Vec<String>,
@@ -261,7 +264,7 @@ impl Default for SandboxSshOptions {
             max_retries: DEFAULT_SSH_TUNNEL_RETRIES,
             retry_backoff_seconds: DEFAULT_SSH_RETRY_BACKOFF_SECONDS,
             max_backoff_seconds: DEFAULT_SSH_MAX_BACKOFF_SECONDS,
-            pub_keys: Vec::new()
+            pub_keys: Vec::new(),
         }
     }
 }
@@ -273,34 +276,121 @@ impl SandboxSshOptions {
         self
     }
 
+    /// Load public keys from a local path or http(s) URL.
     pub async fn with_public_key_source(mut self, pub_key_source: &str) -> Result<Self> {
-        if let Ok(url) = Url::parse(pub_key_source) {
-            let response = reqwest::get(url.as_str()).await.map_err(|e| Error::Remote(format!("Failed to fetch SSH pubkey from URL: {}: {}", url, e)))?;
-            let response = response.error_for_status().map_err(|e| Error::Remote(format!("Failed to fetch SSH pubkey from URL: {}: {}", url, e)))?;
-            let key_bytes = response.bytes().await.map_err(|e| Error::Remote(format!("Failed to fetch SSH pubkey from URL: {}: {}", url, e)))?;
-            self.pub_keys.push(key_bytes.to_vec());
-            Ok(self)
-        } else {
-            if Path::new(pub_key_source).exists() {
-                let key_bytes = std::fs::read(pub_key_source)?;
-                self.pub_keys.push(key_bytes);
-                Ok(self)
-            } else {
-                Err(Error::Remote(format!("Invalid SSH pubkey source: {}", pub_key_source)))
+        let source = pub_key_source.trim();
+        if source.is_empty() {
+            return Err(Error::Invalid(
+                "SSH pubkey source cannot be empty".to_string(),
+            ));
+        }
+
+        if source.contains("://") {
+            let url = Url::parse(source).map_err(|e| {
+                Error::Invalid(format!("Invalid SSH pubkey URL '{}': {}", source, e))
+            })?;
+            match url.scheme() {
+                "http" | "https" => {
+                    let bytes = fetch_pubkey_url(&url).await?;
+                    self.add_pub_keys_from_bytes(&bytes, source)?;
+                    return Ok(self);
+                }
+                "file" => {
+                    let path = url.to_file_path().map_err(|_| {
+                        Error::Invalid(format!("Invalid file URL for SSH pubkey: {}", source))
+                    })?;
+                    let bytes = read_pubkey_file(&path, source)?;
+                    self.add_pub_keys_from_bytes(&bytes, source)?;
+                    return Ok(self);
+                }
+                scheme => {
+                    return Err(Error::Invalid(format!(
+                        "Unsupported SSH pubkey URL scheme '{}' in '{}'",
+                        scheme, source
+                    )));
+                }
             }
         }
+
+        let path = expand_tilde_path(source);
+        let bytes = read_pubkey_file(&path, source)?;
+        self.add_pub_keys_from_bytes(&bytes, source)?;
+        Ok(self)
     }
 
+    /// Load public keys from multiple sources.
     pub async fn with_public_key_sources(mut self, pub_key_sources: &[String]) -> Result<Self> {
-        for pub_key_source in pub_key_sources.iter() {
-            self = self.with_public_key_source(pub_key_source).await?;
+        let mut seen = Vec::new();
+        for source in pub_key_sources {
+            if seen.iter().any(|existing: &String| existing == source) {
+                continue;
+            }
+            seen.push(source.clone());
+            self = self.with_public_key_source(source).await?;
         }
         Ok(self)
     }
 
+    /// Add a public key as raw bytes.
     pub fn with_public_key_bytes(mut self, pub_key: impl Into<Vec<u8>>) -> Self {
-        self.pub_keys.push(pub_key.into());
+        let mut key = pub_key.into();
+        if !key.ends_with(b"\n") {
+            key.push(b'\n');
+        }
+        if !self.pub_keys.iter().any(|existing| existing == &key) {
+            self.pub_keys.push(key);
+        }
         self
+    }
+
+    fn add_pub_keys_from_bytes(&mut self, bytes: &[u8], label: &str) -> Result<()> {
+        if bytes.is_empty() {
+            return Err(Error::Invalid(format!(
+                "SSH pubkey source '{}' is empty",
+                label
+            )));
+        }
+        if bytes.len() > SSH_PUBKEY_MAX_BYTES {
+            return Err(Error::Invalid(format!(
+                "SSH pubkey source '{}' exceeds {} bytes",
+                label, SSH_PUBKEY_MAX_BYTES
+            )));
+        }
+        let content = std::str::from_utf8(bytes).map_err(|_| {
+            Error::Invalid(format!(
+                "SSH pubkey source '{}' contains non-UTF-8 data",
+                label
+            ))
+        })?;
+        if contains_private_key_marker(content) {
+            return Err(Error::Invalid(format!(
+                "SSH pubkey source '{}' appears to contain a private key",
+                label
+            )));
+        }
+
+        let mut saw_key = false;
+        for line in content.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            saw_key = true;
+            let mut key = trimmed.as_bytes().to_vec();
+            if !key.ends_with(b"\n") {
+                key.push(b'\n');
+            }
+            if !self.pub_keys.iter().any(|existing| existing == &key) {
+                self.pub_keys.push(key);
+            }
+        }
+        if !saw_key {
+            return Err(Error::Invalid(format!(
+                "SSH pubkey source '{}' contained no public keys",
+                label
+            )));
+        }
+        Ok(())
     }
 
     /// Set the sshd start timeout in seconds.
@@ -332,6 +422,102 @@ impl SandboxSshOptions {
         self.max_backoff_seconds = secs;
         self
     }
+}
+
+fn expand_tilde_path(path: &str) -> PathBuf {
+    if path == "~"
+        && let Ok(home) = std::env::var("HOME")
+    {
+        return PathBuf::from(home);
+    }
+    if let Some(stripped) = path.strip_prefix("~/")
+        && let Ok(home) = std::env::var("HOME")
+    {
+        return PathBuf::from(home).join(stripped);
+    }
+    PathBuf::from(path)
+}
+
+fn read_pubkey_file(path: &Path, label: &str) -> Result<Vec<u8>> {
+    if !path.exists() {
+        return Err(Error::Invalid(format!(
+            "SSH pubkey source '{}' does not exist. If you're running in a remote Modal environment, pass an https URL instead.",
+            label
+        )));
+    }
+    let metadata = std::fs::metadata(path).map_err(|e| {
+        Error::Invalid(format!(
+            "Failed to stat SSH pubkey source '{}': {}",
+            label, e
+        ))
+    })?;
+    if metadata.is_dir() {
+        return Err(Error::Invalid(format!(
+            "SSH pubkey source '{}' is a directory",
+            label
+        )));
+    }
+    if metadata.len() as usize > SSH_PUBKEY_MAX_BYTES {
+        return Err(Error::Invalid(format!(
+            "SSH pubkey source '{}' exceeds {} bytes",
+            label, SSH_PUBKEY_MAX_BYTES
+        )));
+    }
+    std::fs::read(path).map_err(|e| {
+        Error::Invalid(format!(
+            "Failed to read SSH pubkey source '{}': {}",
+            label, e
+        ))
+    })
+}
+
+async fn fetch_pubkey_url(url: &Url) -> Result<Vec<u8>> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(SSH_PUBKEY_HTTP_TIMEOUT_SECS))
+        .build()
+        .map_err(|e| Error::Remote(format!("Failed to build HTTP client: {}", e)))?;
+    let response = client.get(url.clone()).send().await.map_err(|e| {
+        Error::Remote(format!(
+            "Failed to fetch SSH pubkey from URL {}: {}",
+            url, e
+        ))
+    })?;
+    let response = response.error_for_status().map_err(|e| {
+        Error::Remote(format!(
+            "Failed to fetch SSH pubkey from URL {}: {}",
+            url, e
+        ))
+    })?;
+    if let Some(len) = response.content_length()
+        && len as usize > SSH_PUBKEY_MAX_BYTES
+    {
+        return Err(Error::Invalid(format!(
+            "SSH pubkey URL '{}' exceeds {} bytes",
+            url, SSH_PUBKEY_MAX_BYTES
+        )));
+    }
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|e| Error::Remote(format!("Failed to read SSH pubkey from URL {}: {}", url, e)))?;
+    if bytes.len() > SSH_PUBKEY_MAX_BYTES {
+        return Err(Error::Invalid(format!(
+            "SSH pubkey URL '{}' exceeds {} bytes",
+            url, SSH_PUBKEY_MAX_BYTES
+        )));
+    }
+    Ok(bytes.to_vec())
+}
+
+fn contains_private_key_marker(content: &str) -> bool {
+    let markers = [
+        "BEGIN OPENSSH PRIVATE KEY",
+        "BEGIN RSA PRIVATE KEY",
+        "BEGIN DSA PRIVATE KEY",
+        "BEGIN EC PRIVATE KEY",
+        "BEGIN PRIVATE KEY",
+    ];
+    markers.iter().any(|marker| content.contains(marker))
 }
 
 /// SSH tunnel connection info.
@@ -1282,6 +1468,48 @@ async fn sandbox_start_sshd_inner(
     }
 }
 
+async fn sandbox_write_authorized_keys_inner(
+    client: &mut ModalClient,
+    sandbox: &Sandbox,
+    pub_keys: &[Vec<u8>],
+) -> Result<()> {
+    if pub_keys.is_empty() {
+        return Ok(());
+    }
+
+    let mut fs = SandboxFilesystem::new(client, sandbox).await?;
+    fs.mkdir("/root/.ssh", true).await?;
+
+    let mut file = fs.open("/root/.ssh/authorized_keys", "w").await?;
+    for key in pub_keys {
+        file.write(key).await?;
+        if !key.ends_with(b"\n") {
+            file.write(b"\n").await?;
+        }
+    }
+    file.flush().await?;
+    file.close().await?;
+
+    let chmod_cmd = "chmod 700 /root/.ssh && chmod 600 /root/.ssh/authorized_keys";
+    let exec_options = SandboxExecOptions::new(vec![
+        "bash".to_string(),
+        "-lc".to_string(),
+        chmod_cmd.to_string(),
+    ]);
+    let result = sandbox_exec_inner(client, sandbox, exec_options).await?;
+    match result.exit_status {
+        SandboxExecExitStatus::Code(0) => Ok(()),
+        SandboxExecExitStatus::Code(code) => Err(Error::Remote(format!(
+            "chmod authorized_keys exited with code {}",
+            code
+        ))),
+        SandboxExecExitStatus::Signal(signal) => Err(Error::Remote(format!(
+            "chmod authorized_keys terminated by signal {}",
+            signal
+        ))),
+    }
+}
+
 async fn sandbox_wait_for_ssh_tunnel_inner(
     client: &mut ModalClient,
     sandbox: &Sandbox,
@@ -1317,6 +1545,7 @@ async fn sandbox_start_ssh_tunnel_inner(
     sandbox: &Sandbox,
     options: SandboxSshOptions,
 ) -> Result<SandboxSshInfo> {
+    sandbox_write_authorized_keys_inner(client, sandbox, &options.pub_keys).await?;
     sandbox_start_sshd_inner(client, sandbox, &options).await?;
     sleep(Duration::from_millis(500)).await;
     sandbox_wait_for_ssh_tunnel_inner(client, sandbox, &options).await
@@ -2006,7 +2235,9 @@ SSHD_ENV_EOF\n\n"
     }
 
     script.push_str(
-        "/usr/sbin/sshd -o PubkeyAuthentication=yes -o PasswordAuthentication=no \\\n\
+        "if [ -d /root/.ssh ]; then chmod 700 /root/.ssh; fi\n\
+if [ -f /root/.ssh/authorized_keys ]; then chmod 600 /root/.ssh/authorized_keys; fi\n\n\
+/usr/sbin/sshd -o PubkeyAuthentication=yes -o PasswordAuthentication=no \\\n\
     -o PermitRootLogin=prohibit-password\n",
     );
 
@@ -2044,8 +2275,8 @@ fn map_wait_result(result: GenericResult) -> Result<SandboxWaitResult> {
 mod tests {
     use super::{
         SandboxLogFileDescriptor, SandboxOptions, SandboxPtyInfo, SandboxPtyType,
-        SandboxVolumeMount, build_sshd_start_script, map_poll_response, map_wait_result,
-        normalize_command_router_url,
+        SandboxSshOptions, SandboxVolumeMount, build_sshd_start_script, map_poll_response,
+        map_wait_result, normalize_command_router_url,
     };
     use crate::api::VolumeFsVersion;
     use crate::api::pty_info::PtyType;
@@ -2053,6 +2284,11 @@ mod tests {
     use crate::error::Error;
     use crate::task_command_router::TaskExecPollResponse;
     use crate::volume::Volume;
+    use std::fs;
+    use std::io::Write;
+    use std::time::{SystemTime, UNIX_EPOCH};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
 
     #[test]
     fn normalize_command_router_url_defaults_to_https() {
@@ -2094,6 +2330,101 @@ mod tests {
         let script = build_sshd_start_script(&Vec::new());
         assert!(!script.contains("for key in"));
         assert!(script.contains("export IS_SANDBOX=1"));
+    }
+
+    #[tokio::test]
+    async fn with_public_key_source_reads_local_file() {
+        let mut path = std::env::temp_dir();
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("time")
+            .as_nanos();
+        path.push(format!("modalrs_pubkey_{suffix}.pub"));
+
+        let mut file = fs::File::create(&path).expect("create temp pubkey");
+        writeln!(file, "# comment").unwrap();
+        writeln!(file, "ssh-ed25519 AAAATESTKEY user").unwrap();
+        writeln!(file, "ssh-rsa BBBATESTKEY user2").unwrap();
+        file.flush().unwrap();
+        drop(file);
+
+        let options = SandboxSshOptions::default()
+            .with_public_key_source(path.to_str().unwrap())
+            .await
+            .expect("load pubkeys");
+        assert_eq!(options.pub_keys.len(), 2);
+        assert_eq!(
+            options.pub_keys[0],
+            b"ssh-ed25519 AAAATESTKEY user\n".to_vec()
+        );
+        assert_eq!(options.pub_keys[1], b"ssh-rsa BBBATESTKEY user2\n".to_vec());
+
+        fs::remove_file(&path).ok();
+    }
+
+    #[tokio::test]
+    async fn with_public_key_source_rejects_private_key() {
+        let mut path = std::env::temp_dir();
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("time")
+            .as_nanos();
+        path.push(format!("modalrs_private_{suffix}.key"));
+
+        fs::write(&path, "-----BEGIN OPENSSH PRIVATE KEY-----\n").unwrap();
+        let err = SandboxSshOptions::default()
+            .with_public_key_source(path.to_str().unwrap())
+            .await
+            .expect_err("should reject private key");
+        assert!(matches!(err, Error::Invalid(_)));
+
+        fs::remove_file(&path).ok();
+    }
+
+    #[tokio::test]
+    async fn with_public_key_source_missing_file() {
+        let mut path = std::env::temp_dir();
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("time")
+            .as_nanos();
+        path.push(format!("modalrs_missing_{suffix}.pub"));
+
+        let err = SandboxSshOptions::default()
+            .with_public_key_source(path.to_str().unwrap())
+            .await
+            .expect_err("missing file should error");
+        assert!(matches!(err, Error::Invalid(_)));
+    }
+
+    #[tokio::test]
+    async fn with_public_key_source_http() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf).await;
+                let body = b"ssh-ed25519 CCCATESTKEY user\n";
+                let response = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
+                stream.write_all(response.as_bytes()).await.unwrap();
+                stream.write_all(body).await.unwrap();
+            }
+        });
+
+        let url = format!("http://{}/keys", addr);
+        let options = SandboxSshOptions::default()
+            .with_public_key_source(&url)
+            .await
+            .expect("load pubkeys");
+        assert_eq!(options.pub_keys.len(), 1);
+        assert_eq!(
+            options.pub_keys[0],
+            b"ssh-ed25519 CCCATESTKEY user\n".to_vec()
+        );
+
+        server.await.unwrap();
     }
 
     #[test]

@@ -52,14 +52,20 @@ sb_id=$(modalrs sandbox create my-sandbox --volume my-vol:/workdir --volume data
 sb_id=$(modalrs sandbox create my-sandbox --modal-secret my-secret --local-secret API_TOKEN)
 
 # Start sshd and print SSH connection info
-modalrs sandbox ssh "$sb_id"
+modalrs sandbox ssh "$sb_id" --pub-key-source ~/.ssh/id_ed25519.pub
+#
+# Or fetch keys from a URL.
+modalrs sandbox ssh "$sb_id" --pub-key-source https://sshid.io/thehuman
 #
 # Or create with --ssh to open port 22 and print the SSH command.
 # (Sandbox ID is still printed to stdout; SSH info prints to stderr.)
-sb_id=$(modalrs sandbox create my-sandbox --ssh)
+sb_id=$(modalrs sandbox create my-sandbox --ssh --pub-key-source ~/.ssh/id_ed25519.pub)
 #
 # If you pass --local-secret KEY, the SSH command will include:
 #   -o SendEnv=KEY
+#
+# Note: --pub-key-source file paths are read on the machine running modalrs.
+# If you're running modalrs inside Modal, prefer an https URL.
 
 # Tail sandbox logs
 modalrs sandbox logs "$sb_id" --follow

@@ -332,6 +332,12 @@ Tests are organized by module:
 - **network tests**: May fail without credentials
 - **timing tests**: May be flaky, use `#[ignore]`
 
+### SSH Access
+
+- **SSH auth failures**: `modalrs sandbox ssh` and `sandbox create --ssh` install `authorized_keys`
+  from `--pub-key-source` (local path or https URL). Paths resolve on the machine running the CLI,
+  so use an https URL when running inside Modal or other remote environments.
+
 ### Clippy Warnings
 
 All clippy warnings with `-D warnings` are currently resolved.
