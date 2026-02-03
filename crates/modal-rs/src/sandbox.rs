@@ -25,7 +25,9 @@ use crate::task_command_router::{
 };
 use crate::volume::Volume;
 use std::collections::HashMap;
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
+use reqwest::Url;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::{Duration, sleep};
@@ -235,6 +237,7 @@ impl SandboxTunnel {
 /// Options for starting SSH in a sandbox.
 #[derive(Debug, Clone)]
 pub struct SandboxSshOptions {
+    pub pub_keys: Vec<Vec<u8>>,
     /// Environment keys to export into SSH sessions.
     pub secret_keys: Vec<String>,
     /// Timeout in seconds for starting sshd.
@@ -258,6 +261,7 @@ impl Default for SandboxSshOptions {
             max_retries: DEFAULT_SSH_TUNNEL_RETRIES,
             retry_backoff_seconds: DEFAULT_SSH_RETRY_BACKOFF_SECONDS,
             max_backoff_seconds: DEFAULT_SSH_MAX_BACKOFF_SECONDS,
+            pub_keys: Vec::new()
         }
     }
 }
@@ -266,6 +270,36 @@ impl SandboxSshOptions {
     /// Replace the default secret keys.
     pub fn with_secret_keys(mut self, keys: Vec<String>) -> Self {
         self.secret_keys = keys;
+        self
+    }
+
+    pub async fn with_public_key_source(mut self, pub_key_source: &str) -> Result<Self> {
+        if let Ok(url) = Url::parse(pub_key_source) {
+            let response = reqwest::get(url.as_str()).await.map_err(|e| Error::Remote(format!("Failed to fetch SSH pubkey from URL: {}: {}", url, e)))?;
+            let response = response.error_for_status().map_err(|e| Error::Remote(format!("Failed to fetch SSH pubkey from URL: {}: {}", url, e)))?;
+            let key_bytes = response.bytes().await.map_err(|e| Error::Remote(format!("Failed to fetch SSH pubkey from URL: {}: {}", url, e)))?;
+            self.pub_keys.push(key_bytes.to_vec());
+            Ok(self)
+        } else {
+            if Path::new(pub_key_source).exists() {
+                let key_bytes = std::fs::read(pub_key_source)?;
+                self.pub_keys.push(key_bytes);
+                Ok(self)
+            } else {
+                Err(Error::Remote(format!("Invalid SSH pubkey source: {}", pub_key_source)))
+            }
+        }
+    }
+
+    pub async fn with_public_key_sources(mut self, pub_key_sources: &[String]) -> Result<Self> {
+        for pub_key_source in pub_key_sources.iter() {
+            self = self.with_public_key_source(pub_key_source).await?;
+        }
+        Ok(self)
+    }
+
+    pub fn with_public_key_bytes(mut self, pub_key: impl Into<Vec<u8>>) -> Self {
+        self.pub_keys.push(pub_key.into());
         self
     }
 

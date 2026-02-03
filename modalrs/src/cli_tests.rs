@@ -693,6 +693,8 @@ mod tests {
             "sandbox",
             "ssh",
             "sb-123456",
+            "--pub-key-source",
+            "https://sshid.io/thehuman",
             "--secret-key",
             "FOO",
             "--secret-key",
@@ -708,12 +710,14 @@ mod tests {
             Commands::Sandbox(args) => match args.command {
                 SandboxCommands::Ssh {
                     sandbox_id,
+                    pub_key_source,
                     secret_key,
                     timeout,
                     tunnel_timeout,
                     retries,
                 } => {
                     assert_eq!(sandbox_id, "sb-123456");
+                    assert_eq!(pub_key_source, vec!["https://sshid.io/thehuman"]);
                     assert_eq!(secret_key, vec!["FOO", "BAR"]);
                     assert_eq!(timeout, 10);
                     assert_eq!(tunnel_timeout, 3.0);

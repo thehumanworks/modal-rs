@@ -1,7 +1,5 @@
 use std::path::{Path, PathBuf};
-
 use serde::{Deserialize, Serialize};
-
 use crate::error::{Error, Result};
 
 const DEFAULT_SERVER_URL: &str = "https://api.modal.com";

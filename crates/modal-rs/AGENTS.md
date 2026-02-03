@@ -86,6 +86,11 @@ impl AppOptions {
   volume server-side.
 - V2 helpers use `VolumePutFiles2` / `VolumeGetFile2` / `VolumeCopyFiles2` and reject v1 volumes.
 
+### Images
+
+- Image builder methods should support extending from existing image IDs (`Image::from_id`) in
+  addition to registry tags; when a base image ID is present, it is used for the first layer.
+
 ### Dicts & Pickle
 
 - Modal Dicts use Python pickle for serialization.

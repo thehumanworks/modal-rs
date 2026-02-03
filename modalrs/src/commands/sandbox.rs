@@ -138,6 +138,8 @@ pub enum SandboxCommands {
     Ssh {
         #[arg(help = "Sandbox ID")]
         sandbox_id: String,
+        #[arg(long = "pubkey-source", short = 'k', help = "SSH public key sources")]
+        pub_key_source: Vec<String>,
         #[arg(long = "secret-key", help = "Env keys to export in SSH sessions")]
         secret_key: Vec<String>,
         #[arg(long, default_value = "30", help = "sshd start timeout in seconds")]
@@ -288,11 +290,12 @@ pub async fn run(args: SandboxArgs, env: Option<String>) -> Result<()> {
         } => wait(env, &sandbox_id, timeout).await,
         SandboxCommands::Ssh {
             sandbox_id,
+            pub_key_source,
             secret_key,
             timeout,
             tunnel_timeout,
             retries,
-        } => ssh(&sandbox_id, secret_key, timeout, tunnel_timeout, retries).await,
+        } => ssh(&sandbox_id, &pub_key_source, secret_key, timeout, tunnel_timeout, retries).await,
         SandboxCommands::Tunnels { sandbox_id, json } => tunnels(&sandbox_id, json).await,
         SandboxCommands::Ls { sandbox_id, path } => ls(&sandbox_id, &path).await,
         SandboxCommands::Mkdir {
@@ -817,6 +820,7 @@ async fn wait(_env: Option<String>, sandbox_id: &str, timeout: Option<u32>) -> R
 
 async fn ssh(
     sandbox_id: &str,
+    pub_key_sources: &[String],
     secret_key: Vec<String>,
     timeout: u32,
     tunnel_timeout: f32,
@@ -827,6 +831,7 @@ async fn ssh(
 
     let mut options = SandboxSshOptions::default()
         .with_timeout(timeout)
+        .with_public_key_sources(&pub_key_sources).await?
         .with_tunnel_timeout(tunnel_timeout)
         .with_retries(retries);
     let mut keys = Vec::new();

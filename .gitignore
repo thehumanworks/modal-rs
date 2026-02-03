@@ -5,3 +5,6 @@ error.log
 modalrs/vendor/ghostty
 .venv
 node_modules
+__pycache__
+.ruff-cache
+*.egg-info

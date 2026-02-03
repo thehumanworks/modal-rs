@@ -19,7 +19,7 @@ use crate::secret::{Secret, merge_env_into_secrets};
 /// Images can be referenced by ID (for existing images) or constructed
 /// using builder methods for custom images.
 ///
-/// # Example
+/// # Examples
 ///
 /// ```rust,no_run
 /// use modal_rs::Image;
@@ -27,10 +27,27 @@ use crate::secret::{Secret, merge_env_into_secrets};
 /// // Reference an existing image by ID
 /// let image = Image::from_id("im-VLtrWlNmZ1eU0l2L2sKbHQ");
 /// ```
+///
+/// ```rust,no_run
+/// use modal_rs::Image;
+///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let image = Image::from_registry("python:3.12-slim")
+///     .apt_install(["git", "curl"])?
+///     .env([("APP_ENV", "prod")])?
+///     .workdir("/app")?
+///     .run_commands([
+///         "pip install -U pip",
+///         "pip install -r requirements.txt",
+///     ])?;
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone)]
 pub struct Image {
     id: Option<String>,
     tag: Option<String>,
+    base_image_id: Option<String>,
     layers: Vec<ImageLayer>,
     image_registry_config: Option<crate::api::ImageRegistryConfig>,
 }
@@ -44,6 +61,7 @@ impl Image {
         Self {
             id: Some(id.into()),
             tag: None,
+            base_image_id: None,
             layers: Vec::new(),
             image_registry_config: None,
         }
@@ -54,6 +72,7 @@ impl Image {
         Self {
             id: None,
             tag: Some(tag.into()),
+            base_image_id: None,
             layers: vec![ImageLayer::default()],
             image_registry_config: None,
         }
@@ -71,6 +90,146 @@ impl Image {
         self.id.is_some()
     }
 
+    /// Extend an image with a list of shell commands to run.
+    pub fn run_commands<I, S>(&self, commands: I) -> Result<Self>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.run_commands_with(commands, ImageDockerfileCommandsOptions::default())
+    }
+
+    /// Extend an image with shell commands and per-layer build options.
+    pub fn run_commands_with<I, S>(
+        &self,
+        commands: I,
+        options: ImageDockerfileCommandsOptions,
+    ) -> Result<Self>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let commands = commands.into_iter().map(Into::into).collect::<Vec<_>>();
+        if commands.is_empty() {
+            return Ok(self.clone());
+        }
+
+        let dockerfile_commands = commands
+            .into_iter()
+            .map(|command| format!("RUN {}", command))
+            .collect();
+        self.append_layer(dockerfile_commands, options)
+    }
+
+    /// Install Debian packages using `apt-get`.
+    pub fn apt_install<I, S>(&self, packages: I) -> Result<Self>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.apt_install_with(packages, ImageDockerfileCommandsOptions::default())
+    }
+
+    /// Install Debian packages with per-layer build options.
+    pub fn apt_install_with<I, S>(
+        &self,
+        packages: I,
+        options: ImageDockerfileCommandsOptions,
+    ) -> Result<Self>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let packages = packages.into_iter().map(Into::into).collect::<Vec<_>>();
+        if packages.is_empty() {
+            return Ok(self.clone());
+        }
+
+        let package_args = shell_join(&packages);
+        let dockerfile_commands = vec![
+            "RUN apt-get update".to_string(),
+            format!("RUN apt-get install -y {}", package_args),
+        ];
+        self.append_layer(dockerfile_commands, options)
+    }
+
+    /// Set environment variables in the image.
+    pub fn env<I, K, V>(&self, vars: I) -> Result<Self>
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: Into<String>,
+        V: Into<String>,
+    {
+        let vars = vars
+            .into_iter()
+            .map(|(key, value)| (key.into(), value.into()))
+            .collect::<Vec<_>>();
+        if vars.is_empty() {
+            return Ok(self.clone());
+        }
+
+        let dockerfile_commands = vars
+            .into_iter()
+            .map(|(key, value)| format!("ENV {}={}", key, shell_quote(&value)))
+            .collect();
+        self.append_layer(
+            dockerfile_commands,
+            ImageDockerfileCommandsOptions::default(),
+        )
+    }
+
+    /// Set the working directory for subsequent build steps.
+    pub fn workdir(&self, path: impl Into<String>) -> Result<Self> {
+        let path = path.into();
+        let dockerfile_commands = vec![format!("WORKDIR {}", shell_quote(&path))];
+        self.append_layer(
+            dockerfile_commands,
+            ImageDockerfileCommandsOptions::default(),
+        )
+    }
+
+    /// Set the image entrypoint (Docker exec form).
+    pub fn entrypoint<I, S>(&self, args: I) -> Result<Self>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let args = args.into_iter().map(Into::into).collect::<Vec<_>>();
+        let dockerfile_commands = vec![format_exec_form("ENTRYPOINT", &args)];
+        self.append_layer(
+            dockerfile_commands,
+            ImageDockerfileCommandsOptions::default(),
+        )
+    }
+
+    /// Set the default command (Docker exec form).
+    pub fn cmd<I, S>(&self, args: I) -> Result<Self>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let args = args.into_iter().map(Into::into).collect::<Vec<_>>();
+        let dockerfile_commands = vec![format_exec_form("CMD", &args)];
+        self.append_layer(
+            dockerfile_commands,
+            ImageDockerfileCommandsOptions::default(),
+        )
+    }
+
+    /// Override the default shell (Docker exec form).
+    pub fn shell<I, S>(&self, args: I) -> Result<Self>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let args = args.into_iter().map(Into::into).collect::<Vec<_>>();
+        let dockerfile_commands = vec![format_exec_form("SHELL", &args)];
+        self.append_layer(
+            dockerfile_commands,
+            ImageDockerfileCommandsOptions::default(),
+        )
+    }
+
     /// Extend an image with arbitrary Dockerfile-like commands.
     ///
     /// Each call creates a new Image layer that will be built sequentially.
@@ -80,14 +239,30 @@ impl Image {
         commands: Vec<String>,
         options: ImageDockerfileCommandsOptions,
     ) -> Result<Self> {
+        self.append_layer(commands, options)
+    }
+
+    fn append_layer(
+        &self,
+        commands: Vec<String>,
+        options: ImageDockerfileCommandsOptions,
+    ) -> Result<Self> {
         if commands.is_empty() {
             return Ok(self.clone());
         }
 
-        if self.tag.is_none() {
-            return Err(Error::Invalid(
-                "image has no base tag; use Image::from_registry".to_string(),
-            ));
+        let tag = self.tag.clone();
+        let mut base_image_id = self.base_image_id.clone();
+
+        if tag.is_none() && base_image_id.is_none() {
+            if let Some(existing_id) = &self.id {
+                base_image_id = Some(existing_id.clone());
+            } else {
+                return Err(Error::Invalid(
+                    "image has no base tag or image id; use Image::from_registry or Image::from_id"
+                        .to_string(),
+                ));
+            }
         }
 
         validate_dockerfile_commands(&commands)?;
@@ -105,7 +280,8 @@ impl Image {
 
         Ok(Self {
             id: None,
-            tag: self.tag.clone(),
+            tag,
+            base_image_id,
             layers,
             image_registry_config: self.image_registry_config.clone(),
         })
@@ -117,9 +293,14 @@ impl Image {
             return Ok(());
         }
 
-        let tag = self.tag.clone().ok_or_else(|| {
-            Error::Invalid("image has no base tag; use Image::from_registry".to_string())
-        })?;
+        let base_tag = self.tag.clone();
+        let base_image_id = self.base_image_id.clone();
+        if base_tag.is_none() && base_image_id.is_none() {
+            return Err(Error::Invalid(
+                "image has no base tag or image id; use Image::from_registry or Image::from_id"
+                    .to_string(),
+            ));
+        }
 
         for layer in &self.layers {
             validate_dockerfile_commands(&layer.commands)?;
@@ -143,10 +324,25 @@ impl Image {
             };
 
             let (dockerfile_commands, base_images) = if index == 0 {
-                let mut commands = Vec::with_capacity(layer.commands.len() + 1);
-                commands.push(format!("FROM {}", tag));
-                commands.extend(layer.commands.iter().cloned());
-                (commands, Vec::new())
+                if let Some(tag) = base_tag.as_ref() {
+                    let mut commands = Vec::with_capacity(layer.commands.len() + 1);
+                    commands.push(format!("FROM {}", tag));
+                    commands.extend(layer.commands.iter().cloned());
+                    (commands, Vec::new())
+                } else if let Some(base_id) = base_image_id.as_ref() {
+                    let mut commands = Vec::with_capacity(layer.commands.len() + 1);
+                    commands.push("FROM base".to_string());
+                    commands.extend(layer.commands.iter().cloned());
+                    let base_image = BaseImage {
+                        docker_tag: "base".to_string(),
+                        image_id: base_id.clone(),
+                    };
+                    (commands, vec![base_image])
+                } else {
+                    return Err(Error::Invalid(
+                        "missing base tag or image id for image build".to_string(),
+                    ));
+                }
             } else {
                 let mut commands = Vec::with_capacity(layer.commands.len() + 1);
                 commands.push("FROM base".to_string());
@@ -342,6 +538,44 @@ fn validate_dockerfile_commands(commands: &[String]) -> Result<()> {
     Ok(())
 }
 
+fn shell_quote(value: &str) -> String {
+    if value.is_empty() {
+        return "''".to_string();
+    }
+
+    if value.chars().all(is_shell_safe_char) {
+        return value.to_string();
+    }
+
+    let escaped = value.replace('\'', "'\"'\"'");
+    format!("'{}'", escaped)
+}
+
+fn is_shell_safe_char(c: char) -> bool {
+    c.is_ascii_alphanumeric()
+        || matches!(c, '_' | '@' | '%' | '+' | '=' | ':' | ',' | '.' | '/' | '-')
+}
+
+fn shell_join(values: &[String]) -> String {
+    values
+        .iter()
+        .map(|value| shell_quote(value))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn format_exec_form(keyword: &str, args: &[String]) -> String {
+    let args_str = if args.is_empty() {
+        String::new()
+    } else {
+        args.iter()
+            .map(|arg| format!("\"{}\"", arg))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    format!("{keyword} [{args_str}]")
+}
+
 fn parse_gpu_config(gpu: &str) -> Result<GpuConfig> {
     let mut gpu_type = gpu.trim();
     let mut count: u32 = 1;
@@ -448,5 +682,108 @@ mod tests {
             Error::Status(status) => assert_eq!(status.code(), tonic::Code::FailedPrecondition),
             other => panic!("expected Error::Status, got: {other:?}"),
         }
+    }
+
+    #[test]
+    fn run_commands_adds_run_lines() {
+        let image = Image::from_registry("python:3.12")
+            .run_commands(["echo hello", "ls -la"])
+            .unwrap();
+        let commands = &image.layers.last().unwrap().commands;
+        assert_eq!(
+            commands,
+            &vec!["RUN echo hello".to_string(), "RUN ls -la".to_string()]
+        );
+    }
+
+    #[test]
+    fn run_commands_allows_base_image_id() {
+        let image = Image::from_id("im-123")
+            .run_commands(["echo hello"])
+            .unwrap();
+        assert_eq!(image.base_image_id.as_deref(), Some("im-123"));
+        assert!(image.tag.is_none());
+        assert!(image.id.is_none());
+        let commands = &image.layers.last().unwrap().commands;
+        assert_eq!(commands, &vec!["RUN echo hello".to_string()]);
+    }
+
+    #[test]
+    fn apt_install_adds_update_and_install() {
+        let image = Image::from_registry("debian:bookworm")
+            .apt_install(["git", "curl"])
+            .unwrap();
+        let commands = &image.layers.last().unwrap().commands;
+        assert_eq!(
+            commands,
+            &vec![
+                "RUN apt-get update".to_string(),
+                "RUN apt-get install -y git curl".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn apt_install_noops_on_empty() {
+        let image = Image::from_registry("debian:bookworm")
+            .apt_install(Vec::<String>::new())
+            .unwrap();
+        assert_eq!(image.layers.len(), 1);
+        assert!(image.layers.last().unwrap().commands.is_empty());
+    }
+
+    #[test]
+    fn env_adds_env_lines_with_quoting() {
+        let image = Image::from_registry("python:3.12")
+            .env([("APP_ENV", "prod"), ("GREETING", "hello world")])
+            .unwrap();
+        let commands = &image.layers.last().unwrap().commands;
+        assert_eq!(
+            commands,
+            &vec![
+                "ENV APP_ENV=prod".to_string(),
+                "ENV GREETING='hello world'".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn workdir_sets_workdir() {
+        let image = Image::from_registry("python:3.12").workdir("/app").unwrap();
+        let commands = &image.layers.last().unwrap().commands;
+        assert_eq!(commands, &vec!["WORKDIR /app".to_string()]);
+    }
+
+    #[test]
+    fn entrypoint_sets_entrypoint() {
+        let image = Image::from_registry("python:3.12")
+            .entrypoint(["python", "main.py"])
+            .unwrap();
+        let commands = &image.layers.last().unwrap().commands;
+        assert_eq!(
+            commands,
+            &vec!["ENTRYPOINT [\"python\", \"main.py\"]".to_string()]
+        );
+    }
+
+    #[test]
+    fn cmd_sets_cmd() {
+        let image = Image::from_registry("python:3.12")
+            .cmd(["python", "app.py"])
+            .unwrap();
+        let commands = &image.layers.last().unwrap().commands;
+        assert_eq!(commands, &vec!["CMD [\"python\", \"app.py\"]".to_string()]);
+    }
+
+    #[test]
+    fn shell_sets_shell() {
+        let image = Image::from_registry("python:3.12")
+            .shell(["/bin/bash", "-lc"])
+            .unwrap();
+        let commands = &image.layers.last().unwrap().commands;
+        assert_eq!(
+            commands,
+            &vec!["SHELL [\"/bin/bash\", \"-lc\"]".to_string()]
+        );
     }
 }

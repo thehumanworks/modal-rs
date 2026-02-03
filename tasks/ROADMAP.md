@@ -1,6 +1,6 @@
 # Modal Rust SDK Parity Roadmap (libmodal-go + libmodal-js)
 
-Last updated: 2026-01-31
+Last updated: 2026-02-03
 
 Legend: [x] done, [~] in progress, [ ] not started
 
@@ -172,6 +172,22 @@ Implemented already (not exhaustive):
 - [x] IMG-003 Image delete parity. Files: `crates/modal-rs/src/image.rs`. DoD:
   - `ImageService::delete(image_id)` with NotFound mapping.
   - [ref: R-IMAGES-PARITY], [ref: R-JS-EXPORTS], [ref: R-GO-OVERVIEW]
+
+- [x] IMG-004 Image builder chainable methods (run_commands/apt_install/env/workdir/entrypoint/cmd/shell). Files: `crates/modal-rs/src/image.rs`. DoD:
+  - Provide chainable helpers for common Dockerfile-style actions.
+  - Reuse `ImageDockerfileCommandsOptions` for “_with” variants.
+  - Add rustdoc example + unit tests for generated Dockerfile commands.
+  - Support extending from existing image IDs via `Image::from_id`.
+
+- [ ] IMG-005 Image builder local context + add_local_* parity. Files: `crates/modal-rs/src/image.rs`. DoD:
+  - Support context files/mounts + dockerignore-style excludes.
+  - Add `from_dockerfile` and `add_local_file`/`add_local_dir` helpers.
+
+- [ ] IMG-006 Image build helpers parity (pip/uv/micromamba). Files: `crates/modal-rs/src/image.rs`. DoD:
+  - `pip_install`, `uv_pip_install`, `micromamba` + `micromamba_install`.
+
+- [ ] IMG-007 Image build-function parity. Files: `crates/modal-rs/src/image.rs`. DoD:
+  - Add `run_function`-style image build steps.
 
 ### Secrets
 
