@@ -8,12 +8,16 @@ use crate::client::{AppOptions, ModalClient};
 use crate::dict::DictCreateOptions;
 use crate::error::{Error, Result};
 use crate::image::Image;
+use tonic::Code;
 
 /// Default Modal app used for building agent images.
 pub const DEFAULT_IMAGE_BUILDER_APP: &str = "image-builder";
 
 /// Default base image tag for agent images.
 pub const DEFAULT_BASE_IMAGE_TAG: &str = "python:3.12-slim-bookworm";
+
+/// Default PATH for agent images (no `$PATH` expansion in ENV).
+pub const DEFAULT_PATH: &str = "/root/.local/bin:/usr/local/bin:/usr/local/sbin:/usr/local/go/bin:/root/.cargo/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
 /// Default working directory for agent sandboxes.
 pub const DEFAULT_WORKDIR: &str = "/workdir";
@@ -23,6 +27,7 @@ pub const DEFAULT_APT_PACKAGES: &[&str] = &[
     // Version control & collaboration
     "git",
     "gh",
+    "bash",
     // Networking & download
     "curl",
     "wget",
@@ -43,10 +48,7 @@ pub const DEFAULT_APT_PACKAGES: &[&str] = &[
 
 /// Default environment variables for agent images.
 pub const DEFAULT_ENV: &[(&str, &str)] = &[
-    (
-        "PATH",
-        "/root/.local/bin:/usr/local/bin:/usr/local/sbin:/usr/local/go/bin:/root/.cargo/bin:$PATH",
-    ),
+    ("PATH", DEFAULT_PATH),
     ("IS_SANDBOX", "1"),
     ("HOME", "/root"),
 ];
@@ -183,9 +185,9 @@ impl AgentImageBuilder {
 
     /// Add PATH to .profile for interactive sessions.
     pub fn with_profile_path(mut self) -> Result<Self> {
-        self.image = self.image.run_commands([
-            "echo 'export PATH=/root/.local/bin:/usr/local/bin:/usr/local/sbin:/usr/local/go/bin:/root/.cargo/bin:$PATH' >> /root/.profile",
-        ])?;
+        self.image = self.image.run_commands([format!(
+            "echo 'export PATH={DEFAULT_PATH}:$PATH' >> /root/.profile"
+        )])?;
         Ok(self)
     }
 
@@ -199,9 +201,7 @@ impl AgentImageBuilder {
             let Some(commands) = language_runtime_commands(language.as_ref()) else {
                 continue;
             };
-            for command in commands {
-                self.image = self.image.run_commands([*command])?;
-            }
+            self.image = self.image.run_commands(commands.iter().copied())?;
         }
         Ok(self)
     }
@@ -218,7 +218,9 @@ impl AgentImageBuilder {
 
     /// Install the Opencode CLI.
     pub fn with_opencode(mut self) -> Result<Self> {
-        self.image = self.image.env([("PATH", "/root/.opencode/bin:$PATH")])?;
+        self.image = self
+            .image
+            .env([("PATH", format!("/root/.opencode/bin:{DEFAULT_PATH}"))])?;
         self.image = self.image.run_commands([
             "bash -lc 'set -euxo pipefail; curl -fsSL https://opencode.ai/install | bash'",
             "mkdir -p /root/.opencode",
@@ -441,9 +443,9 @@ pub async fn get_base_image(
     use_latest: bool,
 ) -> Result<Image> {
     if use_latest
-        && let Some(id) = get_image_id(client, environment, AgentImageKind::Base.key()).await?
+        && let Some(image) = get_stored_image(client, environment, AgentImageKind::Base).await?
     {
-        return Ok(Image::from_id(id));
+        return Ok(image);
     }
     build_base_image(client, environment, app, BaseImageOptions::default()).await
 }
@@ -456,9 +458,9 @@ pub async fn get_codex_image(
     use_latest: bool,
 ) -> Result<Image> {
     if use_latest
-        && let Some(id) = get_image_id(client, environment, AgentImageKind::Codex.key()).await?
+        && let Some(image) = get_stored_image(client, environment, AgentImageKind::Codex).await?
     {
-        return Ok(Image::from_id(id));
+        return Ok(image);
     }
     build_codex_image(client, environment, app).await
 }
@@ -471,10 +473,10 @@ pub async fn get_claude_code_image(
     use_latest: bool,
 ) -> Result<Image> {
     if use_latest
-        && let Some(id) =
-            get_image_id(client, environment, AgentImageKind::ClaudeCode.key()).await?
+        && let Some(image) =
+            get_stored_image(client, environment, AgentImageKind::ClaudeCode).await?
     {
-        return Ok(Image::from_id(id));
+        return Ok(image);
     }
     build_claude_code_image(client, environment, app).await
 }
@@ -487,9 +489,9 @@ pub async fn get_gemini_image(
     use_latest: bool,
 ) -> Result<Image> {
     if use_latest
-        && let Some(id) = get_image_id(client, environment, AgentImageKind::Gemini.key()).await?
+        && let Some(image) = get_stored_image(client, environment, AgentImageKind::Gemini).await?
     {
-        return Ok(Image::from_id(id));
+        return Ok(image);
     }
     build_gemini_image(client, environment, app).await
 }
@@ -502,9 +504,9 @@ pub async fn get_opencode_image(
     use_latest: bool,
 ) -> Result<Image> {
     if use_latest
-        && let Some(id) = get_image_id(client, environment, AgentImageKind::Opencode.key()).await?
+        && let Some(image) = get_stored_image(client, environment, AgentImageKind::Opencode).await?
     {
-        return Ok(Image::from_id(id));
+        return Ok(image);
     }
     build_opencode_image(client, environment, app).await
 }
@@ -549,11 +551,30 @@ async fn ensure_base_image_id(
     environment: &str,
     app: &App,
 ) -> Result<String> {
-    if let Some(id) = get_image_id(client, environment, AgentImageKind::Base.key()).await? {
-        return Ok(id);
+    if let Some(image) = get_stored_image(client, environment, AgentImageKind::Base).await? {
+        return Ok(image.id()?.to_string());
     }
     let image = build_base_image(client, environment, app, BaseImageOptions::default()).await?;
     Ok(image.id()?.to_string())
+}
+
+async fn get_stored_image(
+    client: &mut ModalClient,
+    environment: &str,
+    kind: AgentImageKind,
+) -> Result<Option<Image>> {
+    let Some(id) = get_image_id(client, environment, kind.key()).await? else {
+        return Ok(None);
+    };
+    match client.image().from_id(&id).await {
+        Ok(image) => Ok(Some(image)),
+        Err(err) if is_not_found(&err) => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+fn is_not_found(err: &Error) -> bool {
+    matches!(err, Error::Status(status) if status.code() == Code::NotFound)
 }
 
 #[cfg(test)]
