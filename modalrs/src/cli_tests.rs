@@ -24,6 +24,12 @@ mod tests {
     }
 
     #[test]
+    fn parse_global_verbose_flag() {
+        let cli = Cli::parse_from(["modalrs", "--verbose", "secret", "list"]);
+        assert!(cli.verbose);
+    }
+
+    #[test]
     fn parse_secret_list() {
         let cli = Cli::parse_from(["modalrs", "secret", "list"]);
         match cli.command {

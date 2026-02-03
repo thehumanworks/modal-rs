@@ -9,10 +9,12 @@ mod web;
 use anyhow::Result;
 use clap::Parser;
 use cli::{Cli, Commands};
+use modal_rs::{OutputOptions, enable_output};
 
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    let _output_guard = cli.verbose.then(|| enable_output(OutputOptions::default()));
 
     match cli.command {
         Commands::App(args) => commands::app::run(args).await,

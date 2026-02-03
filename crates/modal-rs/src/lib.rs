@@ -69,6 +69,7 @@ pub mod dict;
 pub mod environment;
 pub mod error;
 pub mod image;
+pub mod output;
 pub mod pickle;
 pub mod sandbox;
 pub mod sandbox_filesystem;
@@ -88,6 +89,7 @@ pub use dict::{
 pub use environment::{EnvironmentInfo, EnvironmentService};
 pub use error::{Error, Result};
 pub use image::{Image, ImageDockerfileCommandsOptions, ImageService};
+pub use output::{OutputGuard, OutputOptions, enable_output};
 pub use sandbox::{
     Sandbox, SandboxExecExitStatus, SandboxExecOptions, SandboxExecOutput, SandboxExecOutputStream,
     SandboxExecPoller, SandboxExecResult, SandboxExecStream, SandboxInfo, SandboxListOptions,

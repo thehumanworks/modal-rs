@@ -15,6 +15,14 @@ pub struct Cli {
     #[arg(short, long, global = true, help = "Environment to use")]
     pub env: Option<String>,
 
+    #[arg(
+        short,
+        long,
+        global = true,
+        help = "Stream Modal task output to stdout"
+    )]
+    pub verbose: bool,
+
     #[command(subcommand)]
     pub command: Commands,
 }

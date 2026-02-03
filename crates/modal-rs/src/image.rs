@@ -12,6 +12,7 @@ use crate::api::{
 use crate::app::App;
 use crate::client::ModalClient;
 use crate::error::{Error, Result};
+use crate::output::output_manager;
 use crate::secret::{Secret, merge_env_into_secrets};
 
 /// Represents a Modal container image.
@@ -397,6 +398,11 @@ impl Image {
                         if !item.entry_id.is_empty() {
                             last_entry_id = item.entry_id.clone();
                         }
+                        if !item.task_logs.is_empty()
+                            && let Some(manager) = output_manager()
+                        {
+                            manager.write_task_logs(&item.task_logs);
+                        }
                         if let Some(item_result) = item.result
                             && item_result.status != 0
                         {
@@ -406,6 +412,9 @@ impl Image {
                     }
 
                     if result.is_some() {
+                        if let Some(manager) = output_manager() {
+                            manager.flush();
+                        }
                         break;
                     }
                 }

@@ -91,6 +91,12 @@ impl AppOptions {
 - Image builder methods should support extending from existing image IDs (`Image::from_id`) in
   addition to registry tags; when a base image ID is present, it is used for the first layer.
 
+### Output streaming
+
+- Python `modal.enable_output()` streams logs via `AppGetLogs` and `ImageJoinStreaming` (for image
+  builds). Keep parity by routing `ImageJoinStreaming` `TaskLogs` through the SDK output manager
+  when output is enabled.
+
 ### Dicts & Pickle
 
 - Modal Dicts use Python pickle for serialization.
