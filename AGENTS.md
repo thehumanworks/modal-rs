@@ -88,6 +88,7 @@ and adding follow-up tasks when necessary.
 - modalrs `secret create` currently uses `modal_rs::SecretService::from_map`, which creates an *ephemeral* secret; named secret creation still needs SDK support.
 - modalrs `secret update`/`upsert` uses `SecretService::upsert` to overwrite or create named secrets.
 - modalrs `image build` parses a local Dockerfile (single `FROM`) or uses `--from` plus `--command` to build via `Image::dockerfile_commands`.
+- Image build layers: keep `apt-get update` and `apt-get install` in the same `RUN` with cleanup to avoid stale indices; prefer deterministic ordering of package/runtime lists for cache stability; wrap pipeline installs (`curl | sh`) in `bash -lc 'set -euo pipefail; ...'` and verify checksums when practical.
 - modalrs `sandbox create` allows no name and supports `--port` (encrypted), `--port-plain` (unencrypted), and `--idle-timeout`.
 - modalrs `sandbox create` defaults `--put-concurrency` to `max(num_cpus, 32)`.
 - Sandbox filesystem access (no Volume required) is available via `ContainerFilesystemExec` + `ContainerFilesystemExecGetOutput` (requires `SandboxGetTaskId` to obtain `task_id`). Supports open/read/write/flush/close/seek, plus `ls`/`mkdir`/`rm`/`watch`; `ls` and `watch` output is JSON bytes (e.g., `{\"paths\": [...]}`).

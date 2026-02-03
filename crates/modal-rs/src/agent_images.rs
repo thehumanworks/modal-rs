@@ -8,6 +8,7 @@ use crate::client::{AppOptions, ModalClient};
 use crate::dict::DictCreateOptions;
 use crate::error::{Error, Result};
 use crate::image::Image;
+use sha2::{Digest, Sha256};
 use tonic::Code;
 
 /// Default Modal app used for building agent images.
@@ -17,7 +18,7 @@ pub const DEFAULT_IMAGE_BUILDER_APP: &str = "image-builder";
 pub const DEFAULT_BASE_IMAGE_TAG: &str = "python:3.12-slim-bookworm";
 
 /// Default PATH for agent images (no `$PATH` expansion in ENV).
-pub const DEFAULT_PATH: &str = "/root/.local/bin:/usr/local/bin:/usr/local/sbin:/usr/local/go/bin:/root/.cargo/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+pub const DEFAULT_PATH: &str = "/root/.bun/bin:/root/.local/bin:/usr/local/bin:/usr/local/sbin:/usr/local/go/bin:/root/.cargo/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
 /// Default working directory for agent sandboxes.
 pub const DEFAULT_WORKDIR: &str = "/workdir";
@@ -30,20 +31,22 @@ pub const DEFAULT_APT_PACKAGES: &[&str] = &[
     "bash",
     // Networking & download
     "curl",
-    "wget",
     "ca-certificates",
     "gnupg",
     "openssh-server",
+    "openssh-client",
     // C/C++ build toolchain (gcc, g++, make, libc-dev)
     "build-essential",
     // Utilities
     "jq",
     "yq",
     "ripgrep",
-    "tree",
     "zip",
     "unzip",
-    "less",
+    // Debugging & networking
+    "procps",
+    "iproute2",
+    "dnsutils",
 ];
 
 /// Default environment variables for agent images.
@@ -54,20 +57,24 @@ pub const DEFAULT_ENV: &[(&str, &str)] = &[
 ];
 
 /// Default language runtimes to install in agent images.
-pub const DEFAULT_LANGUAGE_RUNTIMES: &[&str] = &["nodejs", "rust", "go"];
+pub const DEFAULT_LANGUAGE_RUNTIMES: &[&str] = &["nodejs", "bun", "rust", "go"];
 
 const IMAGE_CONFIG_DICT: &str = "image-config";
+const BASE_IMAGE_CACHE_VERSION: &str = "v1";
 
-const RUST_RUNTIME_COMMANDS: &[&str] =
-    &["curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y"];
-const GO_RUNTIME_COMMANDS: &[&str] =
-    &["curl -fsSL https://go.dev/dl/go1.25.6.linux-amd64.tar.gz | tar -xz -C /usr/local"];
-const NODE_RUNTIME_COMMANDS: &[&str] = &[
-    "mkdir -p /etc/apt/keyrings",
-    "curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg",
-    "echo 'deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_24.x nodistro main' | tee /etc/apt/sources.list.d/nodesource.list",
-    "apt-get update && apt-get install -y nodejs",
+const RUST_RUNTIME_COMMANDS: &[&str] = &[
+    "bash -lc \"set -euo pipefail; curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y\"",
 ];
+const GO_RUNTIME_COMMANDS: &[&str] = &[
+    "bash -lc \"set -euo pipefail; arch=$(uname -m); case $arch in x86_64|amd64) arch=amd64;; aarch64|arm64) arch=arm64;; *) echo 'unsupported architecture' >&2; exit 1;; esac; curl -fsSL https://go.dev/dl/go1.25.6.linux-${arch}.tar.gz | tar -xz -C /usr/local\"",
+];
+const NODE_RUNTIME_COMMANDS: &[&str] = &[
+    "bash -lc \"set -euo pipefail; mkdir -p /etc/apt/keyrings; curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg; echo 'deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_24.x nodistro main' | tee /etc/apt/sources.list.d/nodesource.list; apt-get update; apt-get install -y nodejs; rm -rf /var/lib/apt/lists/*\"",
+];
+const BUN_RUNTIME_COMMANDS: &[&str] = &[
+    "bash -lc \"set -euo pipefail; export BUN_INSTALL=/root/.bun; curl -fsSL https://bun.sh/install | bash\"",
+];
+const UV_COMMANDS: &[&str] = &["python -m pip install --no-cache-dir uv"];
 
 /// Supported agent image kinds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,7 +163,8 @@ impl AgentImageBuilder {
 
     /// Create a builder from the latest stored base image ID.
     pub async fn from_base_image(client: &mut ModalClient, environment: &str) -> Result<Self> {
-        let base_image_id = get_image_id(client, environment, AgentImageKind::Base.key())
+        let config = resolve_base_image_config(BaseImageOptions::default());
+        let base_image_id = get_image_id(client, environment, &config.dict_key())
             .await?
             .ok_or_else(|| Error::Invalid("Base image ID not found".to_string()))?;
         Ok(Self::from_id(base_image_id))
@@ -203,6 +211,12 @@ impl AgentImageBuilder {
             };
             self.image = self.image.run_commands(commands.iter().copied())?;
         }
+        Ok(self)
+    }
+
+    /// Install Python tooling (uv).
+    pub fn with_uv(mut self) -> Result<Self> {
+        self.image = self.image.run_commands(UV_COMMANDS.iter().copied())?;
         Ok(self)
     }
 
@@ -326,6 +340,34 @@ pub async fn set_image_id(
     Ok(())
 }
 
+/// Store an agent image ID for the current base image configuration.
+pub async fn set_agent_image_id(
+    client: &mut ModalClient,
+    environment: &str,
+    kind: AgentImageKind,
+    image_id: &str,
+) -> Result<()> {
+    match kind {
+        AgentImageKind::Base => {
+            let config = resolve_base_image_config(BaseImageOptions::default());
+            set_image_id(client, environment, &config.dict_key(), image_id).await?;
+        }
+        _ => {
+            let base_id = get_base_image_id_for_config(client, environment)
+                .await?
+                .ok_or_else(|| {
+                    Error::Invalid(
+                        "Base image ID not found; build the base image first.".to_string(),
+                    )
+                })?;
+            let dict_key = derived_image_dict_key(kind, &base_id);
+            set_image_id(client, environment, &dict_key, image_id).await?;
+        }
+    }
+    set_image_id(client, environment, kind.key(), image_id).await?;
+    Ok(())
+}
+
 /// Build the base agent image and store its ID.
 pub async fn build_base_image(
     client: &mut ModalClient,
@@ -333,28 +375,25 @@ pub async fn build_base_image(
     app: &App,
     options: BaseImageOptions,
 ) -> Result<Image> {
-    let apt_packages = options
-        .apt_packages
-        .unwrap_or_else(|| DEFAULT_APT_PACKAGES.iter().map(|s| s.to_string()).collect());
-    let env = options.env.unwrap_or_else(default_env_map);
-    let languages = options.languages.unwrap_or_else(|| {
-        DEFAULT_LANGUAGE_RUNTIMES
-            .iter()
-            .map(|s| s.to_string())
-            .collect()
-    });
-    let workdir = options
-        .workdir
-        .unwrap_or_else(|| DEFAULT_WORKDIR.to_string());
-
+    let config = resolve_base_image_config(options);
+    let dict_key = config.dict_key();
+    let BaseImageConfig {
+        apt_packages,
+        env,
+        languages,
+        workdir,
+        ..
+    } = config;
     let builder = AgentImageBuilder::new()
         .with_apt_install(apt_packages)?
         .with_env(env)?
         .with_profile_path()?
         .with_language_runtimes(languages)?
+        .with_uv()?
         .with_workdir(workdir)?;
 
     let image = builder.build(client, app, None).await?;
+    set_image_id(client, environment, &dict_key, image.id()?).await?;
     set_image_id(client, environment, AgentImageKind::Base.key(), image.id()?).await?;
     Ok(image)
 }
@@ -366,8 +405,10 @@ pub async fn build_codex_image(
     app: &App,
 ) -> Result<Image> {
     let base_id = ensure_base_image_id(client, environment, app).await?;
-    let builder = AgentImageBuilder::from_id(base_id).with_codex()?;
+    let dict_key = derived_image_dict_key(AgentImageKind::Codex, &base_id);
+    let builder = AgentImageBuilder::from_id(base_id.as_str()).with_codex()?;
     let image = builder.build(client, app, None).await?;
+    set_image_id(client, environment, &dict_key, image.id()?).await?;
     set_image_id(
         client,
         environment,
@@ -385,8 +426,10 @@ pub async fn build_claude_code_image(
     app: &App,
 ) -> Result<Image> {
     let base_id = ensure_base_image_id(client, environment, app).await?;
-    let builder = AgentImageBuilder::from_id(base_id).with_claude_code()?;
+    let dict_key = derived_image_dict_key(AgentImageKind::ClaudeCode, &base_id);
+    let builder = AgentImageBuilder::from_id(base_id.as_str()).with_claude_code()?;
     let image = builder.build(client, app, None).await?;
+    set_image_id(client, environment, &dict_key, image.id()?).await?;
     set_image_id(
         client,
         environment,
@@ -404,8 +447,10 @@ pub async fn build_gemini_image(
     app: &App,
 ) -> Result<Image> {
     let base_id = ensure_base_image_id(client, environment, app).await?;
-    let builder = AgentImageBuilder::from_id(base_id).with_gemini()?;
+    let dict_key = derived_image_dict_key(AgentImageKind::Gemini, &base_id);
+    let builder = AgentImageBuilder::from_id(base_id.as_str()).with_gemini()?;
     let image = builder.build(client, app, None).await?;
+    set_image_id(client, environment, &dict_key, image.id()?).await?;
     set_image_id(
         client,
         environment,
@@ -423,8 +468,10 @@ pub async fn build_opencode_image(
     app: &App,
 ) -> Result<Image> {
     let base_id = ensure_base_image_id(client, environment, app).await?;
-    let builder = AgentImageBuilder::from_id(base_id).with_opencode()?;
+    let dict_key = derived_image_dict_key(AgentImageKind::Opencode, &base_id);
+    let builder = AgentImageBuilder::from_id(base_id.as_str()).with_opencode()?;
     let image = builder.build(client, app, None).await?;
+    set_image_id(client, environment, &dict_key, image.id()?).await?;
     set_image_id(
         client,
         environment,
@@ -442,10 +489,13 @@ pub async fn get_base_image(
     app: &App,
     use_latest: bool,
 ) -> Result<Image> {
-    if use_latest
-        && let Some(image) = get_stored_image(client, environment, AgentImageKind::Base).await?
-    {
-        return Ok(image);
+    if use_latest {
+        let config = resolve_base_image_config(BaseImageOptions::default());
+        if let Some(image) =
+            get_stored_image_by_key(client, environment, &config.dict_key()).await?
+        {
+            return Ok(image);
+        }
     }
     build_base_image(client, environment, app, BaseImageOptions::default()).await
 }
@@ -457,10 +507,12 @@ pub async fn get_codex_image(
     app: &App,
     use_latest: bool,
 ) -> Result<Image> {
-    if use_latest
-        && let Some(image) = get_stored_image(client, environment, AgentImageKind::Codex).await?
-    {
-        return Ok(image);
+    if use_latest {
+        let base_id = ensure_base_image_id(client, environment, app).await?;
+        let dict_key = derived_image_dict_key(AgentImageKind::Codex, &base_id);
+        if let Some(image) = get_stored_image_by_key(client, environment, &dict_key).await? {
+            return Ok(image);
+        }
     }
     build_codex_image(client, environment, app).await
 }
@@ -472,11 +524,12 @@ pub async fn get_claude_code_image(
     app: &App,
     use_latest: bool,
 ) -> Result<Image> {
-    if use_latest
-        && let Some(image) =
-            get_stored_image(client, environment, AgentImageKind::ClaudeCode).await?
-    {
-        return Ok(image);
+    if use_latest {
+        let base_id = ensure_base_image_id(client, environment, app).await?;
+        let dict_key = derived_image_dict_key(AgentImageKind::ClaudeCode, &base_id);
+        if let Some(image) = get_stored_image_by_key(client, environment, &dict_key).await? {
+            return Ok(image);
+        }
     }
     build_claude_code_image(client, environment, app).await
 }
@@ -488,10 +541,12 @@ pub async fn get_gemini_image(
     app: &App,
     use_latest: bool,
 ) -> Result<Image> {
-    if use_latest
-        && let Some(image) = get_stored_image(client, environment, AgentImageKind::Gemini).await?
-    {
-        return Ok(image);
+    if use_latest {
+        let base_id = ensure_base_image_id(client, environment, app).await?;
+        let dict_key = derived_image_dict_key(AgentImageKind::Gemini, &base_id);
+        if let Some(image) = get_stored_image_by_key(client, environment, &dict_key).await? {
+            return Ok(image);
+        }
     }
     build_gemini_image(client, environment, app).await
 }
@@ -503,10 +558,12 @@ pub async fn get_opencode_image(
     app: &App,
     use_latest: bool,
 ) -> Result<Image> {
-    if use_latest
-        && let Some(image) = get_stored_image(client, environment, AgentImageKind::Opencode).await?
-    {
-        return Ok(image);
+    if use_latest {
+        let base_id = ensure_base_image_id(client, environment, app).await?;
+        let dict_key = derived_image_dict_key(AgentImageKind::Opencode, &base_id);
+        if let Some(image) = get_stored_image_by_key(client, environment, &dict_key).await? {
+            return Ok(image);
+        }
     }
     build_opencode_image(client, environment, app).await
 }
@@ -530,6 +587,101 @@ pub async fn resolve_agent_image(
     }
 }
 
+#[derive(Debug, Clone)]
+struct BaseImageConfig {
+    apt_packages: Vec<String>,
+    env: Vec<(String, String)>,
+    languages: Vec<String>,
+    workdir: String,
+    cache_key: String,
+}
+
+impl BaseImageConfig {
+    fn dict_key(&self) -> String {
+        format!("{}:{}", AgentImageKind::Base.key(), self.cache_key)
+    }
+}
+
+fn resolve_base_image_config(options: BaseImageOptions) -> BaseImageConfig {
+    let mut apt_packages = options
+        .apt_packages
+        .unwrap_or_else(|| DEFAULT_APT_PACKAGES.iter().map(|s| s.to_string()).collect());
+    normalize_list(&mut apt_packages);
+    let mut languages = options.languages.unwrap_or_else(|| {
+        DEFAULT_LANGUAGE_RUNTIMES
+            .iter()
+            .map(|s| s.to_string())
+            .collect()
+    });
+    normalize_list(&mut languages);
+    let workdir = options
+        .workdir
+        .unwrap_or_else(|| DEFAULT_WORKDIR.to_string());
+    let env_map = options.env.unwrap_or_else(default_env_map);
+    let mut env = env_map.into_iter().collect::<Vec<_>>();
+    env.sort_by(|(left, _), (right, _)| left.cmp(right));
+    let cache_key = base_image_cache_key(&apt_packages, &env, &languages, &workdir);
+
+    BaseImageConfig {
+        apt_packages,
+        env,
+        languages,
+        workdir,
+        cache_key,
+    }
+}
+
+fn normalize_list(values: &mut Vec<String>) {
+    values.sort();
+    values.dedup();
+}
+
+fn base_image_cache_key(
+    apt_packages: &[String],
+    env: &[(String, String)],
+    languages: &[String],
+    workdir: &str,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(BASE_IMAGE_CACHE_VERSION.as_bytes());
+    hasher.update(b"\nbase_tag=");
+    hasher.update(DEFAULT_BASE_IMAGE_TAG.as_bytes());
+    hasher.update(b"\napt=");
+    for package in apt_packages {
+        hasher.update(package.as_bytes());
+        hasher.update(b",");
+    }
+    hasher.update(b"\nenv=");
+    for (key, value) in env {
+        hasher.update(key.as_bytes());
+        hasher.update(b"=");
+        hasher.update(value.as_bytes());
+        hasher.update(b",");
+    }
+    hasher.update(b"\nlanguages=");
+    for language in languages {
+        hasher.update(language.as_bytes());
+        hasher.update(b",");
+    }
+    hasher.update(b"\nworkdir=");
+    hasher.update(workdir.as_bytes());
+    hex_encode(&hasher.finalize())
+}
+
+fn derived_image_dict_key(kind: AgentImageKind, base_id: &str) -> String {
+    format!("{}:{}", kind.key(), base_id)
+}
+
+fn hex_encode(digest: &[u8]) -> String {
+    const LUT: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        out.push(LUT[(byte >> 4) as usize] as char);
+        out.push(LUT[(byte & 0x0f) as usize] as char);
+    }
+    out
+}
+
 fn default_env_map() -> HashMap<String, String> {
     DEFAULT_ENV
         .iter()
@@ -542,6 +694,7 @@ fn language_runtime_commands(language: &str) -> Option<&'static [&'static str]> 
         "rust" => Some(RUST_RUNTIME_COMMANDS),
         "go" => Some(GO_RUNTIME_COMMANDS),
         "nodejs" => Some(NODE_RUNTIME_COMMANDS),
+        "bun" => Some(BUN_RUNTIME_COMMANDS),
         _ => None,
     }
 }
@@ -551,19 +704,28 @@ async fn ensure_base_image_id(
     environment: &str,
     app: &App,
 ) -> Result<String> {
-    if let Some(image) = get_stored_image(client, environment, AgentImageKind::Base).await? {
+    let config = resolve_base_image_config(BaseImageOptions::default());
+    if let Some(image) = get_stored_image_by_key(client, environment, &config.dict_key()).await? {
         return Ok(image.id()?.to_string());
     }
     let image = build_base_image(client, environment, app, BaseImageOptions::default()).await?;
     Ok(image.id()?.to_string())
 }
 
-async fn get_stored_image(
+async fn get_base_image_id_for_config(
     client: &mut ModalClient,
     environment: &str,
-    kind: AgentImageKind,
+) -> Result<Option<String>> {
+    let config = resolve_base_image_config(BaseImageOptions::default());
+    get_image_id(client, environment, &config.dict_key()).await
+}
+
+async fn get_stored_image_by_key(
+    client: &mut ModalClient,
+    environment: &str,
+    key: &str,
 ) -> Result<Option<Image>> {
-    let Some(id) = get_image_id(client, environment, kind.key()).await? else {
+    let Some(id) = get_image_id(client, environment, key).await? else {
         return Ok(None);
     };
     match client.image().from_id(&id).await {

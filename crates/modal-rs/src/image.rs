@@ -146,10 +146,10 @@ impl Image {
         }
 
         let package_args = shell_join(&packages);
-        let dockerfile_commands = vec![
-            "RUN apt-get update".to_string(),
-            format!("RUN apt-get install -y {}", package_args),
-        ];
+        let dockerfile_commands = vec![format!(
+            "RUN apt-get update && apt-get install -y {} && rm -rf /var/lib/apt/lists/*",
+            package_args
+        )];
         self.append_layer(dockerfile_commands, options)
     }
 
@@ -716,10 +716,10 @@ mod tests {
         let commands = &image.layers.last().unwrap().commands;
         assert_eq!(
             commands,
-            &vec![
-                "RUN apt-get update".to_string(),
-                "RUN apt-get install -y git curl".to_string(),
-            ]
+            &vec![(
+                "RUN apt-get update && apt-get install -y git curl && rm -rf /var/lib/apt/lists/*"
+                    .to_string()
+            )]
         );
     }
 

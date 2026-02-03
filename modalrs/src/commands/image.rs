@@ -8,7 +8,7 @@ use modal_rs::agent_images::{
     AgentImageKind, BaseImageOptions, DEFAULT_IMAGE_BUILDER_APP, build_base_image,
     build_claude_code_image, build_codex_image, build_gemini_image, build_opencode_image,
     ensure_image_builder_app, get_base_image, get_claude_code_image, get_codex_image,
-    get_gemini_image, get_opencode_image, set_image_id,
+    get_gemini_image, get_opencode_image, set_agent_image_id,
 };
 use modal_rs::{AppOptions, ImageDockerfileCommandsOptions, ModalClient};
 
@@ -233,7 +233,7 @@ async fn agent_set(env: Option<String>, name: String, image_id: String) -> Resul
     let kind = AgentImageKind::from_str(&name)?;
     let mut client = ModalClient::connect().await?;
     let environment = env_name(&mut client, env).await?;
-    set_image_id(&mut client, &environment, kind.key(), &image_id).await?;
+    set_agent_image_id(&mut client, &environment, kind, &image_id).await?;
     println!("{}", image_id);
     Ok(())
 }
