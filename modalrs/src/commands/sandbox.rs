@@ -80,7 +80,10 @@ pub enum SandboxCommands {
         timeout: u32,
         #[arg(long, help = "Idle timeout in seconds")]
         idle_timeout: Option<u32>,
-        #[arg(long, help = "Upload current directory to volume")]
+        #[arg(
+            long,
+            help = "Upload current directory to volume (skips .git and target)"
+        )]
         upload_cwd: bool,
         #[arg(
             long,
@@ -536,7 +539,7 @@ async fn create(params: CreateParams) -> Result<()> {
         if let Some((volume, vol_name)) = upload_volume {
             let cwd = std::env::current_dir().context("resolve current working directory")?;
             let options = UploadCollectOptions::default()
-                .with_exclude_names(SANDBOX_UPLOAD_EXCLUDES)
+                .with_exclude_names(SANDBOX_UPLOAD_EXCLUDES.iter().copied())
                 .allow_empty(true);
             let files = collect_upload_files_with_options(&cwd, "", options).await?;
             if files.is_empty() {

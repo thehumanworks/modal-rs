@@ -83,6 +83,7 @@ and adding follow-up tasks when necessary.
 
 - Modal Rust CLI task list: `modalrs/TASKS.md`
 - Volume browser paths should use `Path/PathBuf` with `path_slash` normalization before API calls (Modal volume paths are POSIX-style).
+- Volume upload remote bases may be absolute; normalize separators and trim trailing slashes without stripping a leading `/`.
 - modalrs `secret create` currently uses `modal_rs::SecretService::from_map`, which creates an *ephemeral* secret; named secret creation still needs SDK support.
 - modalrs `secret update`/`upsert` uses `SecretService::upsert` to overwrite or create named secrets.
 - modalrs `image build` parses a local Dockerfile (single `FROM`) or uses `--from` plus `--command` to build via `Image::dockerfile_commands`.

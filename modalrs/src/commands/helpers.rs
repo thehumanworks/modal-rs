@@ -46,19 +46,10 @@ fn confirm_with_io<R: BufRead, W: Write>(
     bail!("Confirmation required");
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct UploadCollectOptions {
     pub allow_empty: bool,
     pub exclude_names: Vec<String>,
-}
-
-impl Default for UploadCollectOptions {
-    fn default() -> Self {
-        Self {
-            allow_empty: false,
-            exclude_names: Vec::new(),
-        }
-    }
 }
 
 impl UploadCollectOptions {
@@ -109,7 +100,12 @@ pub async fn collect_upload_files_with_options(
             if exclude_names.is_empty() {
                 return true;
             }
-            !exclude_names.contains(entry.file_name())
+            if exclude_names.contains(entry.file_name())
+                && entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false)
+            {
+                return false;
+            }
+            true
         })
         .build();
 
@@ -126,6 +122,8 @@ pub async fn collect_upload_files_with_options(
         let rel = rel.to_slash_lossy();
         let remote = if base_remote.is_empty() {
             rel.to_string()
+        } else if base_remote == "/" {
+            format!("/{}", rel)
         } else {
             format!("{}/{}", base_remote, rel)
         };
@@ -159,11 +157,22 @@ pub async fn collect_upload_files_with_options(
 }
 
 fn normalize_remote_base(base_remote: &str) -> String {
-    base_remote
-        .trim()
-        .replace('\\', "/")
-        .trim_matches('/')
-        .to_string()
+    let cleaned = base_remote.trim().replace('\\', "/");
+    if cleaned.is_empty() {
+        return String::new();
+    }
+    if !cleaned.is_empty() && cleaned.chars().all(|ch| ch == '/') {
+        return "/".to_string();
+    }
+    let trimmed = cleaned.trim_end_matches('/');
+    if trimmed.starts_with('/') {
+        let collapsed = trimmed.trim_start_matches('/');
+        if collapsed.is_empty() {
+            return "/".to_string();
+        }
+        return format!("/{}", collapsed);
+    }
+    trimmed.to_string()
 }
 
 #[cfg(test)]
@@ -275,6 +284,7 @@ mod tests {
         let root = create_temp_dir("collect-upload-files-excludes");
         write_file(&root.join(".git/HEAD"), "ref: refs/heads/main\n");
         write_file(&root.join("target/ignored.txt"), "ignored");
+        write_file(&root.join("subdir/target"), "not ignored");
         write_file(&root.join("keep.txt"), "keep");
 
         let options = UploadCollectOptions::default().with_exclude_names([".git", "target"]);
@@ -288,8 +298,36 @@ mod tests {
         paths.sort();
 
         assert!(paths.contains(&"keep.txt".to_string()));
+        assert!(paths.contains(&"subdir/target".to_string()));
         assert!(!paths.contains(&".git/HEAD".to_string()));
         assert!(!paths.contains(&"target/ignored.txt".to_string()));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn collect_upload_files_preserves_leading_slash_base() {
+        let root = create_temp_dir("collect-upload-files-remote-base");
+        write_file(&root.join("file.txt"), "data");
+
+        let options = UploadCollectOptions::default();
+        let files = collect_upload_files_with_options(&root, "/workdir/", options.clone())
+            .await
+            .expect("files");
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path.replace('\\', "/"), "/workdir/file.txt");
+
+        let files = collect_upload_files_with_options(&root, "/", options.clone())
+            .await
+            .expect("files");
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path.replace('\\', "/"), "/file.txt");
+
+        let files = collect_upload_files_with_options(&root, r"\\workdir\\", options)
+            .await
+            .expect("files");
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path.replace('\\', "/"), "/workdir/file.txt");
 
         let _ = std::fs::remove_dir_all(&root);
     }
