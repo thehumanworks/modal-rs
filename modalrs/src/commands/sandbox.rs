@@ -6,8 +6,11 @@ use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
 use futures_util::stream::{self, StreamExt};
 use ignore::WalkBuilder;
+use modal_rs::agent_images::{
+    AgentImageKind, DEFAULT_IMAGE_BUILDER_APP, ensure_image_builder_app, resolve_agent_image,
+};
 use modal_rs::{
-    AppOptions, ModalClient, SandboxExecOptions, SandboxFilesystem, SandboxListOptions,
+    AppOptions, Image, ModalClient, SandboxExecOptions, SandboxFilesystem, SandboxListOptions,
     SandboxLogFileDescriptor, SandboxLogsOptions, SandboxOptions, SandboxSshOptions,
     SandboxVolumeMount, SecretFromNameOptions, SystemErrorCode, VolumeFromNameOptions,
     VolumeFsVersion, VolumeUploadOptions,
@@ -64,7 +67,10 @@ pub enum SandboxCommands {
         pub_key_source: Vec<String>,
         #[arg(long, help = "App name", default_value = "modalrs")]
         app: String,
-        #[arg(long, help = "Image ID")]
+        #[arg(
+            long,
+            help = "Image ID or agent alias (base, codex, claude_code, gemini, opencode)"
+        )]
         image: Option<String>,
         #[arg(
             long,
@@ -432,8 +438,12 @@ async fn create(params: CreateParams) -> Result<()> {
         .from_name(&app_name, &environment, AppOptions::create_if_missing())
         .await?;
 
-    let image_id_str = image_id.as_deref().unwrap_or(DEFAULT_IMAGE_ID);
-    let image = client.image().from_id(image_id_str).await?;
+    let image = resolve_sandbox_image(
+        &mut client,
+        &environment,
+        image_id.as_deref().unwrap_or(DEFAULT_IMAGE_ID),
+    )
+    .await?;
 
     let mut sandbox_options = SandboxOptions::default()
         .with_workdir(&workdir)
@@ -603,6 +613,21 @@ async fn create(params: CreateParams) -> Result<()> {
         }
     }
     Ok(())
+}
+
+async fn resolve_sandbox_image(
+    client: &mut ModalClient,
+    environment: &str,
+    image_arg: &str,
+) -> Result<Image> {
+    if let Some(kind) = AgentImageKind::parse(image_arg) {
+        let app = ensure_image_builder_app(client, environment, DEFAULT_IMAGE_BUILDER_APP).await?;
+        let image = resolve_agent_image(client, environment, &app, kind, true).await?;
+        return Ok(image);
+    }
+
+    let image = client.image().from_id(image_arg).await?;
+    Ok(image)
 }
 
 async fn id(env: Option<String>, sandbox_name: String, app: String) -> Result<()> {

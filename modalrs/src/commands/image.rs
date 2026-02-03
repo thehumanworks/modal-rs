@@ -1,7 +1,15 @@
 use std::path::PathBuf;
 
+use std::str::FromStr;
+
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
+use modal_rs::agent_images::{
+    AgentImageKind, BaseImageOptions, DEFAULT_IMAGE_BUILDER_APP, build_base_image,
+    build_claude_code_image, build_codex_image, build_gemini_image, build_opencode_image,
+    ensure_image_builder_app, get_base_image, get_claude_code_image, get_codex_image,
+    get_gemini_image, get_opencode_image, set_image_id,
+};
 use modal_rs::{AppOptions, ImageDockerfileCommandsOptions, ModalClient};
 
 use crate::commands::env_name;
@@ -27,6 +35,36 @@ pub enum ImageCommands {
         #[arg(long, help = "Dockerfile command")]
         command: Vec<String>,
     },
+    /// Build or manage agent images
+    Agent {
+        #[command(subcommand)]
+        command: AgentCommands,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum AgentCommands {
+    /// Build an agent image and store its ID
+    Build {
+        #[arg(help = "Agent image name (base, codex, claude_code, gemini, opencode)")]
+        name: String,
+        #[arg(long, help = "App name", default_value = DEFAULT_IMAGE_BUILDER_APP)]
+        app: String,
+    },
+    /// Get an agent image ID (builds if missing)
+    Get {
+        #[arg(help = "Agent image name (base, codex, claude_code, gemini, opencode)")]
+        name: String,
+        #[arg(long, help = "App name", default_value = DEFAULT_IMAGE_BUILDER_APP)]
+        app: String,
+    },
+    /// Set the stored image ID for an agent image
+    Set {
+        #[arg(help = "Agent image name (base, codex, claude_code, gemini, opencode)")]
+        name: String,
+        #[arg(help = "Image ID to store")]
+        image_id: String,
+    },
 }
 
 pub async fn run(args: ImageArgs, env: Option<String>) -> Result<()> {
@@ -38,6 +76,7 @@ pub async fn run(args: ImageArgs, env: Option<String>) -> Result<()> {
             app,
             command,
         } => build(env, dockerfile, context, from, app, command).await,
+        ImageCommands::Agent { command } => agent(env, command).await,
     }
 }
 
@@ -136,4 +175,65 @@ fn parse_dockerfile(contents: &str) -> Result<(String, Vec<String>)> {
     let base_tag =
         base_tag.ok_or_else(|| anyhow::anyhow!("Dockerfile is missing a FROM instruction."))?;
     Ok((base_tag, commands))
+}
+
+async fn agent(env: Option<String>, command: AgentCommands) -> Result<()> {
+    match command {
+        AgentCommands::Build { name, app } => agent_build(env, name, app).await,
+        AgentCommands::Get { name, app } => agent_get(env, name, app).await,
+        AgentCommands::Set { name, image_id } => agent_set(env, name, image_id).await,
+    }
+}
+
+async fn agent_build(env: Option<String>, name: String, app_name: String) -> Result<()> {
+    let kind = AgentImageKind::from_str(&name)?;
+    let mut client = ModalClient::connect().await?;
+    let environment = env_name(&mut client, env).await?;
+    let app = ensure_image_builder_app(&mut client, &environment, &app_name).await?;
+
+    let image = match kind {
+        AgentImageKind::Base => {
+            build_base_image(&mut client, &environment, &app, BaseImageOptions::default()).await?
+        }
+        AgentImageKind::Codex => build_codex_image(&mut client, &environment, &app).await?,
+        AgentImageKind::ClaudeCode => {
+            build_claude_code_image(&mut client, &environment, &app).await?
+        }
+        AgentImageKind::Gemini => build_gemini_image(&mut client, &environment, &app).await?,
+        AgentImageKind::Opencode => build_opencode_image(&mut client, &environment, &app).await?,
+    };
+
+    println!("{}", image.id()?);
+    Ok(())
+}
+
+async fn agent_get(env: Option<String>, name: String, app_name: String) -> Result<()> {
+    let kind = AgentImageKind::from_str(&name)?;
+    let mut client = ModalClient::connect().await?;
+    let environment = env_name(&mut client, env).await?;
+    let app = ensure_image_builder_app(&mut client, &environment, &app_name).await?;
+
+    let image = match kind {
+        AgentImageKind::Base => get_base_image(&mut client, &environment, &app, true).await?,
+        AgentImageKind::Codex => get_codex_image(&mut client, &environment, &app, true).await?,
+        AgentImageKind::ClaudeCode => {
+            get_claude_code_image(&mut client, &environment, &app, true).await?
+        }
+        AgentImageKind::Gemini => get_gemini_image(&mut client, &environment, &app, true).await?,
+        AgentImageKind::Opencode => {
+            get_opencode_image(&mut client, &environment, &app, true).await?
+        }
+    };
+
+    println!("{}", image.id()?);
+    Ok(())
+}
+
+async fn agent_set(env: Option<String>, name: String, image_id: String) -> Result<()> {
+    let kind = AgentImageKind::from_str(&name)?;
+    let mut client = ModalClient::connect().await?;
+    let environment = env_name(&mut client, env).await?;
+    set_image_id(&mut client, &environment, kind.key(), &image_id).await?;
+    println!("{}", image_id);
+    Ok(())
 }

@@ -10,9 +10,9 @@ mod tests {
     use crate::cli::{Cli, Commands};
     use crate::commands::sandbox::default_put_concurrency;
     use crate::commands::{
-        config::ConfigCommands, dict::DictCommands, image::ImageCommands, profile::ProfileCommands,
-        queue::QueueCommands, sandbox::SandboxCommands, secret::SecretCommands, shell::ShellArgs,
-        volume::VolumeCommands,
+        config::ConfigCommands, dict::DictCommands, image::AgentCommands, image::ImageCommands,
+        profile::ProfileCommands, queue::QueueCommands, sandbox::SandboxCommands,
+        secret::SecretCommands, shell::ShellArgs, volume::VolumeCommands,
     };
 
     // ===== CLI Parsing Tests =====
@@ -1426,6 +1426,61 @@ mod tests {
                     assert_eq!(app, "my-app");
                     assert_eq!(command, vec!["RUN echo hello"]);
                 }
+                ImageCommands::Agent { .. } => panic!("expected ImageCommands::Build"),
+            },
+            _ => panic!("expected Commands::Image"),
+        }
+    }
+
+    #[test]
+    fn parse_image_agent_build() {
+        let cli = Cli::parse_from(["modalrs", "image", "agent", "build", "codex"]);
+        match cli.command {
+            Commands::Image(args) => match args.command {
+                ImageCommands::Agent { command } => match command {
+                    AgentCommands::Build { name, app } => {
+                        assert_eq!(name, "codex");
+                        assert_eq!(app, "image-builder");
+                    }
+                    _ => panic!("expected AgentCommands::Build"),
+                },
+                _ => panic!("expected ImageCommands::Agent"),
+            },
+            _ => panic!("expected Commands::Image"),
+        }
+    }
+
+    #[test]
+    fn parse_image_agent_get() {
+        let cli = Cli::parse_from(["modalrs", "image", "agent", "get", "gemini", "--app", "app"]);
+        match cli.command {
+            Commands::Image(args) => match args.command {
+                ImageCommands::Agent { command } => match command {
+                    AgentCommands::Get { name, app } => {
+                        assert_eq!(name, "gemini");
+                        assert_eq!(app, "app");
+                    }
+                    _ => panic!("expected AgentCommands::Get"),
+                },
+                _ => panic!("expected ImageCommands::Agent"),
+            },
+            _ => panic!("expected Commands::Image"),
+        }
+    }
+
+    #[test]
+    fn parse_image_agent_set() {
+        let cli = Cli::parse_from(["modalrs", "image", "agent", "set", "opencode", "im-123"]);
+        match cli.command {
+            Commands::Image(args) => match args.command {
+                ImageCommands::Agent { command } => match command {
+                    AgentCommands::Set { name, image_id } => {
+                        assert_eq!(name, "opencode");
+                        assert_eq!(image_id, "im-123");
+                    }
+                    _ => panic!("expected AgentCommands::Set"),
+                },
+                _ => panic!("expected ImageCommands::Agent"),
             },
             _ => panic!("expected Commands::Image"),
         }

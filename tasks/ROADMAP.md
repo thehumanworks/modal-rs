@@ -189,6 +189,10 @@ Implemented already (not exhaustive):
 - [ ] IMG-007 Image build-function parity. Files: `crates/modal-rs/src/image.rs`. DoD:
   - Add `run_function`-style image build steps.
 
+- [x] IMG-008 Agent image helpers + alias resolution. Files: `crates/modal-rs/src/agent_images.rs`, `modalrs/src/commands/image.rs`, `modalrs/src/commands/sandbox.rs`. DoD:
+  - Build/get/set agent images with stored IDs in `image-config` dict.
+  - Allow `modalrs sandbox create --image <alias>` for agent images (auto-build if missing).
+
 ### Secrets
 
 - [x] SEC-001 Secret from name/map/delete + env merge. Files: `crates/modal-rs/src/secret.rs`. DoD: supports ephemeral secret creation and sandbox merge. [ref: R-JS-EXPORTS], [ref: R-GO-OVERVIEW]

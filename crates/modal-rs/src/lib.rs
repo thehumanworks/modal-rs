@@ -61,6 +61,7 @@ pub(crate) use modal::client as api;
 #[allow(unused_imports)]
 pub(crate) use modal::task_command_router;
 
+pub mod agent_images;
 pub mod app;
 pub mod client;
 pub mod config;
@@ -76,6 +77,7 @@ pub(crate) mod utils;
 pub mod volume;
 
 // Key public types
+pub use agent_images::{AgentImageBuilder, AgentImageKind, BaseImageOptions};
 pub use api::{SeekWhence, SystemErrorCode, VolumeFsVersion};
 pub use app::{App, AppCreateOptions, AppCreateResult, AppService};
 pub use client::{AppOptions, ModalClient};

@@ -79,6 +79,18 @@ image_id=$(modalrs image build --context .)
 # Build an image without a Dockerfile
 image_id=$(modalrs image build --from ubuntu:22.04 --command "RUN apt-get update")
 
+# Build an agent image (stored in Modal Dict `image-config`)
+agent_image_id=$(modalrs image agent build codex)
+
+# Get the latest agent image ID (builds if missing)
+agent_image_id=$(modalrs image agent get codex)
+
+# Manually set the stored agent image ID
+modalrs image agent set codex im-xxx
+
+# Use an agent alias when creating a sandbox
+sb_id=$(modalrs sandbox create my-sandbox --image codex)
+
 # Update (upsert) a named secret
 modalrs secret update my-secret KEY=value --from-dotenv .env
 
