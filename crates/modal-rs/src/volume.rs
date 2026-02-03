@@ -835,7 +835,7 @@ impl<'a> VolumeService<'a> {
         }
 
         let mut plans = Vec::with_capacity(files.len());
-        for file in &files {
+        for file in files {
             plans.push(split_into_blocks(file)?);
         }
 
@@ -1211,19 +1211,20 @@ async fn download_url(client: reqwest::Client, url: String) -> Result<Vec<u8>> {
     Ok(body.to_vec())
 }
 
-fn split_into_blocks(file: &VolumeUploadFile) -> Result<UploadFilePlan> {
+fn split_into_blocks(file: VolumeUploadFile) -> Result<UploadFilePlan> {
     if file.path.is_empty() {
         return Err(Error::Invalid(
             "upload file path cannot be empty".to_string(),
         ));
     }
 
+    let VolumeUploadFile { path, data, mode } = file;
     let mut blocks = Vec::new();
     let mut offset = 0usize;
-    while offset < file.data.len() {
-        let end = (offset + VOLUME_BLOCK_SIZE).min(file.data.len());
+    while offset < data.len() {
+        let end = (offset + VOLUME_BLOCK_SIZE).min(data.len());
         let mut hasher = Sha256::new();
-        hasher.update(&file.data[offset..end]);
+        hasher.update(&data[offset..end]);
         let digest = hasher.finalize();
         blocks.push(UploadBlock {
             start: offset,
@@ -1234,11 +1235,11 @@ fn split_into_blocks(file: &VolumeUploadFile) -> Result<UploadFilePlan> {
     }
 
     Ok(UploadFilePlan {
-        path: file.path.clone(),
-        size: file.data.len() as u64,
-        mode: file.mode,
+        path,
+        size: data.len() as u64,
+        mode,
         blocks,
-        data: file.data.clone(),
+        data,
     })
 }
 
@@ -1358,7 +1359,7 @@ mod tests {
     #[test]
     fn split_into_blocks_single_block() {
         let file = VolumeUploadFile::new("test.txt", b"hello".to_vec());
-        let plan = split_into_blocks(&file).expect("plan");
+        let plan = split_into_blocks(file).expect("plan");
         assert_eq!(plan.blocks.len(), 1);
         assert_eq!(plan.blocks[0].start, 0);
         assert_eq!(plan.blocks[0].end, 5);
@@ -1369,7 +1370,7 @@ mod tests {
         let mut data = vec![0u8; VOLUME_BLOCK_SIZE + 1];
         data[VOLUME_BLOCK_SIZE] = 1;
         let file = VolumeUploadFile::new("big.bin", data);
-        let plan = split_into_blocks(&file).expect("plan");
+        let plan = split_into_blocks(file).expect("plan");
         assert_eq!(plan.blocks.len(), 2);
         assert_eq!(plan.blocks[0].start, 0);
         assert_eq!(plan.blocks[0].end, VOLUME_BLOCK_SIZE);
@@ -1380,7 +1381,7 @@ mod tests {
     #[test]
     fn build_request_files_includes_put_response() {
         let file = VolumeUploadFile::new("test.txt", b"hello".to_vec());
-        let plan = split_into_blocks(&file).expect("plan");
+        let plan = split_into_blocks(file).expect("plan");
         let mut responses = HashMap::new();
         let digest = plan.blocks[0].digest;
         responses.insert(digest, b"ok".to_vec());
@@ -1396,7 +1397,7 @@ mod tests {
     #[test]
     fn resolve_missing_block_data_out_of_range() {
         let file = VolumeUploadFile::new("test.txt", b"hello".to_vec());
-        let plan = split_into_blocks(&file).expect("plan");
+        let plan = split_into_blocks(file).expect("plan");
         let missing = MissingBlock {
             file_index: 1,
             block_index: 0,
@@ -1487,7 +1488,7 @@ mod tests {
     #[test]
     fn resolve_missing_block_data_ok() {
         let file = VolumeUploadFile::new("test.txt", b"hello".to_vec());
-        let plan = split_into_blocks(&file).expect("plan");
+        let plan = split_into_blocks(file).expect("plan");
         let missing = MissingBlock {
             file_index: 0,
             block_index: 0,

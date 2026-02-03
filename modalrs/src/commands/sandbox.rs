@@ -16,13 +16,17 @@ use path_slash::PathExt;
 use tokio::io::AsyncReadExt;
 use tokio::time::{Duration, sleep};
 
-use crate::commands::{env_name, helpers::collect_upload_files};
+use crate::commands::{
+    env_name,
+    helpers::{UploadCollectOptions, collect_upload_files_with_options},
+};
 
 pub(crate) fn default_put_concurrency() -> usize {
     std::cmp::max(num_cpus::get(), 32)
 }
 
 const SANDBOX_FS_CHUNK_SIZE: usize = 16 * 1024 * 1024;
+const SANDBOX_UPLOAD_EXCLUDES: &[&str] = &[".git", "target"];
 
 #[derive(Args)]
 pub struct SandboxArgs {
@@ -531,16 +535,23 @@ async fn create(params: CreateParams) -> Result<()> {
     if upload_cwd {
         if let Some((volume, vol_name)) = upload_volume {
             let cwd = std::env::current_dir().context("resolve current working directory")?;
-            let files = collect_upload_files(&cwd, "").await?;
-            client
-                .volumes()
-                .upload(
-                    &volume,
-                    files,
-                    VolumeUploadOptions::overwrite().with_put_concurrency(put_concurrency),
-                )
-                .await?;
-            eprintln!("Uploaded current directory to volume '{}'", vol_name);
+            let options = UploadCollectOptions::default()
+                .with_exclude_names(SANDBOX_UPLOAD_EXCLUDES)
+                .allow_empty(true);
+            let files = collect_upload_files_with_options(&cwd, "", options).await?;
+            if files.is_empty() {
+                eprintln!("Warning: no files found to upload from {}", cwd.display());
+            } else {
+                client
+                    .volumes()
+                    .upload(
+                        &volume,
+                        files,
+                        VolumeUploadOptions::overwrite().with_put_concurrency(put_concurrency),
+                    )
+                    .await?;
+                eprintln!("Uploaded current directory to volume '{}'", vol_name);
+            }
         } else {
             eprintln!(
                 "Warning: --upload-cwd specified but no volume mounted at workdir '{}'. Skipping upload.",

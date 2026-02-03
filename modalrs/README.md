@@ -48,6 +48,9 @@ sb_id=$(modalrs sandbox create)
 # Create a sandbox with multiple volumes
 sb_id=$(modalrs sandbox create my-sandbox --volume my-vol:/workdir --volume data:/mnt/data)
 
+# Create a sandbox and upload the current directory (skips .git and target)
+sb_id=$(modalrs sandbox create my-sandbox --volume my-vol:/workdir --upload-cwd)
+
 # Create a sandbox with secrets
 sb_id=$(modalrs sandbox create my-sandbox --modal-secret my-secret --local-secret API_TOKEN)
 

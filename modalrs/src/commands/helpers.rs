@@ -1,6 +1,9 @@
 use anyhow::{Context, Result, bail};
 use ignore::WalkBuilder;
 use modal_rs::VolumeUploadFile;
+use path_slash::PathExt;
+use std::collections::HashSet;
+use std::ffi::OsString;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::Path;
 
@@ -43,18 +46,74 @@ fn confirm_with_io<R: BufRead, W: Write>(
     bail!("Confirmation required");
 }
 
+#[derive(Debug, Clone)]
+pub struct UploadCollectOptions {
+    pub allow_empty: bool,
+    pub exclude_names: Vec<String>,
+}
+
+impl Default for UploadCollectOptions {
+    fn default() -> Self {
+        Self {
+            allow_empty: false,
+            exclude_names: Vec::new(),
+        }
+    }
+}
+
+impl UploadCollectOptions {
+    pub fn allow_empty(mut self, allow_empty: bool) -> Self {
+        self.allow_empty = allow_empty;
+        self
+    }
+
+    pub fn with_exclude_names<I, S>(mut self, names: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.exclude_names.extend(names.into_iter().map(Into::into));
+        self
+    }
+}
+
 pub async fn collect_upload_files(root: &Path, base_remote: &str) -> Result<Vec<VolumeUploadFile>> {
-    let walker = WalkBuilder::new(root)
+    collect_upload_files_with_options(root, base_remote, UploadCollectOptions::default()).await
+}
+
+pub async fn collect_upload_files_with_options(
+    root: &Path,
+    base_remote: &str,
+    options: UploadCollectOptions,
+) -> Result<Vec<VolumeUploadFile>> {
+    let base_remote = normalize_remote_base(base_remote);
+    let root = root.to_path_buf();
+    let root_for_filter = root.clone();
+    let exclude_names: HashSet<OsString> = options
+        .exclude_names
+        .into_iter()
+        .map(OsString::from)
+        .collect();
+
+    let walker = WalkBuilder::new(&root)
         .hidden(false)
         .git_ignore(true)
         .git_global(true)
         .git_exclude(true)
         .ignore(false)
         .parents(true)
+        .filter_entry(move |entry| {
+            if entry.path() == root_for_filter {
+                return true;
+            }
+            if exclude_names.is_empty() {
+                return true;
+            }
+            !exclude_names.contains(entry.file_name())
+        })
         .build();
 
-    let mut paths = Vec::new();
-
+    let mut files = Vec::new();
     for result in walker {
         let entry = result.context("walk directory")?;
         if entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false) {
@@ -62,38 +121,57 @@ pub async fn collect_upload_files(root: &Path, base_remote: &str) -> Result<Vec<
         }
         let path = entry.into_path();
         let rel = path
-            .strip_prefix(root)
+            .strip_prefix(&root)
             .with_context(|| format!("path {} is not under {}", path.display(), root.display()))?;
+        let rel = rel.to_slash_lossy();
         let remote = if base_remote.is_empty() {
-            rel.to_string_lossy().to_string()
+            rel.to_string()
         } else {
-            format!(
-                "{}/{}",
-                base_remote.trim_end_matches('/'),
-                rel.to_string_lossy()
-            )
+            format!("{}/{}", base_remote, rel)
         };
-        paths.push((path, remote));
-    }
-
-    if paths.is_empty() {
-        bail!("No files found to upload in {}", root.display());
-    }
-
-    let mut files = Vec::new();
-    for (path, remote) in paths {
         let data = tokio::fs::read(&path)
             .await
             .with_context(|| format!("read file {}", path.display()))?;
-        files.push(VolumeUploadFile::new(remote, data));
+
+        let mut upload = VolumeUploadFile::new(remote, data);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = tokio::fs::metadata(&path)
+                .await
+                .with_context(|| format!("read metadata {}", path.display()))?
+                .permissions()
+                .mode();
+            upload = upload.with_mode(mode);
+        }
+
+        files.push(upload);
+    }
+
+    if files.is_empty() {
+        if options.allow_empty {
+            return Ok(files);
+        }
+        bail!("No files found to upload in {}", root.display());
     }
 
     Ok(files)
 }
 
+fn normalize_remote_base(base_remote: &str) -> String {
+    base_remote
+        .trim()
+        .replace('\\', "/")
+        .trim_matches('/')
+        .to_string()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{collect_upload_files, confirm_with_io};
+    use super::{
+        UploadCollectOptions, collect_upload_files, collect_upload_files_with_options,
+        confirm_with_io,
+    };
     use std::io::Cursor;
     use std::path::{Path, PathBuf};
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -189,6 +267,46 @@ mod tests {
         assert!(!paths.contains(&"data.bin".to_string()));
         assert!(!paths.contains(&"ignored.log".to_string()));
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn collect_upload_files_with_excludes_skips_named_dirs() {
+        let root = create_temp_dir("collect-upload-files-excludes");
+        write_file(&root.join(".git/HEAD"), "ref: refs/heads/main\n");
+        write_file(&root.join("target/ignored.txt"), "ignored");
+        write_file(&root.join("keep.txt"), "keep");
+
+        let options = UploadCollectOptions::default().with_exclude_names([".git", "target"]);
+        let files = collect_upload_files_with_options(&root, "", options)
+            .await
+            .expect("files");
+        let mut paths: Vec<String> = files
+            .iter()
+            .map(|file| file.path.replace('\\', "/"))
+            .collect();
+        paths.sort();
+
+        assert!(paths.contains(&"keep.txt".to_string()));
+        assert!(!paths.contains(&".git/HEAD".to_string()));
+        assert!(!paths.contains(&"target/ignored.txt".to_string()));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn collect_upload_files_allow_empty_returns_empty() {
+        let root = create_temp_dir("collect-upload-files-empty");
+        write_file(&root.join("target/ignored.txt"), "ignored");
+
+        let options = UploadCollectOptions::default()
+            .with_exclude_names(["target"])
+            .allow_empty(true);
+        let files = collect_upload_files_with_options(&root, "", options)
+            .await
+            .expect("files");
+
+        assert!(files.is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 }
