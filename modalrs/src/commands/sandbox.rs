@@ -29,7 +29,7 @@ pub(crate) fn default_put_concurrency() -> usize {
 }
 
 const SANDBOX_FS_CHUNK_SIZE: usize = 16 * 1024 * 1024;
-const SANDBOX_UPLOAD_EXCLUDES: &[&str] = &[".git", "target"];
+const SANDBOX_UPLOAD_EXCLUDES: &[&str] = &["target"];
 
 #[derive(Args)]
 pub struct SandboxArgs {
@@ -88,7 +88,7 @@ pub enum SandboxCommands {
         idle_timeout: Option<u32>,
         #[arg(
             long,
-            help = "Upload current directory to volume (skips .git and target)"
+            help = "Upload current directory to volume (respects .gitignore; skips target)"
         )]
         upload_cwd: bool,
         #[arg(
@@ -1518,7 +1518,29 @@ fn parse_cp_endpoint(raw: &str) -> Result<CpEndpoint> {
 
 #[cfg(test)]
 mod tests {
-    use super::normalize_abs_path;
+    use super::{SANDBOX_UPLOAD_EXCLUDES, normalize_abs_path};
+    use crate::commands::helpers::{UploadCollectOptions, collect_upload_files_with_options};
+    use std::path::{Path, PathBuf};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn create_temp_dir(prefix: &str) -> PathBuf {
+        let mut dir = std::env::temp_dir();
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let pid = std::process::id();
+        dir.push(format!("modalrs-{prefix}-{pid}-{nanos}"));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    fn write_file(path: &Path, contents: &str) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("create parent dir");
+        }
+        std::fs::write(path, contents).expect("write file");
+    }
 
     #[test]
     fn normalize_abs_path_accepts_absolute() {
@@ -1539,5 +1561,34 @@ mod tests {
     #[test]
     fn normalize_abs_path_rejects_traversal_from_root() {
         assert!(normalize_abs_path("/../b").is_err());
+    }
+
+    #[tokio::test]
+    async fn sandbox_upload_excludes_target_but_includes_git_dir() {
+        let root = create_temp_dir("sandbox-upload-cwd");
+        write_file(&root.join(".gitignore"), "ignored.log\n");
+        write_file(&root.join(".git/HEAD"), "ref: refs/heads/main\n");
+        write_file(&root.join("target/ignored.txt"), "ignored");
+        write_file(&root.join("ignored.log"), "ignored");
+        write_file(&root.join("keep.txt"), "keep");
+
+        let options = UploadCollectOptions::default()
+            .with_exclude_names(SANDBOX_UPLOAD_EXCLUDES.iter().copied());
+        let files = collect_upload_files_with_options(&root, "", options)
+            .await
+            .expect("files");
+
+        let mut paths: Vec<String> = files
+            .iter()
+            .map(|file| file.path.replace('\\', "/"))
+            .collect();
+        paths.sort();
+
+        assert!(paths.contains(&".git/HEAD".to_string()));
+        assert!(paths.contains(&"keep.txt".to_string()));
+        assert!(!paths.contains(&"target/ignored.txt".to_string()));
+        assert!(!paths.contains(&"ignored.log".to_string()));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -104,7 +104,7 @@ Extend the Rust CLI (`modalrs`) to provide sandbox management that is not availa
 - `--direction {push,pull}` (default push)
 
 **Behavior**
-- Push: upload CWD (or PATH) to volume, skip default excludes (`.git`, `target`).
+- Push: upload CWD (or PATH) to volume, skip default excludes (`target`) and honor `.gitignore`/global gitignore rules.
 - Pull: download volume to local path (optional future).
 
 ## SDK Dependencies (modal-rs)

@@ -320,6 +320,10 @@ Tests are organized by module:
 4. Handle in `apply_event` and `handle_key`
 5. Add tests for state transitions
 
+## Sandbox Upload Notes
+
+- `sandbox create --upload-cwd` respects `.gitignore`/global gitignore rules but does **not** exclude `.git`; only `target` is skipped by default.
+
 ## Troubleshooting
 
 ### Build Issues
