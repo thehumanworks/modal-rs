@@ -322,7 +322,7 @@ Tests are organized by module:
 
 ## Sandbox Upload Notes
 
-- `sandbox create --upload-cwd` respects `.gitignore`/global gitignore rules but does **not** exclude `.git`; only `target` is skipped by default.
+- `sandbox create --upload-cwd` respects `.gitignore`/global gitignore rules but does **not** exclude `.git`; only `target` is skipped by default. If no volume is mounted at `--workdir`, files are uploaded directly to the sandbox filesystem.
 
 ## Troubleshooting
 
