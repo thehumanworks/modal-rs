@@ -14,7 +14,7 @@ use modal_rs::{
     AppOptions, Image, ModalClient, SandboxExecOptions, SandboxFilesystem, SandboxListOptions,
     SandboxLogFileDescriptor, SandboxLogsOptions, SandboxOptions, SandboxSshOptions,
     SandboxVolumeMount, SecretFromNameOptions, SystemErrorCode, VolumeFromNameOptions,
-    VolumeFsVersion, VolumeUploadOptions,
+    VolumeFsVersion, VolumeUploadFile, VolumeUploadOptions,
 };
 use modal_rs::{OutputLogEntry, output_enabled};
 use path_slash::PathExt;
@@ -100,7 +100,7 @@ pub enum SandboxCommands {
         idle_timeout: Option<u32>,
         #[arg(
             long,
-            help = "Upload current directory to volume (respects .gitignore; skips target)"
+            help = "Upload current directory (respects .gitignore; skips target). If a volume is mounted at --workdir, upload to the volume; otherwise upload to the sandbox filesystem."
         )]
         upload_cwd: bool,
         #[arg(
@@ -565,6 +565,7 @@ async fn create(params: CreateParams) -> Result<()> {
         mounts.push(SandboxVolumeMount::new(volume.id(), mount_path));
     }
 
+    let mut deferred_upload = None;
     if upload_cwd {
         if let Some((volume, vol_name)) = upload_volume {
             let cwd = std::env::current_dir().context("resolve current working directory")?;
@@ -586,10 +587,16 @@ async fn create(params: CreateParams) -> Result<()> {
                 eprintln!("Uploaded current directory to volume '{}'", vol_name);
             }
         } else {
-            eprintln!(
-                "Warning: --upload-cwd specified but no volume mounted at workdir '{}'. Skipping upload.",
-                workdir
-            );
+            let cwd = std::env::current_dir().context("resolve current working directory")?;
+            let options = UploadCollectOptions::default()
+                .with_exclude_names(SANDBOX_UPLOAD_EXCLUDES.iter().copied())
+                .allow_empty(true);
+            let files = collect_upload_files_with_options(&cwd, "", options).await?;
+            if files.is_empty() {
+                eprintln!("Warning: no files found to upload from {}", cwd.display());
+            } else {
+                deferred_upload = Some(files);
+            }
         }
     }
 
@@ -603,6 +610,13 @@ async fn create(params: CreateParams) -> Result<()> {
         .await?;
 
     println!("{}", sandbox.id());
+
+    if let Some(files) = deferred_upload {
+        let mut fs = client.sandboxes().filesystem(&sandbox).await?;
+        let uploaded =
+            upload_volume_files_to_sandbox(&mut fs, files, &workdir, put_concurrency).await?;
+        eprintln!("Uploaded {} files to sandbox at '{}'", uploaded, workdir);
+    }
 
     if ssh {
         let options = apply_ssh_sources(
@@ -1201,6 +1215,80 @@ async fn sandbox_filesystem(
         .map_err(Into::into)
 }
 
+async fn upload_volume_files_to_sandbox(
+    fs: &mut SandboxFilesystem,
+    files: Vec<VolumeUploadFile>,
+    remote_root: &str,
+    concurrency: usize,
+) -> Result<usize> {
+    if files.is_empty() {
+        return Ok(0);
+    }
+
+    let remote_root = normalize_remote_dir(remote_root);
+    ensure_remote_dir(fs, &remote_root).await?;
+
+    let mut dirs = std::collections::HashSet::new();
+    dirs.insert(remote_root.clone());
+    for file in &files {
+        let remote_path = sandbox_upload_path(&remote_root, &file.path);
+        if let Some(parent) = remote_parent(&remote_path) {
+            dirs.insert(parent);
+        }
+    }
+
+    for dir in dirs {
+        ensure_remote_dir(fs, &dir).await?;
+    }
+
+    let fs_template = fs.clone();
+    let concurrency = concurrency.max(1);
+    let file_count = files.len();
+    let results: Vec<Result<()>> = stream::iter(files.into_iter().map(|file| {
+        let remote_path = sandbox_upload_path(&remote_root, &file.path);
+        let mut fs = fs_template.clone();
+        async move { upload_bytes(&mut fs, &remote_path, &file.data).await }
+    }))
+    .buffer_unordered(concurrency)
+    .collect()
+    .await;
+
+    for result in results {
+        result?;
+    }
+
+    Ok(file_count)
+}
+
+async fn upload_bytes(fs: &mut SandboxFilesystem, remote_path: &str, data: &[u8]) -> Result<()> {
+    let mut remote_file = fs
+        .open(remote_path, "w")
+        .await
+        .with_context(|| format!("Failed to open '{}' for writing", remote_path))?;
+
+    for chunk in data.chunks(SANDBOX_FS_CHUNK_SIZE) {
+        remote_file
+            .write(chunk)
+            .await
+            .with_context(|| format!("Failed to write to '{}'", remote_path))?;
+    }
+
+    remote_file
+        .flush()
+        .await
+        .with_context(|| format!("Failed to flush '{}'", remote_path))?;
+    remote_file
+        .close()
+        .await
+        .with_context(|| format!("Failed to close '{}'", remote_path))?;
+    Ok(())
+}
+
+fn sandbox_upload_path(remote_root: &str, local_path: &str) -> String {
+    // Treat absolute local paths as relative to the remote root.
+    join_remote(remote_root, local_path)
+}
+
 async fn upload_directory(
     fs: &mut SandboxFilesystem,
     local_root: &Path,
@@ -1576,7 +1664,7 @@ fn parse_cp_endpoint(raw: &str) -> Result<CpEndpoint> {
 
 #[cfg(test)]
 mod tests {
-    use super::{SANDBOX_UPLOAD_EXCLUDES, normalize_abs_path};
+    use super::{SANDBOX_UPLOAD_EXCLUDES, normalize_abs_path, sandbox_upload_path};
     use crate::commands::helpers::{UploadCollectOptions, collect_upload_files_with_options};
     use std::path::{Path, PathBuf};
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -1619,6 +1707,20 @@ mod tests {
     #[test]
     fn normalize_abs_path_rejects_traversal_from_root() {
         assert!(normalize_abs_path("/../b").is_err());
+    }
+
+    #[test]
+    fn sandbox_upload_path_preserves_remote_root() {
+        assert_eq!(
+            sandbox_upload_path("/workdir", "file.txt"),
+            "/workdir/file.txt"
+        );
+        assert_eq!(
+            sandbox_upload_path("/workdir/", "/file.txt"),
+            "/workdir/file.txt"
+        );
+        assert_eq!(sandbox_upload_path("/", "file.txt"), "/file.txt");
+        assert_eq!(sandbox_upload_path("/", "/file.txt"), "/file.txt");
     }
 
     #[tokio::test]
