@@ -616,10 +616,8 @@ async fn create(params: CreateParams) -> Result<()> {
     }
 
     if output_enabled() {
-        let mut follower =
-            client
-                .sandboxes()
-                .logs_follow(&sandbox, SandboxLogsOptions::default(), true);
+        let mut sandboxes = client.sandboxes();
+        let mut follower = sandboxes.logs_follow(&sandbox, SandboxLogsOptions::default(), true);
         while let Some(batch) = follower.next_batch().await? {
             for entry in batch.entries {
                 let output_entry = OutputLogEntry::from(&entry);

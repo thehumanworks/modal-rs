@@ -2,12 +2,20 @@ from concurrent.futures import wait
 from concurrent.futures.thread import ThreadPoolExecutor
 import os
 import pathlib
-from typing import cast
+import posixpath
+import shutil
 from typing_extensions import Literal
 from . import image as img
 import modal
 
-app = modal.App.lookup("modalpy", create_if_missing=True)
+_app: modal.App | None = None
+
+
+def _get_app() -> modal.App:
+    global _app
+    if _app is None:
+        _app = modal.App.lookup("modalpy", create_if_missing=True)
+    return _app
 
 
 def get_secrets(
@@ -21,7 +29,8 @@ def get_secrets(
         and local_secret_keys is not None
         and len(local_secret_keys) > 0
     ):
-        return secrets.extend([modal.Secret.from_local_environ(local_secret_keys)])
+        secrets.append(modal.Secret.from_local_environ(local_secret_keys))
+        return secrets
 
     if modal_secret_names is not None and len(modal_secret_names) > 0:
         secrets.extend([modal.Secret.from_name(name) for name in modal_secret_names])
@@ -117,7 +126,7 @@ def create(
     with modal.enable_output():
         image = img.__dict__[f"get_{agent}_image"]()
         sb = modal.Sandbox.create(
-            app=app,
+            app=_get_app(),
             image=image,
             secrets=get_secrets(
                 agent=agent,
@@ -128,7 +137,9 @@ def create(
             idle_timeout=3600,
             env={"IS_SANDBOX": "1", "HOME": "/root"},
         )
-        with ThreadPoolExecutor(max_workers=max(os.cpu_count() - 1, 1)) as executor:
+        with ThreadPoolExecutor(
+            max_workers=max((os.cpu_count() or 1) - 1, 1)
+        ) as executor:
             futures = []
             futures.append(executor.submit(copy_auth_files_to_sandbox, sb, agent))
             if with_cwd_copy:
@@ -144,65 +155,120 @@ def create(
         return sb
 
 
-def terminate(sandbox_id: str):
+def from_id(sandbox_id: str):
     with modal.enable_output():
         sb = modal.Sandbox.from_id(sandbox_id=sandbox_id)
-        sb.terminate()
+        return sb
+
+
+def terminate_all(dry_run: bool = False):
+    with modal.enable_output():
+        sandboxes = list(modal.Sandbox.list(app_id=_get_app().app_id))
+        if dry_run:
+            print(f"[INFO] Would terminate {len(sandboxes)} sandboxes:")
+            for sb in sandboxes:
+                print(f"  - {sb.object_id}")
+            return {
+                "sandboxes": list(map(lambda sb: sb.object_id, sandboxes)),
+                "status": "up",
+                "mode": "dry_run",
+            }
+
+        for sb in sandboxes:
+            print(f"[INFO] Terminating sandbox {sb.object_id}...")
+            sb.terminate()
+        return {
+            "sandboxes": list(map(lambda sb: sb.object_id, sandboxes)),
+            "status": "terminated",
+            "mode": "terminate",
+        }
+
+
+def terminate(sandbox_id: str, dry_run: bool = False):
+    with modal.enable_output():
+        try:
+            sb = modal.Sandbox.from_id(sandbox_id=sandbox_id)
+            sb.terminate()
+            return {
+                "sandbox_id": sandbox_id,
+                "status": "terminated",
+                "mode": "terminate",
+            }
+        except Exception as e:
+            return {
+                "sandbox_id": sandbox_id,
+                "status": "error",
+                "mode": "terminate",
+                "error": str(e),
+            }
 
 
 def copy_file_to_sandbox(sb: modal.Sandbox, local_path: str, remote_path: str):
-    sb.mkdir(os.path.dirname(remote_path), parents=True)
-    with sb.open(remote_path, "wb+") as f:
-        f.write(open(local_path, "rb").read())
+    sb.mkdir(posixpath.dirname(remote_path), parents=True)
+    with open(local_path, "rb") as src, sb.open(remote_path, "wb+") as dest:
+        shutil.copyfileobj(src, dest)
 
 
 def copy_directory_to_sandbox(sb: modal.Sandbox, local_path: str, remote_path: str):
-    sb.mkdir(os.path.dirname(remote_path), parents=True)
-    with ThreadPoolExecutor(max_workers=max(os.cpu_count() - 1, 1)) as executor:
-        futures = []
-        for root, dirs, files in os.walk(local_path):
-            for file in files:
-                futures.append(
-                    executor.submit(
-                        copy_file_to_sandbox,
-                        sb,
-                        os.path.join(root, file),
-                        os.path.join(remote_path, file),
-                    )
-                )
-            for dir in dirs:
-                copy_directory_to_sandbox(
-                    sb, os.path.join(root, dir), os.path.join(remote_path, dir)
-                )
-    wait(futures)
+    copy_files_to_sandbox(sb, local_path, remote_path)
 
 
 def copy_files_to_sandbox(sb: modal.Sandbox, local_path: str, remote_path: str):
-    with ThreadPoolExecutor(max_workers=max(os.cpu_count() - 1, 1)) as executor:
+    local_root = pathlib.Path(local_path)
+    with ThreadPoolExecutor(max_workers=max((os.cpu_count() or 1) - 1, 1)) as executor:
         futures = []
-        for file in filter_out_gitignore(local_path):
+        for rel_path in filter_out_gitignore(local_root):
+            local_file = local_root / rel_path
+            remote_file = posixpath.join(remote_path, rel_path.as_posix())
             futures.append(
-                executor.submit(
-                    copy_file_to_sandbox, sb, file, os.path.join(remote_path, file)
-                )
+                executor.submit(copy_file_to_sandbox, sb, str(local_file), remote_file)
             )
         wait(futures)
 
 
-def filter_out_gitignore(local_path: str):
+def filter_out_gitignore(
+    local_path: str | pathlib.Path,
+    *,
+    include_git: bool = True,
+    respect_gitignore: bool = True,
+) -> list[pathlib.Path]:
     import pathspec
 
-    gitignore_path = os.path.join(pathlib.Path.cwd(), ".gitignore")
-    if not os.path.exists(gitignore_path):
-        return cast(list[str], [])
+    root = pathlib.Path(local_path)
+    gitignore_path = root / ".gitignore"
+    spec = None
+    if respect_gitignore and gitignore_path.exists():
+        with gitignore_path.open("r", encoding="utf-8") as handle:
+            spec = pathspec.GitIgnoreSpec.from_lines(handle.readlines())
 
-    spec = pathspec.GitIgnoreSpec.from_lines(open(gitignore_path).readlines())
-    with ThreadPoolExecutor(max_workers=max(os.cpu_count() - 1, 1)) as executor:
-        futures = []
-        for root, dirs, files in os.walk(local_path):
-            for file in files:
-                futures.append(
-                    executor.submit(spec.match_file, os.path.join(root, file))
-                )
-        wait(futures)
-        return [file for file, result in zip(files, futures) if not result.result()]
+    def include_path(rel_path: pathlib.Path) -> bool:
+        rel_posix = rel_path.as_posix()
+        if rel_posix.startswith(".git/"):
+            return include_git
+        if spec is None:
+            return True
+        return not spec.match_file(rel_posix)
+
+    included: list[pathlib.Path] = []
+    for current_root, dirs, files in os.walk(root):
+        current_root_path = pathlib.Path(current_root)
+        rel_dir = current_root_path.relative_to(root)
+        pruned_dirs: list[str] = []
+        for dirname in dirs:
+            rel_path = rel_dir / dirname
+            rel_posix = rel_path.as_posix()
+            if rel_posix == ".git":
+                if include_git:
+                    pruned_dirs.append(dirname)
+                continue
+            if spec is not None and spec.match_file(f"{rel_posix}/"):
+                continue
+            pruned_dirs.append(dirname)
+        dirs[:] = pruned_dirs
+
+        for filename in files:
+            rel_path = rel_dir / filename
+            if include_path(rel_path):
+                included.append(rel_path)
+
+    return included

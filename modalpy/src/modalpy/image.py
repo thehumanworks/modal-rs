@@ -189,14 +189,18 @@ def build_base_image(
         return image
 
 
-def build_codex_image() -> modal.Image:
+def build_codex_image(force_build: bool = False) -> modal.Image:
+    if force_build:
+        os.environ["MODAL_FORCE_BUILD"] = "1"
     with modal.enable_output():
         image = ImageBuilder.build_from_base().with_codex().build(modal_app=app)
     config.set_image_id("codex", image.object_id)
     return image
 
 
-def build_claude_code_image() -> modal.Image:
+def build_claude_code_image(force_build: bool = False) -> modal.Image:
+    if force_build:
+        os.environ["MODAL_FORCE_BUILD"] = "1"
     with modal.enable_output():
         image = ImageBuilder.build_from_base().with_claude_code().build(modal_app=app)
     config.set_image_id("claude_code", image.object_id)

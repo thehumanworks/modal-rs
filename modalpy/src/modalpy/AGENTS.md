@@ -28,3 +28,5 @@ Where SANDBOX_ID is being used in the commands above, it should also be possible
 - File sync uses `Sandbox.mkdir`, `Sandbox.open`, and `Sandbox.ls` (ContainerFilesystemExec behind the scenes).
 - `Sandbox.tunnels()` returns a port→Tunnel mapping; use `unencrypted_host/unencrypted_port` for SSH (port 22).
 - Local sandbox name aliases are stored at `~/.modalpy/sandboxes.json` to support `--sandbox-name`.
+- When copying local files to a sandbox, always compute relative POSIX paths from the local root and join them to the remote base path; joining a remote base with an absolute local path drops the remote prefix.
+- Gitignore filtering should be rooted at the local copy base (not `cwd`), include `.git` explicitly, and prune ignored directories during traversal to avoid needless work.
