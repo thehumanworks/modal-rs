@@ -5,9 +5,15 @@ requires-python = ">=3.14"
 dependencies = [
     "fire>=0.7.1",
     "modal>=1.3.2",
+    "pathspec>=0.12.1",
     "python-dotenv>=1.2.1",
     "requests>=2.32.5",
+    "typer>=0.21.0",
 ]
 
 [project.scripts]
 modalpy = "modalpy.image:main"
+agi = "modalpy.app:CLI"
+
+[tool.uv]
+package = true

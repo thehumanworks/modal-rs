@@ -10,6 +10,7 @@
 - `agi codex down --all` - terminates all running sandboxes
 - `agi codex pull {{SANDBOX_ID}} --path [PATH]` - pulls a file or directory from a sandbox to the local filesystem. Defaults to full sandbox recursion otherwise.
 - `agi codex pull --all --path [PATH]` - pulls all files and directories from all running sandboxes to the local filesystem. Defaults to full sandbox recursion otherwise.
+- `agi codex cp {{SANDBOX_ID}} --local-path [LOCAL_PATH] --remote-path [REMOTE_PATH]` - copies a file or directory from the local filesystem to a sandbox. Defaults to full sandbox recursion when copying a directory. Behavior can be disabled via flag --no-recursion.
 - `agi codex tunnel {{SANDBOX_ID}}` - opens a SSH tunnel to a sandbox. Defaults to copying the local SSH pub key id_ed25519.pub to the sandbox. The user can provide additional ssh pub key paths via `--pubkey-path` (repeatable).
 
 Where SANDBOX_ID is being used in the commands above, it should also be possible to use the sandbox name instead (--sandbox-name) as an alternative.
@@ -20,3 +21,10 @@ Where SANDBOX_ID is being used in the commands above, it should also be possible
 - creating a sandbox can be done in parallel
 - multi threading is used to leverage the speed of python 3.14 free threading build
 - sandboxes can be ssh'ed into. On request for a sandbox SSH connection info is printed to stdout.
+
+## Notes (Modal Python SDK)
+- `modal.Sandbox.from_name(app_name, name)` resolves sandboxes by name inside an app.
+- `modal.Sandbox.list(app_id=app.app_id)` yields running sandboxes for bulk operations (`--all`).
+- File sync uses `Sandbox.mkdir`, `Sandbox.open`, and `Sandbox.ls` (ContainerFilesystemExec behind the scenes).
+- `Sandbox.tunnels()` returns a port→Tunnel mapping; use `unencrypted_host/unencrypted_port` for SSH (port 22).
+- Local sandbox name aliases are stored at `~/.modalpy/sandboxes.json` to support `--sandbox-name`.
