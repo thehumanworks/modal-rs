@@ -1,7 +1,7 @@
 import json
 from modal.container_process import ContainerProcess
 import modal
-from modalpy.image import (
+from .image import (
     build_claude_code_image,
     build_codex_image,
     build_cursor_agent_image,

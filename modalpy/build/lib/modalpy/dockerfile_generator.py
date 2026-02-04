@@ -194,25 +194,6 @@ class DockerfileBuilder:
         )
         return self
 
-    def with_ssh(self, ssh_pubkeys: list[str] | None = None) -> Self:
-        if not ssh_pubkeys:
-            return self
-        commands = [
-            "RUN mkdir -p /run/sshd /root/.ssh && \\",
-            "    chmod 700 /root/.ssh",
-        ]
-        for pubkey in ssh_pubkeys:
-            escaped = shlex.quote(pubkey.strip())
-            commands.append(f"RUN echo {escaped} >> /root/.ssh/authorized_keys")
-        commands.append("RUN chmod 600 /root/.ssh/authorized_keys")
-        self._spec.layers.append(
-            DockerfileLayer(
-                comment="Setup SSH",
-                commands=commands,
-            )
-        )
-        return self
-
     def with_entrypoint(self, entrypoint: list[str]) -> Self:
         args_str = ", ".join(f'"{arg}"' for arg in entrypoint)
         self._spec.layers.append(
@@ -249,26 +230,6 @@ def build_base_dockerfile(
         .with_profile_path()
         .with_language_runtimes(languages=languages or DEFAULT_LANGUAGE_RUNTIMES)
         .with_workdir(workdir=workdir or DEFAULT_WORKDIR)
-        .render()
-    )
-
-
-def build_base_with_ssh_dockerfile(
-    ssh_pubkeys: list[str],
-    apt_packages: list[str] | None = None,
-    env: dict[str, str] | None = None,
-    languages: list[str] | None = None,
-    workdir: str | None = None,
-) -> str:
-    """Generate Dockerfile for base image with SSH."""
-    return (
-        DockerfileBuilder()
-        .with_apt_install(packages=apt_packages or DEFAULT_APT_PACKAGES)
-        .with_env(env=env or DEFAULT_ENV)
-        .with_profile_path()
-        .with_language_runtimes(languages=languages or DEFAULT_LANGUAGE_RUNTIMES)
-        .with_workdir(workdir=workdir or DEFAULT_WORKDIR)
-        .with_ssh(ssh_pubkeys=ssh_pubkeys)
         .render()
     )
 
@@ -332,8 +293,6 @@ def build_opencode_dockerfile() -> str:
 if __name__ == "__main__":
     import sys
 
-    import fire
-
     def generate(
         image_type: str = "base",
         output: str | None = None,
@@ -366,4 +325,6 @@ if __name__ == "__main__":
         else:
             print(dockerfile)
 
-    fire.Fire({"generate": generate})
+    from . import fire_utils
+
+    fire_utils.Fire({"generate": generate})

@@ -2,7 +2,6 @@ import os
 import shlex
 from functools import wraps
 from typing import Final, Self
-import requests
 import modal
 
 from . import config
@@ -142,32 +141,35 @@ class ImageBuilder:
         )
         return self
 
+    def with_cursor_agent(self):
+        self.image = self.image.env({"IS_SANDBOX": "1"}).run_commands(
+            "curl https://cursor.com/install -fsS | bash",
+            "ln -s /root/.local/bin/cursor-agent /usr/local/bin/agent",
+            "mkdir -p /root/.cursor-agent",
+        )
+        return self
+
     def with_workdir(self, workdir: str | None = None) -> Self:
         if not workdir:
             return self
         self.image = self.image.workdir(workdir)
         return self
 
-    def with_ssh(self, ssh_pubkeys: list[str] | None = None) -> Self:
-        if not ssh_pubkeys:
-            return self
-        self.image = self.image.run_commands(
-            "mkdir -p /run/sshd /root/.ssh",
-            "chmod 700 /root/.ssh",
-        )
-        for ssh_pubkey in ssh_pubkeys:
-            command = f"echo '{shlex.quote(ssh_pubkey)}' >> /root/.ssh/authorized_keys"
-            self.image = self.image.run_commands(command)
-        self.image = self.image.run_commands("chmod 600 /root/.ssh/authorized_keys")
-        return self
-
     def build(
         self,
         modal_app: modal.App | None = None,
-        entrypoint: str | None = None,
+        entrypoint: list[str] | str | None = None,
     ) -> modal.Image:
         if entrypoint:
-            self.image = self.image.entrypoint(entrypoint)
+            if isinstance(entrypoint, str):
+                entrypoint_args = shlex.split(entrypoint)
+            elif isinstance(entrypoint, list) and all(
+                isinstance(x, str) for x in entrypoint
+            ):
+                entrypoint_args = entrypoint
+            else:
+                raise ValueError("entrypoint must be a string or list of strings")
+            self.image = self.image.entrypoint(entrypoint_args)
         return self.image.build(modal_app or app)
 
 
@@ -195,40 +197,18 @@ def build_base_image(
         return image
 
 
-def build_base_image_with_ssh(
-    ssh_pubkey_paths: list[str],
-) -> modal.Image:
-    with modal.enable_output():
-        ssh_pubkeys = []
-        for p in ssh_pubkey_paths:
-            if p.startswith("https"):
-                ssh_pubkeys.append(requests.get(p).text)
-            elif os.path.exists(p):
-                with open(p, "r") as f:
-                    ssh_pubkeys.append(f.read())
-            else:
-                raise ValueError(f"Invalid SSH pubkey path: {p}")
-
-        if not ssh_pubkeys or len(ssh_pubkeys) == 0:
-            raise ValueError("No SSH pubkeys found")
-
-        image = (
-            ImageBuilder.build_from_base()
-            .with_ssh(ssh_pubkeys=ssh_pubkeys)
-            .build(modal_app=app)
-        )
-    config.set_image_id("base_with_ssh", image.object_id)
-    return image
-
-
-def build_codex_image() -> modal.Image:
+def build_codex_image(force_build: bool = False) -> modal.Image:
+    if force_build:
+        os.environ["MODAL_FORCE_BUILD"] = "1"
     with modal.enable_output():
         image = ImageBuilder.build_from_base().with_codex().build(modal_app=app)
     config.set_image_id("codex", image.object_id)
     return image
 
 
-def build_claude_code_image() -> modal.Image:
+def build_claude_code_image(force_build: bool = False) -> modal.Image:
+    if force_build:
+        os.environ["MODAL_FORCE_BUILD"] = "1"
     with modal.enable_output():
         image = ImageBuilder.build_from_base().with_claude_code().build(modal_app=app)
     config.set_image_id("claude_code", image.object_id)
@@ -246,6 +226,15 @@ def build_opencode_image() -> modal.Image:
     with modal.enable_output():
         image = ImageBuilder.build_from_base().with_opencode().build(modal_app=app)
     config.set_image_id("opencode", image.object_id)
+    return image
+
+
+def build_cursor_agent_image(force_build: bool = False) -> modal.Image:
+    if force_build:
+        os.environ["MODAL_FORCE_BUILD"] = "1"
+    with modal.enable_output():
+        image = ImageBuilder.build_from_base().with_cursor_agent().build(modal_app=app)
+    config.set_image_id("cursor_agent", image.object_id)
     return image
 
 
@@ -279,6 +268,12 @@ def get_gemini_image(use_latest: bool = True):
     return build_gemini_image()
 
 
+def get_cursor_agent_image(use_latest: bool = True):
+    if use_latest and (cursor_agent_image_id := config.get_cursor_agent_image_id()):
+        return modal.Image.from_id(cursor_agent_image_id)
+    return build_cursor_agent_image()
+
+
 def _image_id(fn):
     @wraps(fn)
     def wrapper(*args, **kwargs):
@@ -288,18 +283,16 @@ def _image_id(fn):
 
 
 def main():
-    import fire
-
+    from . import fire_utils
     from .dockerfile_generator import (
         build_base_dockerfile,
-        build_base_with_ssh_dockerfile,
         build_claude_code_dockerfile,
         build_codex_dockerfile,
         build_gemini_dockerfile,
         build_opencode_dockerfile,
     )
 
-    fire.Fire(
+    fire_utils.Fire(
         {
             "get": {
                 "base": _image_id(get_base_image),
@@ -307,6 +300,7 @@ def main():
                 "claude_code": _image_id(get_claude_code_image),
                 "gemini": _image_id(get_gemini_image),
                 "opencode": _image_id(get_opencode_image),
+                "cursor_agent": _image_id(get_cursor_agent_image),
             },
             "build": {
                 "base": _image_id(build_base_image),
@@ -314,6 +308,7 @@ def main():
                 "claude_code": _image_id(build_claude_code_image),
                 "gemini": _image_id(build_gemini_image),
                 "opencode": _image_id(build_opencode_image),
+                "cursor_agent": _image_id(build_cursor_agent_image),
             },
             "set": {
                 "base": config.set_base_image_id,
@@ -321,10 +316,10 @@ def main():
                 "claude_code": config.set_claude_code_image_id,
                 "gemini": config.set_gemini_image_id,
                 "opencode": config.set_opencode_image_id,
+                "cursor_agent": config.set_cursor_agent_image_id,
             },
             "dockerfile": {
                 "base": build_base_dockerfile,
-                "base_with_ssh": build_base_with_ssh_dockerfile,
                 "codex": build_codex_dockerfile,
                 "claude_code": build_claude_code_dockerfile,
                 "gemini": build_gemini_dockerfile,
