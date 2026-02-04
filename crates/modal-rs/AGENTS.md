@@ -90,6 +90,8 @@ impl AppOptions {
 
 - Image builder methods should support extending from existing image IDs (`Image::from_id`) in
   addition to registry tags; when a base image ID is present, it is used for the first layer.
+- When using `RUN bash -lc ...` in Dockerfile commands, prefer single-quoted payloads or exec-form
+  (`RUN ["bash","-lc","..."]`) to prevent `/bin/sh` from expanding `$vars`/`$(...)` before Bash runs.
 
 ### Dicts & Pickle
 
