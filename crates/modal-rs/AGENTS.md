@@ -117,6 +117,22 @@ Go/JS send additional headers on *every* gRPC request and maintain a short-lived
 - Unary retries should inject `x-idempotency-key` and `x-retry-attempt`/`x-retry-delay` and avoid
   retrying streaming RPCs.
 
+### Output/log streaming parity (Python enable_output)
+
+- Python uses `modal.enable_output(show_progress=True, show_timestamps=False)` to flip a global
+  output gate and (when `show_progress` is true) instantiate a Rich-based `OutputManager`.
+- Log/progress streaming is enabled only when an `OutputManager` exists; `--quiet` sets
+  `show_progress=False`, which disables output rendering and disallows interactive mode.
+- App logs are streamed via `AppGetLogs` and image build output uses the same output manager
+  (errors include a hint to call `modal.enable_output()` when disabled).
+- Timestamped log lines are controlled by `show_timestamps`.
+- Python logger config supports `MODAL_LOGLEVEL`, `MODAL_LOG_FORMAT`, `MODAL_LOG_PATTERN`, and
+  `MODAL_LOGS_TIMEOUT` (shutdown drain timeout).
+
+- modal-rs now exposes a global output gate via `output::enable_output` (re-exported at crate root)
+  and `output::write_output` for log streaming; CLI `--verbose` enables it and `sandbox create`
+  streams logs to stdout.
+
 ## Next steps
 
 - Implement the auth token manager + standard request headers (roadmap: CLT-003).

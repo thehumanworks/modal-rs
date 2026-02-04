@@ -12,6 +12,7 @@ use crate::api::{
 use crate::app::App;
 use crate::client::ModalClient;
 use crate::error::{Error, Result};
+use crate::output::{OutputLogEntry, output_enabled, write_output};
 use crate::secret::{Secret, merge_env_into_secrets};
 
 /// Represents a Modal container image.
@@ -394,6 +395,12 @@ impl Image {
                         .into_inner();
 
                     while let Some(item) = stream.message().await? {
+                        if output_enabled() {
+                            for log in &item.task_logs {
+                                let entry = OutputLogEntry::from_task_logs(log);
+                                write_output(&entry)?;
+                            }
+                        }
                         if !item.entry_id.is_empty() {
                             last_entry_id = item.entry_id.clone();
                         }

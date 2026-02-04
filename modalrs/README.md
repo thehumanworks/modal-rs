@@ -42,6 +42,9 @@ modalrs secret delete my-secret --yes
 sb_id=$(modalrs sandbox create my-sandbox)
 modalrs shell "$sb_id"
 
+# Create a sandbox and stream logs to stdout
+sb_id=$(modalrs --verbose sandbox create my-sandbox)
+
 # Create a sandbox without a name
 sb_id=$(modalrs sandbox create)
 
@@ -72,6 +75,9 @@ sb_id=$(modalrs sandbox create my-sandbox --ssh --pub-key-source ~/.ssh/id_ed255
 
 # Tail sandbox logs
 modalrs sandbox logs "$sb_id" --follow
+
+# Build an image with verbose logs
+modalrs --verbose image build --context .
 
 # Build an image from a Dockerfile
 image_id=$(modalrs image build --context .)

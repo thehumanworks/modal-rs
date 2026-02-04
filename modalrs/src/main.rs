@@ -13,6 +13,11 @@ use cli::{Cli, Commands};
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    let _output_guard = if cli.verbose {
+        Some(modal_rs::enable_output())
+    } else {
+        None
+    };
 
     match cli.command {
         Commands::App(args) => commands::app::run(args).await,
