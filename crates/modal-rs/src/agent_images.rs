@@ -63,16 +63,16 @@ const IMAGE_CONFIG_DICT: &str = "image-config";
 const BASE_IMAGE_CACHE_VERSION: &str = "v1";
 
 const RUST_RUNTIME_COMMANDS: &[&str] = &[
-    "bash -lc \"set -euo pipefail; curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y\"",
+    "bash -lc 'set -euo pipefail; curl --proto \"=https\" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y'",
 ];
 const GO_RUNTIME_COMMANDS: &[&str] = &[
-    "bash -lc \"set -euo pipefail; arch=$(uname -m); case $arch in x86_64|amd64) arch=amd64;; aarch64|arm64) arch=arm64;; *) echo 'unsupported architecture' >&2; exit 1;; esac; curl -fsSL https://go.dev/dl/go1.25.6.linux-${arch}.tar.gz | tar -xz -C /usr/local\"",
+    "bash -lc 'set -euo pipefail; arch=$(uname -m); case $arch in x86_64|amd64) arch=amd64;; aarch64|arm64) arch=arm64;; *) echo \"unsupported architecture\" >&2; exit 1;; esac; curl -fsSL https://go.dev/dl/go1.25.6.linux-${arch}.tar.gz | tar -xz -C /usr/local'",
 ];
 const NODE_RUNTIME_COMMANDS: &[&str] = &[
-    "bash -lc \"set -euo pipefail; mkdir -p /etc/apt/keyrings; curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg; echo 'deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_24.x nodistro main' | tee /etc/apt/sources.list.d/nodesource.list; apt-get update; apt-get install -y nodejs; rm -rf /var/lib/apt/lists/*\"",
+    "bash -lc 'set -euo pipefail; mkdir -p /etc/apt/keyrings; curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg; echo \"deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_24.x nodistro main\" | tee /etc/apt/sources.list.d/nodesource.list; apt-get update; apt-get install -y nodejs; rm -rf /var/lib/apt/lists/*'",
 ];
 const BUN_RUNTIME_COMMANDS: &[&str] = &[
-    "bash -lc \"set -euo pipefail; export BUN_INSTALL=/root/.bun; curl -fsSL https://bun.sh/install | bash\"",
+    "bash -lc 'set -euo pipefail; export BUN_INSTALL=/root/.bun; curl -fsSL https://bun.sh/install | bash'",
 ];
 const UV_COMMANDS: &[&str] = &["python -m pip install --no-cache-dir uv"];
 
