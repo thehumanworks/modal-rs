@@ -3,10 +3,13 @@ from concurrent.futures.thread import ThreadPoolExecutor
 import os
 import pathlib
 import posixpath
+import re
+import shlex
 import shutil
 import tarfile
 import tempfile
 from typing_extensions import Literal
+import urllib.request
 from . import image as img
 import modal
 
@@ -124,64 +127,148 @@ def setup_git_identity(sb: modal.Sandbox):
         return False
 
 
+_VALID_ENV_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*[A-Za-z0-9_*?]*$")
+
+
+def _split_csv(value: str | list[str] | tuple[str, ...] | None) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple)):
+        items = value
+    else:
+        items = str(value).split(",")
+    return [item.strip() for item in items if item and str(item).strip()]
+
+
+def _read_pubkey_paths(paths: list[str]) -> list[str]:
+    pubkeys: list[str] = []
+    missing: list[str] = []
+    for path in paths:
+        expanded = os.path.expanduser(path)
+        try:
+            with open(expanded, "r", encoding="utf-8") as handle:
+                pubkeys.append(handle.read())
+        except FileNotFoundError:
+            missing.append(expanded)
+    if missing and not pubkeys:
+        raise FileNotFoundError(
+            f"SSH public key file(s) not found: {', '.join(missing)}"
+        )
+    if missing:
+        print(f"[WARNING] SSH public key file(s) not found: {', '.join(missing)}")
+    return pubkeys
+
+
+def _read_pubkey_urls(urls: list[str]) -> list[str]:
+    pubkeys: list[str] = []
+    for url in urls:
+        with urllib.request.urlopen(url) as response:
+            pubkeys.append(response.read().decode("utf-8"))
+    return pubkeys
+
+
+def _normalize_pubkeys(pubkeys: list[str]) -> list[str]:
+    lines: list[str] = []
+    for chunk in pubkeys:
+        for line in chunk.splitlines():
+            stripped = line.strip()
+            if stripped:
+                lines.append(stripped)
+    seen: set[str] = set()
+    deduped: list[str] = []
+    for line in lines:
+        if line not in seen:
+            deduped.append(line)
+            seen.add(line)
+    return deduped
+
+
+def _filter_env_keys(env_keys: list[str]) -> list[str]:
+    filtered: list[str] = []
+    seen: set[str] = set()
+    for key in env_keys:
+        if not key:
+            continue
+        if not _VALID_ENV_KEY.match(key):
+            continue
+        if key not in seen:
+            filtered.append(key)
+            seen.add(key)
+    return filtered
+
+
 def setup_and_start_ssh_tunnel(
     sandbox_id: str,
     env_keys: str | None = None,
     ssh_pubkey_paths: str | None = None,
     ssh_pubkey_urls: str | None = None,
 ):
-    ssh_pubkey_paths: list[str] | None = (
-        ssh_pubkey_paths.split(",") if ssh_pubkey_paths is not None else None
-    )
-    ssh_pubkey_urls: list[str] | None = (
-        ssh_pubkey_urls.split(",") if ssh_pubkey_urls is not None else None
-    )
-    env_keys: list[str] | None = env_keys.split(",") if env_keys is not None else None
-    if (
-        not modal.is_local()
-        and ssh_pubkey_urls is not None
-        and len(ssh_pubkey_urls) > 0
-    ):
-        import requests
+    ssh_pubkey_paths_list = _split_csv(ssh_pubkey_paths)
+    ssh_pubkey_urls_list = _split_csv(ssh_pubkey_urls)
+    env_keys_list = _split_csv(env_keys)
+    if not ssh_pubkey_paths_list and not ssh_pubkey_urls_list:
+        ssh_pubkey_paths_list = [os.path.expanduser("~/.ssh/id_ed25519.pub")]
 
-        pubkeys = [requests.get(url).text for url in ssh_pubkey_urls]
-    elif ssh_pubkey_paths is not None and len(ssh_pubkey_paths) > 0:
-        print(f"[INFO] Reading SSH public keys from paths: {ssh_pubkey_paths}")
-        pubkeys = [open(path, "r").read() for path in ssh_pubkey_paths]
-    else:
-        raise ValueError("No SSH public key sources provided")
+    pubkey_sources: list[str] = []
+    if ssh_pubkey_paths_list:
+        print(f"[INFO] Reading SSH public keys from paths: {ssh_pubkey_paths_list}")
+        pubkey_sources.extend(_read_pubkey_paths(ssh_pubkey_paths_list))
+    if ssh_pubkey_urls_list:
+        print(f"[INFO] Reading SSH public keys from URLs: {ssh_pubkey_urls_list}")
+        pubkey_sources.extend(_read_pubkey_urls(ssh_pubkey_urls_list))
+
+    pubkeys = _normalize_pubkeys(pubkey_sources)
+    if not pubkeys:
+        raise ValueError(
+            "No SSH public keys found. Provide --ssh-pubkey-paths or --ssh-pubkey-urls."
+        )
 
     sb = modal.Sandbox.from_id(sandbox_id=sandbox_id)
     sb.exec("mkdir", "-p", "/root/.ssh").wait()
     with sb.open("/root/.ssh/authorized_keys", "w+") as f:
-        f.write("\n".join(pubkeys))
-    sb.exec("chmod", "600", "/root/.ssh/authorized_keys").wait()
+        f.write("\n".join(pubkeys) + "\n")
     sb.exec("chmod", "700", "/root/.ssh").wait()
+    sb.exec("chmod", "600", "/root/.ssh/authorized_keys").wait()
+    sb.exec("mkdir", "-p", "/run/sshd").wait()
+    sb.exec("ssh-keygen", "-A").wait()
     print(f"[INFO] SSH public keys setup complete for sandbox {sb.object_id}")
 
-    sb.exec("/usr/sbin/sshd", "-D", "-e").wait()
+    filtered_env_keys = _filter_env_keys(env_keys_list)
+    sshd_args = ["/usr/sbin/sshd", "-e"]
+    if filtered_env_keys:
+        sshd_args.extend(["-o", f"AcceptEnv={' '.join(filtered_env_keys)}"])
+    sshd_args.extend(
+        [
+            "-o",
+            "PasswordAuthentication=no",
+            "-o",
+            "KbdInteractiveAuthentication=no",
+            "-o",
+            "ChallengeResponseAuthentication=no",
+            "-o",
+            "UsePAM=no",
+        ]
+    )
+    sb.exec(*sshd_args).wait()
     print(f"[INFO] SSH tunnel started for sandbox {sb.object_id}")
 
     if 22 in (tunnels := sb.tunnels()):
         host, port = tunnels[22].unencrypted_host, tunnels[22].unencrypted_port
-        p = sb.exec("printenv")
-        p.wait()
-        sandbox_env_keys = p.stdout.read().split("\n")
-        sandbox_env_keys = list(
-            set(
-                [
-                    key.strip()
-                    for key in env_keys
-                    if key.strip() in sandbox_env_keys and key.strip() != ""
-                ]
-                or []
-            )
-        )
+        if not host or not port:
+            return {
+                "error": f"SSH tunnel for sandbox {sb.object_id} is not unencrypted.",
+                "action": "Ensure that port 22 was exposed as an unencrypted port when creating the sandbox.",
+                "status": "error",
+            }
+        ssh_command_parts = ["ssh", "-o", "StrictHostKeyChecking=accept-new"]
+        for key in filtered_env_keys:
+            ssh_command_parts.extend(["-o", f"SendEnv={key}"])
+        ssh_command_parts.extend([f"root@{host}", "-p", str(port)])
         return {
             "host": host,
             "port": port,
             "user": "root",
-            "ssh_command": f"ssh -o StrictHostKeyChecking=accept-new -o SendEnv={','.join(sandbox_env_keys)} root@{host} -p {port}",
+            "ssh_command": shlex.join(ssh_command_parts),
         }
     else:
         return {

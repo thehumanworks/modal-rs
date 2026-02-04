@@ -27,6 +27,9 @@ Where SANDBOX_ID is being used in the commands above, it should also be possible
 - `modal.Sandbox.list(app_id=app.app_id)` yields running sandboxes for bulk operations (`--all`).
 - File sync uses `Sandbox.mkdir`, `Sandbox.open`, and `Sandbox.ls` (ContainerFilesystemExec behind the scenes).
 - `Sandbox.tunnels()` returns a port→Tunnel mapping; use `unencrypted_host/unencrypted_port` for SSH (port 22).
+- For SSH tunnels, ensure `/run/sshd` exists and run `ssh-keygen -A` before starting `sshd`; starting with `-D` will block `Sandbox.exec`, so use daemon mode (no `-D`) or background it.
+- `SendEnv` uses the local environment; allow it server-side with `AcceptEnv` (via `sshd -o` or config) and emit one `-o SendEnv=KEY` per key (don’t comma-join).
+- When writing `authorized_keys`, expand `~` in pubkey paths, split multi-key files by newline, de-duplicate, and end with a trailing newline.
 - Local sandbox name aliases are stored at `~/.modalpy/sandboxes.json` to support `--sandbox-name`.
 - When copying local files to a sandbox, always compute relative POSIX paths from the local root and join them to the remote base path; joining a remote base with an absolute local path drops the remote prefix.
 - Gitignore filtering should be rooted at the local copy base (not `cwd`), include `.git` explicitly, and prune ignored directories during traversal to avoid needless work.
