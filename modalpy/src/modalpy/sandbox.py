@@ -124,13 +124,95 @@ def setup_git_identity(sb: modal.Sandbox):
         return False
 
 
+def setup_and_start_ssh_tunnel(
+    sandbox_id: str,
+    env_keys: str | None = None,
+    ssh_pubkey_paths: str | None = None,
+    ssh_pubkey_urls: str | None = None,
+):
+    ssh_pubkey_paths: list[str] | None = (
+        ssh_pubkey_paths.split(",") if ssh_pubkey_paths is not None else None
+    )
+    ssh_pubkey_urls: list[str] | None = (
+        ssh_pubkey_urls.split(",") if ssh_pubkey_urls is not None else None
+    )
+    env_keys: list[str] | None = env_keys.split(",") if env_keys is not None else None
+    if (
+        not modal.is_local()
+        and ssh_pubkey_urls is not None
+        and len(ssh_pubkey_urls) > 0
+    ):
+        import requests
+
+        pubkeys = [requests.get(url).text for url in ssh_pubkey_urls]
+    elif ssh_pubkey_paths is not None and len(ssh_pubkey_paths) > 0:
+        print(f"[INFO] Reading SSH public keys from paths: {ssh_pubkey_paths}")
+        pubkeys = [open(path, "r").read() for path in ssh_pubkey_paths]
+    else:
+        raise ValueError("No SSH public key sources provided")
+
+    sb = modal.Sandbox.from_id(sandbox_id=sandbox_id)
+    sb.exec("mkdir", "-p", "/root/.ssh").wait()
+    with sb.open("/root/.ssh/authorized_keys", "w+") as f:
+        f.write("\n".join(pubkeys))
+    sb.exec("chmod", "600", "/root/.ssh/authorized_keys").wait()
+    sb.exec("chmod", "700", "/root/.ssh").wait()
+    print(f"[INFO] SSH public keys setup complete for sandbox {sb.object_id}")
+
+    sb.exec("/usr/sbin/sshd", "-D", "-e").wait()
+    print(f"[INFO] SSH tunnel started for sandbox {sb.object_id}")
+
+    if 22 in (tunnels := sb.tunnels()):
+        host, port = tunnels[22].unencrypted_host, tunnels[22].unencrypted_port
+        p = sb.exec("printenv")
+        p.wait()
+        sandbox_env_keys = p.stdout.read().split("\n")
+        sandbox_env_keys = list(
+            set(
+                [
+                    key.strip()
+                    for key in env_keys
+                    if key.strip() in sandbox_env_keys and key.strip() != ""
+                ]
+                or []
+            )
+        )
+        return {
+            "host": host,
+            "port": port,
+            "user": "root",
+            "ssh_command": f"ssh -o StrictHostKeyChecking=accept-new -o SendEnv={','.join(sandbox_env_keys)} root@{host} -p {port}",
+        }
+    else:
+        return {
+            "error": f"No SSH tunnel found for sandbox {sb.object_id}",
+            "action": "Ensure that port 22 was exposed as an unencrypted port when creating the sandbox.",
+            "status": "error",
+        }
+
+
+def list_sandboxes():
+    print("[INFO] Listing sandboxes...")
+    return {
+        "sandboxes": list(
+            map(
+                lambda s: {
+                    "id": s.object_id,
+                    "name": s._name if "_name" in s.__dict__ else None,
+                },
+                modal.Sandbox.list(app_id=_get_app().app_id),
+            )
+        )
+    }
+
+
 def create(
     agent: Literal["codex", "claude_code", "gemini", "opencode", "cursor_agent"],
     modal_secret_names: list[str] | None = None,
     local_secret_keys: list[str] | None = None,
     timeout: int = 86400,
     idle_timeout: int = 86400,
-    volumes: dict[str, modal.Volume] | None = None,
+    volumes: dict[str, modal.Volume] = dict(),
     copy_cwd: bool = True,
     setup_git: bool = True,
 ):
@@ -150,6 +232,8 @@ def create(
             timeout=timeout,
             idle_timeout=idle_timeout,
             volumes=volumes,
+            unencrypted_ports=[22],
+            encrypted_ports=[3000, 4096, 5173, 8000, 8080, 8081],
             env={"IS_SANDBOX": "1", "HOME": "/root"},
         )
         with ThreadPoolExecutor(

@@ -26,17 +26,18 @@ def create_codex_sandbox(
     """
     with modal.enable_output():
         try:
-            volumes = (
-                [
-                    {
-                        mp: modal.Volume.from_name(v, create_if_missing=True, version=2)
-                        for (v, mp) in vol.split(":")
-                    }
+            volumes = dict()
+            if volume is not None and len(volume) > 0:
+                vols = [
+                    vol.split(":")
                     for vol in volume
+                    if volume is not None and len(volume) > 0
                 ]
-                if volume is not None and len(volume) > 0
-                else None
-            )
+                volumes = {
+                    mp: modal.Volume.from_name(v, create_if_missing=True, version=2)
+                    for (v, mp) in vols.split(":")
+                }
+
             sb = sandbox.create(
                 agent="codex",
                 modal_secret_names=["github"],
@@ -490,6 +491,8 @@ def main():
                 },
             },
             "down": terminate_one_or_many_sandboxes,
+            "ssh": sandbox.setup_and_start_ssh_tunnel,
+            "list": sandbox.list_sandboxes,
         }
     )
 
