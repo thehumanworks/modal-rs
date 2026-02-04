@@ -11,8 +11,7 @@ use crate::commands::web::WebArgs;
 
 pub async fn start(args: WebArgs) -> anyhow::Result<()> {
     let addr: SocketAddr = format!("{}:{}", args.bind, args.port).parse()?;
-    let allow_local_config = addr.ip().is_loopback();
-    let state = Arc::new(AppState::new(allow_local_config));
+    let state = Arc::new(AppState::new());
 
     let api_routes = Router::new()
         // Auth
@@ -43,7 +42,11 @@ pub async fn start(args: WebArgs) -> anyhow::Result<()> {
     }
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, app).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
 
     Ok(())
 }

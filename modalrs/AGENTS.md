@@ -325,6 +325,11 @@ Tests are organized by module:
 
 - `sandbox create --upload-cwd` respects `.gitignore`/global gitignore rules but does **not** exclude `.git`; only `target` is skipped by default. If no volume is mounted at `--workdir`, files are uploaded directly to the sandbox filesystem.
 
+## Web UI Notes
+
+- `modalrs web` serves embedded assets from `web/dist` when `--frontend-dir` is not provided (used for installed CLI builds).
+- `/api/auth/local-config` returns credentials from `~/.modal.toml` only for loopback client connections.
+
 ## Troubleshooting
 
 ### Build Issues

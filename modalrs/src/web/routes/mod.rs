@@ -9,7 +9,6 @@ use axum::{
     routing::get,
 };
 use include_dir::{Dir, include_dir};
-use mime_guess::MimeGuess;
 use tower_http::services::ServeDir;
 
 static WEB_DIST: Dir = include_dir!("$CARGO_MANIFEST_DIR/web/dist");
@@ -31,7 +30,7 @@ pub fn static_files(frontend_dir: Option<&str>) -> Router {
 
 fn embedded_response(path: &str) -> Option<Response> {
     let file = WEB_DIST.get_file(path)?;
-    let mime = MimeGuess::from_path(path).first_or_octet_stream();
+    let mime = mime_guess::from_path(path).first_or_octet_stream();
     let mut response = Response::new(Body::from(file.contents().to_vec()));
     response.headers_mut().insert(
         header::CONTENT_TYPE,
@@ -69,12 +68,7 @@ mod tests {
     async fn embedded_index_serves_html() {
         let app = static_files(None);
         let response = app
-            .oneshot(
-                Request::builder()
-                    .uri("/")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
+            .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
             .await
             .unwrap();
 

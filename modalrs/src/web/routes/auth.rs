@@ -1,24 +1,24 @@
 use axum::{
     Json,
-    extract::State,
+    extract::ConnectInfo,
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use serde::Serialize;
-use std::sync::Arc;
+use serde::{Deserialize, Serialize};
+use std::net::SocketAddr;
 
-use crate::web::{auth::ModalAuth, error::ApiError, state::AppState};
+use crate::web::{auth::ModalAuth, error::ApiError};
 
 #[derive(Serialize)]
 pub struct ValidateResponse {
     valid: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct LocalConfigResponse {
     token_id: String,
     token_secret: String,
-    source: &'static str,
+    source: String,
 }
 
 /// POST /api/auth/validate
@@ -30,10 +30,12 @@ pub async fn validate_token(auth: ModalAuth) -> Result<Json<ValidateResponse>, A
 }
 
 /// GET /api/auth/local-config
-pub async fn local_config(State(state): State<Arc<AppState>>) -> Result<Response, ApiError> {
-    if !state.allow_local_config() {
+pub async fn local_config(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+) -> Result<Response, ApiError> {
+    if !addr.ip().is_loopback() {
         return Err(ApiError::Forbidden(
-            "Local config access is only available on loopback binds".to_string(),
+            "Local config access is only available from loopback".to_string(),
         ));
     }
 
@@ -41,7 +43,7 @@ pub async fn local_config(State(state): State<Arc<AppState>>) -> Result<Response
         Ok(config) => Ok(Json(LocalConfigResponse {
             token_id: config.token_id,
             token_secret: config.token_secret,
-            source: "modal.toml",
+            source: "modal.toml".to_string(),
         })
         .into_response()),
         Err(modal_rs::Error::Config(_)) => Ok(StatusCode::NO_CONTENT.into_response()),
@@ -57,10 +59,9 @@ pub async fn local_config(State(state): State<Arc<AppState>>) -> Result<Response
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{Router, body::Body, http::Request, routing::get};
+    use axum::response::IntoResponse;
     use std::path::PathBuf;
     use std::sync::Mutex;
-    use tower::ServiceExt;
 
     static ENV_LOCK: Mutex<()> = Mutex::new(());
 
@@ -72,7 +73,9 @@ mod tests {
     impl EnvGuard {
         fn set(key: &'static str, value: &str) -> Self {
             let previous = std::env::var(key).ok();
-            std::env::set_var(key, value);
+            unsafe {
+                std::env::set_var(key, value);
+            }
             Self { key, previous }
         }
     }
@@ -80,9 +83,13 @@ mod tests {
     impl Drop for EnvGuard {
         fn drop(&mut self) {
             if let Some(value) = &self.previous {
-                std::env::set_var(self.key, value);
+                unsafe {
+                    std::env::set_var(self.key, value);
+                }
             } else {
-                std::env::remove_var(self.key);
+                unsafe {
+                    std::env::remove_var(self.key);
+                }
             }
         }
     }
@@ -95,25 +102,10 @@ mod tests {
         std::env::temp_dir().join(format!("modalrs-{name}-{nanos}.toml"))
     }
 
-    fn app_with_state(state: Arc<AppState>) -> Router {
-        Router::new()
-            .route("/api/auth/local-config", get(local_config))
-            .with_state(state)
-    }
-
     #[tokio::test]
     async fn local_config_is_forbidden_when_disabled() {
-        let state = Arc::new(AppState::new(false));
-        let response = app_with_state(state)
-            .oneshot(
-                Request::builder()
-                    .uri("/api/auth/local-config")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
+        let result = local_config(ConnectInfo(SocketAddr::from(([192, 0, 2, 1], 1234)))).await;
+        let response = result.unwrap_err().into_response();
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
 
@@ -121,16 +113,12 @@ mod tests {
     async fn local_config_returns_no_content_when_missing() {
         let _guard = ENV_LOCK.lock().unwrap();
         let config_path = temp_path("missing");
-        let _env = EnvGuard::set("MODAL_CONFIG_PATH", &config_path.to_string_lossy());
+        let _env_config = EnvGuard::set("MODAL_CONFIG_PATH", &config_path.to_string_lossy());
+        let _env_token_id = EnvGuard::set("MODAL_TOKEN_ID", "");
+        let _env_token_secret = EnvGuard::set("MODAL_TOKEN_SECRET", "");
+        let _env_profile = EnvGuard::set("MODAL_PROFILE", "");
 
-        let state = Arc::new(AppState::new(true));
-        let response = app_with_state(state)
-            .oneshot(
-                Request::builder()
-                    .uri("/api/auth/local-config")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
+        let response = local_config(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 1234))))
             .await
             .unwrap();
 
@@ -150,16 +138,12 @@ token_secret = "secret_local"
 "#,
         )
         .expect("write config");
-        let _env = EnvGuard::set("MODAL_CONFIG_PATH", &config_path.to_string_lossy());
+        let _env_config = EnvGuard::set("MODAL_CONFIG_PATH", &config_path.to_string_lossy());
+        let _env_token_id = EnvGuard::set("MODAL_TOKEN_ID", "");
+        let _env_token_secret = EnvGuard::set("MODAL_TOKEN_SECRET", "");
+        let _env_profile = EnvGuard::set("MODAL_PROFILE", "");
 
-        let state = Arc::new(AppState::new(true));
-        let response = app_with_state(state)
-            .oneshot(
-                Request::builder()
-                    .uri("/api/auth/local-config")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
+        let response = local_config(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 1234))))
             .await
             .unwrap();
 
@@ -167,8 +151,7 @@ token_secret = "secret_local"
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .expect("read body");
-        let parsed: LocalConfigResponse =
-            serde_json::from_slice(&body).expect("parse json");
+        let parsed: LocalConfigResponse = serde_json::from_slice(&body).expect("parse json");
         assert_eq!(parsed.token_id, "id_local");
         assert_eq!(parsed.token_secret, "secret_local");
         assert_eq!(parsed.source, "modal.toml");
