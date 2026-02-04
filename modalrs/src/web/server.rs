@@ -10,11 +10,14 @@ use super::{routes, state::AppState, ws};
 use crate::commands::web::WebArgs;
 
 pub async fn start(args: WebArgs) -> anyhow::Result<()> {
-    let state = Arc::new(AppState::new());
+    let addr: SocketAddr = format!("{}:{}", args.bind, args.port).parse()?;
+    let allow_local_config = addr.ip().is_loopback();
+    let state = Arc::new(AppState::new(allow_local_config));
 
     let api_routes = Router::new()
         // Auth
         .route("/api/auth/validate", post(routes::auth::validate_token))
+        .route("/api/auth/local-config", get(routes::auth::local_config))
         // Sandboxes
         .route("/api/sandboxes", get(routes::sandboxes::list))
         .route("/api/sandboxes/{id}", get(routes::sandboxes::get))
@@ -33,7 +36,6 @@ pub async fn start(args: WebArgs) -> anyhow::Result<()> {
         .layer(TraceLayer::new_for_http())
         .with_state(state);
 
-    let addr: SocketAddr = format!("{}:{}", args.bind, args.port).parse()?;
     println!("Web UI available at http://{}", addr);
 
     if args.open {

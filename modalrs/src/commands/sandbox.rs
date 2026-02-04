@@ -24,6 +24,7 @@ use tokio::time::{Duration, sleep};
 use crate::commands::{
     env_name,
     helpers::{UploadCollectOptions, collect_upload_files_with_options},
+    output::OutputStyle,
 };
 
 pub(crate) fn default_put_concurrency() -> usize {
@@ -575,8 +576,15 @@ async fn create(params: CreateParams) -> Result<()> {
                 .with_exclude_names(SANDBOX_UPLOAD_EXCLUDES.iter().copied())
                 .allow_empty(true);
             let files = collect_upload_files_with_options(&cwd, "", options).await?;
+            let err_style = OutputStyle::stderr();
             if files.is_empty() {
-                eprintln!("Warning: no files found to upload from {}", cwd.display());
+                eprintln!(
+                    "{}",
+                    err_style.warning(&format!(
+                        "Warning: no files found to upload from {}",
+                        cwd.display()
+                    ))
+                );
             } else {
                 client
                     .volumes()
@@ -586,7 +594,13 @@ async fn create(params: CreateParams) -> Result<()> {
                         VolumeUploadOptions::overwrite().with_put_concurrency(put_concurrency),
                     )
                     .await?;
-                eprintln!("Uploaded current directory to volume '{}'", vol_name);
+                eprintln!(
+                    "{}",
+                    err_style.success(&format!(
+                        "Uploaded current directory to volume '{}'",
+                        vol_name
+                    ))
+                );
             }
         } else {
             let cwd = std::env::current_dir().context("resolve current working directory")?;
@@ -594,8 +608,15 @@ async fn create(params: CreateParams) -> Result<()> {
                 .with_exclude_names(SANDBOX_UPLOAD_EXCLUDES.iter().copied())
                 .allow_empty(true);
             let files = collect_upload_files_with_options(&cwd, "", options).await?;
+            let err_style = OutputStyle::stderr();
             if files.is_empty() {
-                eprintln!("Warning: no files found to upload from {}", cwd.display());
+                eprintln!(
+                    "{}",
+                    err_style.warning(&format!(
+                        "Warning: no files found to upload from {}",
+                        cwd.display()
+                    ))
+                );
             } else {
                 deferred_upload = Some(files);
             }
@@ -617,7 +638,14 @@ async fn create(params: CreateParams) -> Result<()> {
         let mut fs = client.sandboxes().filesystem(&sandbox).await?;
         let uploaded =
             upload_volume_files_to_sandbox(&mut fs, files, &workdir, put_concurrency).await?;
-        eprintln!("Uploaded {} files to sandbox at '{}'", uploaded, workdir);
+        let err_style = OutputStyle::stderr();
+        eprintln!(
+            "{}",
+            err_style.success(&format!(
+                "Uploaded {} files to sandbox at '{}'",
+                uploaded, workdir
+            ))
+        );
     }
 
     if ssh {
@@ -632,10 +660,23 @@ async fn create(params: CreateParams) -> Result<()> {
             .sandboxes()
             .start_ssh_tunnel(&sandbox, options)
             .await?;
-        eprintln!("Host: {}", info.host);
-        eprintln!("Port: {}", info.port);
-        let ssh_cmd = build_ssh_command(&info.host, info.port, &keys);
-        eprintln!("Command: {}", ssh_cmd.join(" "));
+        let host = info.host.clone();
+        let port = info.port;
+        let err_style = OutputStyle::stderr();
+        if err_style.is_tty() {
+            eprintln!("{}", err_style.kv("Host", &host));
+            eprintln!("{}", err_style.kv("Port", port));
+        } else {
+            eprintln!("Host: {}", host);
+            eprintln!("Port: {}", port);
+        }
+        let ssh_cmd = build_ssh_command(&host, port, &keys);
+        let command = ssh_cmd.join(" ");
+        if err_style.is_tty() {
+            eprintln!("{}", err_style.kv("Command", command));
+        } else {
+            eprintln!("Command: {}", command);
+        }
     } else if ssh_ready {
         let options = apply_ssh_sources(
             SandboxSshOptions::default(),
@@ -647,9 +688,21 @@ async fn create(params: CreateParams) -> Result<()> {
             .sandboxes()
             .prepare_ssh_tunnel(&sandbox, options)
             .await?;
-        eprintln!("SSH setup complete. Port 22 is enabled and sshd is running.");
-        eprintln!("To connect later, run:");
-        eprintln!("  modalrs sandbox ssh {}", sandbox.id());
+        let err_style = OutputStyle::stderr();
+        if err_style.is_tty() {
+            eprintln!(
+                "{}",
+                err_style.success("SSH setup complete. Port 22 is enabled and sshd is running.")
+            );
+            eprintln!(
+                "{}",
+                err_style.kv("Next", format!("modalrs sandbox ssh {}", sandbox.id()))
+            );
+        } else {
+            eprintln!("SSH setup complete. Port 22 is enabled and sshd is running.");
+            eprintln!("To connect later, run:");
+            eprintln!("  modalrs sandbox ssh {}", sandbox.id());
+        }
     }
 
     if output_enabled() {
@@ -732,13 +785,18 @@ async fn list(env: Option<String>, app: Option<String>, json: bool) -> Result<()
             .collect();
         println!("{}", serde_json::to_string_pretty(&items)?);
     } else {
+        let style = OutputStyle::stdout();
         if sandboxes.is_empty() {
-            println!("No sandboxes found.");
+            println!("{}", style.subtle("No sandboxes found."));
             return Ok(());
+        }
+        if style.is_tty() {
+            println!("{}", style.header_with_count("Sandboxes", sandboxes.len()));
+            println!("{}", style.separator());
         }
         for sandbox in sandboxes {
             let name = sandbox.name.as_deref().unwrap_or(&sandbox.id);
-            println!("{}", name);
+            println!("{}", style.bullet(style.accent(name)));
         }
     }
 
@@ -759,7 +817,11 @@ async fn terminate(
     if let Some(sandbox_id) = &sandbox_id {
         let sandbox = client.sandboxes().from_id(sandbox_id).await?;
         client.sandboxes().terminate(&sandbox).await?;
-        println!("Terminated sandbox {}", sandbox_id);
+        let style = OutputStyle::stdout();
+        println!(
+            "{}",
+            style.success(&format!("Terminated sandbox {}", sandbox_id))
+        );
         return Ok(());
     }
 
@@ -771,7 +833,14 @@ async fn terminate(
         .from_name(&app_name, &sandbox_name, Some(&environment))
         .await?;
     client.sandboxes().terminate(&sandbox).await?;
-    println!("Terminated sandbox {} in app {}", sandbox_name, app_name);
+    let style = OutputStyle::stdout();
+    println!(
+        "{}",
+        style.success(&format!(
+            "Terminated sandbox {} in app {}",
+            sandbox_name, app_name
+        ))
+    );
     Ok(())
 }
 
@@ -909,12 +978,17 @@ async fn tunnels(sandbox_id: &str, json: bool) -> Result<()> {
             .collect();
         println!("{}", serde_json::to_string_pretty(&items)?);
     } else {
+        let style = OutputStyle::stdout();
         if tunnels_map.is_empty() {
-            println!("No tunnels found.");
+            println!("{}", style.subtle("No tunnels found."));
             return Ok(());
         }
 
         // Simple table output
+        if style.is_tty() {
+            println!("{}", style.header_with_count("Tunnels", tunnels_map.len()));
+            println!("{}", style.separator());
+        }
         println!(
             "{:<15} {:<30} {:<10} {:<30} {:<10}",
             "CONTAINER PORT", "HOST", "PORT", "UNENCRYPTED HOST", "UNENCRYPTED PORT"
@@ -950,17 +1024,23 @@ async fn wait(_env: Option<String>, sandbox_id: &str, timeout: Option<u32>) -> R
         .await?;
 
     if result.exit_code == 0 && result.status == "Success" {
-        println!("Sandbox exited successfully");
+        let style = OutputStyle::stdout();
+        println!("{}", style.success("Sandbox exited successfully"));
         return Ok(());
     }
 
     if result.exit_code != 0 {
         if let Some(exception) = result.exception {
-            eprintln!("{}", exception);
+            let err_style = OutputStyle::stderr();
+            eprintln!("{}", err_style.error(&exception));
         }
+        let err_style = OutputStyle::stderr();
         eprintln!(
-            "Sandbox exited with code {} ({})",
-            result.exit_code, result.status
+            "{}",
+            err_style.error(&format!(
+                "Sandbox exited with code {} ({})",
+                result.exit_code, result.status
+            ))
         );
         std::process::exit(result.exit_code);
     }
@@ -1005,10 +1085,23 @@ async fn ssh(
         .sandboxes()
         .get_ssh_tunnel_info(&sandbox, options)
         .await?;
-    println!("Host: {}", info.host);
-    println!("Port: {}", info.port);
-    let ssh_cmd = build_ssh_command(&info.host, info.port, &keys);
-    println!("Command: {}", ssh_cmd.join(" "));
+    let host = info.host.clone();
+    let port = info.port;
+    let style = OutputStyle::stdout();
+    if style.is_tty() {
+        println!("{}", style.kv("Host", &host));
+        println!("{}", style.kv("Port", port));
+    } else {
+        println!("Host: {}", host);
+        println!("Port: {}", port);
+    }
+    let ssh_cmd = build_ssh_command(&host, port, &keys);
+    let command = ssh_cmd.join(" ");
+    if style.is_tty() {
+        println!("{}", style.kv("Command", command));
+    } else {
+        println!("Command: {}", command);
+    }
 
     if connect {
         use std::process::Command;
@@ -1066,7 +1159,11 @@ async fn mkdir(sandbox_id: &str, path: &str, parents: bool) -> Result<()> {
     let mut client = ModalClient::connect().await?;
     let mut fs = sandbox_filesystem(&mut client, sandbox_id).await?;
     fs.mkdir(path, parents).await?;
-    println!("Created directory '{}'", path);
+    let style = OutputStyle::stdout();
+    println!(
+        "{}",
+        style.success(&format!("Created directory '{}'", path))
+    );
     Ok(())
 }
 
@@ -1074,7 +1171,8 @@ async fn rm(sandbox_id: &str, path: &str, recursive: bool) -> Result<()> {
     let mut client = ModalClient::connect().await?;
     let mut fs = sandbox_filesystem(&mut client, sandbox_id).await?;
     fs.rm(path, recursive).await?;
-    println!("Removed '{}'", path);
+    let style = OutputStyle::stdout();
+    println!("{}", style.success(&format!("Removed '{}'", path)));
     Ok(())
 }
 
@@ -1102,7 +1200,15 @@ async fn put(
         upload_file(&mut fs, local, &remote_path, force).await?;
     }
 
-    println!("Uploaded '{}' to sandbox {}", local.display(), sandbox_id);
+    let style = OutputStyle::stdout();
+    println!(
+        "{}",
+        style.success(&format!(
+            "Uploaded '{}' to sandbox {}",
+            local.display(),
+            sandbox_id
+        ))
+    );
     Ok(())
 }
 
@@ -1151,7 +1257,11 @@ async fn get(
             download_file_to_writer(&mut file, &mut output).await?;
             output.flush()?;
             file.close().await?;
-            println!("Downloaded to '{}'", dest.display());
+            let style = OutputStyle::stdout();
+            println!(
+                "{}",
+                style.success(&format!("Downloaded to '{}'", dest.display()))
+            );
         }
         Err(modal_rs::Error::SandboxFilesystem {
             code: SystemErrorCode::Isdir,
@@ -1168,7 +1278,14 @@ async fn get(
                 None => std::env::current_dir()?.join(remote_basename(remote_path)),
             };
             download_directory(&mut fs, remote_path, &local_root, force).await?;
-            println!("Downloaded directory to '{}'", local_root.display());
+            let style = OutputStyle::stdout();
+            println!(
+                "{}",
+                style.success(&format!(
+                    "Downloaded directory to '{}'",
+                    local_root.display()
+                ))
+            );
         }
         Err(err) => return Err(err.into()),
     }

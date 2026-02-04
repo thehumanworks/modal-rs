@@ -17,13 +17,16 @@ pub struct AppState {
     /// Cached Modal clients (token_hash -> client)
     /// Key is hash of token_id to avoid storing secrets in map keys
     modal_clients: RwLock<HashMap<u64, CachedModalClient>>,
+    /// Whether local config credentials may be served to the web UI.
+    allow_local_config: bool,
 }
 
 impl AppState {
-    pub fn new() -> Self {
+    pub fn new(allow_local_config: bool) -> Self {
         Self {
             active_sessions: RwLock::new(HashMap::new()),
             modal_clients: RwLock::new(HashMap::new()),
+            allow_local_config,
         }
     }
 
@@ -51,6 +54,10 @@ impl AppState {
     pub async fn session_count(&self, sandbox_id: &str) -> usize {
         let sessions = self.active_sessions.read().await;
         sessions.get(sandbox_id).copied().unwrap_or(0)
+    }
+
+    pub fn allow_local_config(&self) -> bool {
+        self.allow_local_config
     }
 
     /// Get or create a cached Modal client for the given credentials.
@@ -113,7 +120,7 @@ impl AppState {
 
 impl Default for AppState {
     fn default() -> Self {
-        Self::new()
+        Self::new(false)
     }
 }
 
@@ -123,7 +130,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_add_and_remove_session() {
-        let state = AppState::new();
+        let state = AppState::new(false);
 
         // Initially no sessions
         assert_eq!(state.session_count("sb-123").await, 0);

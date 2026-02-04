@@ -4,7 +4,7 @@ use clap::{Args, Subcommand};
 use futures_util::StreamExt;
 use modal_rs::{DictCreateOptions, DictDeleteOptions, DictListOptions, ModalClient};
 
-use crate::commands::{env_name, helpers::confirm_or_bail};
+use crate::commands::{env_name, helpers::confirm_or_bail, output::OutputStyle};
 
 use modal_rs::pickle;
 
@@ -104,7 +104,11 @@ async fn create(env: Option<String>, name: &str) -> Result<()> {
         .create(name, &environment, DictCreateOptions::create_if_missing())
         .await?;
 
-    println!("Created dict '{}' with ID: {}", name, dict.id());
+    let style = OutputStyle::stdout();
+    println!(
+        "{}",
+        style.success(&format!("Created dict '{}' with ID: {}", name, dict.id()))
+    );
     Ok(())
 }
 
@@ -131,13 +135,18 @@ async fn list(env: Option<String>, json: bool) -> Result<()> {
             .collect();
         println!("{}", serde_json::to_string_pretty(&items)?);
     } else {
+        let style = OutputStyle::stdout();
         if dicts.is_empty() {
-            println!("No dicts found.");
+            println!("{}", style.subtle("No dicts found."));
             return Ok(());
+        }
+        if style.is_tty() {
+            println!("{}", style.header_with_count("Dicts", dicts.len()));
+            println!("{}", style.separator());
         }
         for dict in &dicts {
             let name = dict.name.as_deref().unwrap_or(&dict.id);
-            println!("{}", name);
+            println!("{}", style.bullet(style.accent(name)));
         }
     }
     Ok(())
@@ -158,7 +167,8 @@ async fn clear(env: Option<String>, name: &str, yes: bool) -> Result<()> {
         .await?;
 
     dict.clear().await?;
-    println!("Cleared dict '{}'", name);
+    let style = OutputStyle::stdout();
+    println!("{}", style.success(&format!("Cleared dict '{}'", name)));
     Ok(())
 }
 
@@ -178,7 +188,8 @@ async fn delete(env: Option<String>, name: &str, allow_missing: bool, yes: bool)
     };
 
     client.dicts().delete(name, &environment, options).await?;
-    println!("Deleted dict '{}'", name);
+    let style = OutputStyle::stdout();
+    println!("{}", style.success(&format!("Deleted dict '{}'", name)));
     Ok(())
 }
 
@@ -196,7 +207,11 @@ async fn get(env: Option<String>, name: &str, key: &str) -> Result<()> {
             println!("{}", value);
         }
         None => {
-            eprintln!("Key '{}' not found in dict '{}'", key, name);
+            let style = OutputStyle::stderr();
+            eprintln!(
+                "{}",
+                style.error(&format!("Key '{}' not found in dict '{}'", key, name))
+            );
             std::process::exit(1);
         }
     }
@@ -213,7 +228,11 @@ async fn put(env: Option<String>, name: &str, key: &str, value: &str) -> Result<
         .await?;
 
     dict.put(key, &value.to_string()).await?;
-    println!("Set key '{}' in dict '{}'", key, name);
+    let style = OutputStyle::stdout();
+    println!(
+        "{}",
+        style.success(&format!("Set key '{}' in dict '{}'", key, name))
+    );
     Ok(())
 }
 
@@ -252,7 +271,9 @@ async fn items(
                 "value_base64": general_purpose::STANDARD.encode(&value),
             }));
         } else {
+            let style = OutputStyle::stdout();
             let key_display = key_decoded.as_deref().unwrap_or("<binary>");
+            let key_display = style.accent(key_display);
             if repr {
                 println!("{}: {:?}", key_display, value);
             } else {

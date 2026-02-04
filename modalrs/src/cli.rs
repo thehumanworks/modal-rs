@@ -1,10 +1,11 @@
 use clap::{Parser, Subcommand};
 
 use crate::commands::{
-    app::AppArgs, config::ConfigArgs, container::ContainerArgs, deploy::DeployArgs, dict::DictArgs,
-    environment::EnvironmentArgs, image::ImageArgs, launch::LaunchArgs, profile::ProfileArgs,
-    queue::QueueArgs, run::RunArgs, sandbox::SandboxArgs, secret::SecretArgs, serve::ServeArgs,
-    setup::SetupArgs, shell::ShellArgs, token::TokenArgs, volume::VolumeArgs, web::WebArgs,
+    alias::AliasArgs, app::AppArgs, config::ConfigArgs, container::ContainerArgs,
+    deploy::DeployArgs, dict::DictArgs, environment::EnvironmentArgs, image::ImageArgs,
+    launch::LaunchArgs, profile::ProfileArgs, queue::QueueArgs, run::RunArgs, sandbox::SandboxArgs,
+    secret::SecretArgs, serve::ServeArgs, setup::SetupArgs, shell::ShellArgs, token::TokenArgs,
+    volume::VolumeArgs, web::WebArgs,
 };
 
 #[derive(Parser)]
@@ -81,6 +82,9 @@ pub enum Commands {
     Token(TokenArgs),
 
     // === modalrs Extensions ===
+    /// Manage command aliases (modalrs extension)
+    Alias(AliasArgs),
+
     /// Manage sandboxes (modalrs extension)
     Sandbox(SandboxArgs),
 

@@ -212,6 +212,7 @@ Tests are organized by module:
    - Follow `modal` CLI conventions
    - Support `--json` for machine-readable output
    - Use `--yes`/`-y` to skip confirmations
+   - Keep stdout machine-readable for scripting (IDs/JSON); gate ANSI styling on TTY and respect NO_COLOR.
 
 4. **Module Organization**:
    - Keep modules focused and small
@@ -354,6 +355,9 @@ All clippy warnings with `-D warnings` are currently resolved.
 - Task tracking: `TASKS.md`
 - CLI parity specs: `../specs/`
 - Modal API docs: https://modal.com/docs
+- Research notes:
+  - `../.agents/research/cli-styling-research.md`
+  - `../.agents/research/alias-storage.md`
 
 ---
 

@@ -9,6 +9,7 @@ use serde::Serialize;
 #[allow(dead_code)]
 pub enum ApiError {
     Unauthorized(String),
+    Forbidden(String),
     NotFound(String),
     BadRequest(String),
     Internal(String),
@@ -20,6 +21,7 @@ impl ApiError {
     pub fn status_code(&self) -> StatusCode {
         match self {
             ApiError::Unauthorized(_) => StatusCode::UNAUTHORIZED,
+            ApiError::Forbidden(_) => StatusCode::FORBIDDEN,
             ApiError::NotFound(_) => StatusCode::NOT_FOUND,
             ApiError::BadRequest(_) => StatusCode::BAD_REQUEST,
             ApiError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
@@ -31,6 +33,7 @@ impl ApiError {
     pub fn message(&self) -> String {
         match self {
             ApiError::Unauthorized(msg) => msg.clone(),
+            ApiError::Forbidden(msg) => msg.clone(),
             ApiError::NotFound(msg) => msg.clone(),
             ApiError::BadRequest(msg) => msg.clone(),
             ApiError::Internal(msg) => msg.clone(),
@@ -69,6 +72,10 @@ mod tests {
             StatusCode::UNAUTHORIZED
         );
         assert_eq!(
+            ApiError::Forbidden("test".to_string()).status_code(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
             ApiError::NotFound("test".to_string()).status_code(),
             StatusCode::NOT_FOUND
         );
@@ -87,6 +94,10 @@ mod tests {
         assert_eq!(
             ApiError::Unauthorized("unauthorized".to_string()).message(),
             "unauthorized"
+        );
+        assert_eq!(
+            ApiError::Forbidden("forbidden".to_string()).message(),
+            "forbidden"
         );
         assert_eq!(
             ApiError::NotFound("not found".to_string()).message(),

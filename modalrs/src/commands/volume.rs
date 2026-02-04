@@ -12,6 +12,7 @@ use modal_rs::{
 use crate::commands::{
     env_name,
     helpers::{collect_upload_files, confirm_or_bail},
+    output::OutputStyle,
 };
 
 #[derive(Args)]
@@ -150,7 +151,11 @@ async fn create(env: Option<String>, name: &str, version: Option<u32>) -> Result
     }
 
     let volume = client.volumes().create(name, &environment, options).await?;
-    println!("Created volume '{}' ({})", name, volume.id());
+    let style = OutputStyle::stdout();
+    println!(
+        "{}",
+        style.success(&format!("Created volume '{}' ({})", name, volume.id()))
+    );
     Ok(())
 }
 
@@ -175,13 +180,18 @@ async fn list(env: Option<String>, json: bool) -> Result<()> {
             .collect();
         println!("{}", serde_json::to_string_pretty(&items)?);
     } else {
+        let style = OutputStyle::stdout();
         if volumes.is_empty() {
-            println!("No volumes found.");
+            println!("{}", style.subtle("No volumes found."));
             return Ok(());
+        }
+        if style.is_tty() {
+            println!("{}", style.header_with_count("Volumes", volumes.len()));
+            println!("{}", style.separator());
         }
         for volume in &volumes {
             let name = volume.name().unwrap_or(volume.id());
-            println!("{}", name);
+            println!("{}", style.bullet(style.accent(name)));
         }
     }
 
@@ -204,7 +214,8 @@ async fn delete(env: Option<String>, name: &str, allow_missing: bool, yes: bool)
     };
 
     client.volumes().delete(name, &environment, options).await?;
-    println!("Deleted volume '{}'", name);
+    let style = OutputStyle::stdout();
+    println!("{}", style.success(&format!("Deleted volume '{}'", name)));
     Ok(())
 }
 
@@ -263,7 +274,8 @@ async fn get(
             let data = chunk?;
             file.write_all(&data)?;
         }
-        println!("Downloaded to '{}'", dest);
+        let style = OutputStyle::stdout();
+        println!("{}", style.success(&format!("Downloaded to '{}'", dest)));
     }
 
     Ok(())
@@ -351,10 +363,14 @@ async fn get_recursive(
         downloaded += 1;
     }
 
+    let style = OutputStyle::stdout();
     println!(
-        "Downloaded {} file(s) to '{}'",
-        downloaded,
-        local_root.display()
+        "{}",
+        style.success(&format!(
+            "Downloaded {} file(s) to '{}'",
+            downloaded,
+            local_root.display()
+        ))
     );
     Ok(())
 }
@@ -418,7 +434,11 @@ async fn put(
     };
 
     client.volumes().upload(&volume, files, options).await?;
-    println!("Uploaded to volume '{}'", volume_name);
+    let style = OutputStyle::stdout();
+    println!(
+        "{}",
+        style.success(&format!("Uploaded to volume '{}'", volume_name))
+    );
     Ok(())
 }
 
@@ -446,7 +466,14 @@ async fn rm(
         .volumes()
         .remove(&volume, remote_path, options)
         .await?;
-    println!("Removed '{}' from volume '{}'", remote_path, volume_name);
+    let style = OutputStyle::stdout();
+    println!(
+        "{}",
+        style.success(&format!(
+            "Removed '{}' from volume '{}'",
+            remote_path, volume_name
+        ))
+    );
     Ok(())
 }
 
@@ -475,6 +502,10 @@ async fn cp(
         .volumes()
         .copy(&volume, vec![src.to_string()], dst.to_string(), options)
         .await?;
-    println!("Copied '{}' to '{}'", src, dst);
+    let style = OutputStyle::stdout();
+    println!(
+        "{}",
+        style.success(&format!("Copied '{}' to '{}'", src, dst))
+    );
     Ok(())
 }

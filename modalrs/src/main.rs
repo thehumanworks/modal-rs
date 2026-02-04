@@ -18,7 +18,10 @@ async fn main() -> Result<()> {
     } else {
         None
     };
+    dispatch(cli).await
+}
 
+pub async fn dispatch(cli: Cli) -> Result<()> {
     match cli.command {
         Commands::App(args) => commands::app::run(args).await,
         Commands::Config(args) => commands::config::run(args).await,
@@ -36,6 +39,7 @@ async fn main() -> Result<()> {
         Commands::Setup(args) => commands::setup::run(args).await,
         Commands::Shell(args) => commands::shell::run(args, cli.env).await,
         Commands::Token(args) => commands::token::run(args).await,
+        Commands::Alias(args) => commands::alias::run(args, cli.env).await,
         Commands::Tui => {
             let env = cli.env.clone();
             loop {

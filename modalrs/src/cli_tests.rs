@@ -10,9 +10,9 @@ mod tests {
     use crate::cli::{Cli, Commands};
     use crate::commands::sandbox::default_put_concurrency;
     use crate::commands::{
-        config::ConfigCommands, dict::DictCommands, image::AgentCommands, image::ImageCommands,
-        profile::ProfileCommands, queue::QueueCommands, sandbox::SandboxCommands,
-        secret::SecretCommands, shell::ShellArgs, volume::VolumeCommands,
+        alias::AliasCommands, config::ConfigCommands, dict::DictCommands, image::AgentCommands,
+        image::ImageCommands, profile::ProfileCommands, queue::QueueCommands,
+        sandbox::SandboxCommands, secret::SecretCommands, shell::ShellArgs, volume::VolumeCommands,
     };
 
     // ===== CLI Parsing Tests =====
@@ -1643,6 +1643,41 @@ mod tests {
         for profile in &parsed {
             assert!(profile.get("name").unwrap().is_string());
             assert!(profile.get("active").unwrap().is_boolean());
+        }
+    }
+
+    #[test]
+    fn parse_alias_set_command() {
+        let cli = Cli::parse_from([
+            "modalrs", "alias", "set", "vols", "volume", "list", "--json",
+        ]);
+        match cli.command {
+            Commands::Alias(args) => match args.command {
+                AliasCommands::Set { name, command } => {
+                    assert_eq!(name, "vols");
+                    assert_eq!(command, vec!["volume", "list", "--json"]);
+                }
+                _ => panic!("expected AliasCommands::Set"),
+            },
+            _ => panic!("expected Commands::Alias"),
+        }
+    }
+
+    #[test]
+    fn parse_alias_run_with_extra_args() {
+        let cli = Cli::parse_from([
+            "modalrs", "--env", "dev", "alias", "run", "vols", "--limit", "10",
+        ]);
+        assert_eq!(cli.env.as_deref(), Some("dev"));
+        match cli.command {
+            Commands::Alias(args) => match args.command {
+                AliasCommands::Run { name, args } => {
+                    assert_eq!(name, "vols");
+                    assert_eq!(args, vec!["--limit", "10"]);
+                }
+                _ => panic!("expected AliasCommands::Run"),
+            },
+            _ => panic!("expected Commands::Alias"),
         }
     }
 
