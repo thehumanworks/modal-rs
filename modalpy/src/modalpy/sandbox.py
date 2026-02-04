@@ -4,6 +4,8 @@ import os
 import pathlib
 import posixpath
 import shutil
+import tarfile
+import tempfile
 from typing_extensions import Literal
 from . import image as img
 import modal
@@ -102,10 +104,13 @@ def setup_git_identity(sb: modal.Sandbox):
             f.write(
                 f"""[init]
                 defaultBranch = {init_branch}
-                
+
                 [user]
                 name = {user_name}
-                email = {user_email}"""
+                email = {user_email}
+
+                [safe]
+                directory = *"""
             )
         return True
     except Exception as e:
@@ -138,7 +143,7 @@ def create(
             env={"IS_SANDBOX": "1", "HOME": "/root"},
         )
         with ThreadPoolExecutor(
-            max_workers=max((os.cpu_count() or 1) - 1, 1)
+            max_workers=max((os.cpu_count() or 1) * 2, 4)
         ) as executor:
             futures = []
             futures.append(executor.submit(copy_auth_files_to_sandbox, sb, agent))
@@ -213,16 +218,68 @@ def copy_directory_to_sandbox(sb: modal.Sandbox, local_path: str, remote_path: s
     copy_files_to_sandbox(sb, local_path, remote_path)
 
 
+def create_git_tarball(local_git_dir: pathlib.Path) -> str:
+    """
+    Create a tarball of the .git directory. Returns the path to the temp tarball.
+    Caller is responsible for cleanup.
+    """
+    with tempfile.NamedTemporaryFile(suffix=".tar", delete=False) as tmp:
+        tmp_path = tmp.name
+    with tarfile.open(tmp_path, "w") as tar:
+        tar.add(local_git_dir, arcname=".git")
+    return tmp_path
+
+
+def upload_and_extract_git_tarball(
+    sb: modal.Sandbox, tarball_path: str, remote_path: str
+):
+    """
+    Upload a .git tarball to sandbox and extract it.
+    """
+    try:
+        sb.mkdir(remote_path, parents=True)
+        remote_tar = posixpath.join(remote_path, ".git.tar")
+        copy_file_to_sandbox(sb, tarball_path, remote_tar)
+        sb.exec("tar", "-xf", remote_tar, "-C", remote_path).wait()
+        sb.exec("rm", "-f", remote_tar).wait()
+    finally:
+        os.unlink(tarball_path)
+
+
 def copy_files_to_sandbox(sb: modal.Sandbox, local_path: str, remote_path: str):
     local_root = pathlib.Path(local_path)
-    with ThreadPoolExecutor(max_workers=max((os.cpu_count() or 1) - 1, 1)) as executor:
+    git_dir = local_root / ".git"
+    has_git = git_dir.exists() and git_dir.is_dir()
+
+    # Collect files to copy (excluding .git, handled separately via tar)
+    files_to_copy = [
+        (local_root / rel_path, posixpath.join(remote_path, rel_path.as_posix()))
+        for rel_path in filter_out_gitignore(local_root, include_git=False)
+    ]
+
+    with ThreadPoolExecutor(max_workers=max((os.cpu_count() or 1) * 2, 4)) as executor:
         futures = []
-        for rel_path in filter_out_gitignore(local_root):
-            local_file = local_root / rel_path
-            remote_file = posixpath.join(remote_path, rel_path.as_posix())
+
+        # Create git tarball in parallel with initial file copies
+        git_tarball_future = None
+        if has_git:
+            git_tarball_future = executor.submit(create_git_tarball, git_dir)
+
+        # Submit all file copy tasks
+        for local_file, remote_file in files_to_copy:
             futures.append(
                 executor.submit(copy_file_to_sandbox, sb, str(local_file), remote_file)
             )
+
+        # Once tarball is ready, upload and extract (runs concurrently with file copies)
+        if git_tarball_future is not None:
+            tarball_path = git_tarball_future.result()
+            futures.append(
+                executor.submit(
+                    upload_and_extract_git_tarball, sb, tarball_path, remote_path
+                )
+            )
+
         wait(futures)
 
 
