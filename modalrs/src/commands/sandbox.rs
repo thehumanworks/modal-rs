@@ -3,7 +3,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use clap::{Args, Subcommand};
+use clap::{ArgGroup, Args, Subcommand};
 use futures_util::stream::{self, StreamExt};
 use ignore::WalkBuilder;
 use modal_rs::agent_images::{
@@ -42,6 +42,7 @@ pub struct SandboxArgs {
 #[derive(Subcommand)]
 pub enum SandboxCommands {
     /// Create a sandbox
+    #[command(group = ArgGroup::new("ssh_mode").args(["ssh", "ssh_ready"]))]
     Create {
         #[arg(help = "Sandbox name")]
         name: Option<String>,
@@ -74,6 +75,7 @@ pub enum SandboxCommands {
             alias = "pubkey-source",
             short = 'k',
             help = "SSH public key sources (file path or URL)",
+            requires = "ssh_mode",
             required_if_eq_any = [("ssh", "true"), ("ssh_ready", "true")]
         )]
         pub_key_source: Vec<String>,

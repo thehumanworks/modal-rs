@@ -728,6 +728,19 @@ mod tests {
     }
 
     #[test]
+    fn parse_sandbox_create_pub_key_source_requires_ssh_mode() {
+        let err = Cli::try_parse_from([
+            "modalrs",
+            "sandbox",
+            "create",
+            "my-sandbox",
+            "--pub-key-source",
+            "~/.ssh/id_ed25519.pub",
+        ]);
+        assert!(err.is_err());
+    }
+
+    #[test]
     fn parse_sandbox_create_ssh_conflicts_with_ssh_ready() {
         let err = Cli::try_parse_from([
             "modalrs",

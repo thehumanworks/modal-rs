@@ -1642,6 +1642,12 @@ async fn sandbox_wait_for_ssh_tunnel_inner(
                     let (host, port) = tunnel.tcp_socket();
                     return Ok(SandboxSshInfo { host, port });
                 }
+                if attempt < options.max_retries {
+                    sleep(Duration::from_secs_f32(backoff)).await;
+                    attempt += 1;
+                    backoff = (backoff * 2.0).min(options.max_backoff_seconds);
+                    continue;
+                }
                 return Err(Error::Remote(
                     "SSH port 22 not exposed. Create the sandbox with --ssh-ready or --ssh."
                         .to_string(),
