@@ -1220,6 +1220,24 @@ impl Sandbox {
         sandbox_tunnels_inner(client, self, timeout_secs).await
     }
 
+    /// Prepare SSH access by installing keys and starting sshd, without waiting on tunnel info.
+    pub async fn prepare_ssh_tunnel(
+        &self,
+        client: &mut ModalClient,
+        options: SandboxSshOptions,
+    ) -> Result<()> {
+        sandbox_prepare_ssh_tunnel_inner(client, self, &options).await
+    }
+
+    /// Wait for SSH tunnel information (host/port) to become available.
+    pub async fn get_ssh_tunnel_info(
+        &self,
+        client: &mut ModalClient,
+        options: SandboxSshOptions,
+    ) -> Result<SandboxSshInfo> {
+        sandbox_get_ssh_tunnel_info_inner(client, self, &options).await
+    }
+
     /// Start sshd in this sandbox and return SSH tunnel info.
     pub async fn start_ssh_tunnel(
         &self,
@@ -1309,6 +1327,24 @@ impl<'a> SandboxService<'a> {
         timeout_secs: f32,
     ) -> Result<HashMap<u32, SandboxTunnel>> {
         sandbox_tunnels_inner(self.client, sandbox, timeout_secs).await
+    }
+
+    /// Prepare SSH access by installing keys and starting sshd, without waiting on tunnel info.
+    pub async fn prepare_ssh_tunnel(
+        &mut self,
+        sandbox: &Sandbox,
+        options: SandboxSshOptions,
+    ) -> Result<()> {
+        sandbox_prepare_ssh_tunnel_inner(self.client, sandbox, &options).await
+    }
+
+    /// Wait for SSH tunnel information (host/port) to become available.
+    pub async fn get_ssh_tunnel_info(
+        &mut self,
+        sandbox: &Sandbox,
+        options: SandboxSshOptions,
+    ) -> Result<SandboxSshInfo> {
+        sandbox_get_ssh_tunnel_info_inner(self.client, sandbox, &options).await
     }
 
     /// Start sshd in a sandbox and return SSH tunnel info.
@@ -1582,6 +1618,15 @@ async fn sandbox_write_authorized_keys_inner(
     }
 }
 
+async fn sandbox_prepare_ssh_tunnel_inner(
+    client: &mut ModalClient,
+    sandbox: &Sandbox,
+    options: &SandboxSshOptions,
+) -> Result<()> {
+    sandbox_write_authorized_keys_inner(client, sandbox, &options.pub_keys).await?;
+    sandbox_start_sshd_inner(client, sandbox, options).await
+}
+
 async fn sandbox_wait_for_ssh_tunnel_inner(
     client: &mut ModalClient,
     sandbox: &Sandbox,
@@ -1598,7 +1643,7 @@ async fn sandbox_wait_for_ssh_tunnel_inner(
                     return Ok(SandboxSshInfo { host, port });
                 }
                 return Err(Error::Remote(
-                    "SSH port 22 not exposed. Create the sandbox with unencrypted port 22."
+                    "SSH port 22 not exposed. Create the sandbox with --ssh-ready or --ssh."
                         .to_string(),
                 ));
             }
@@ -1612,15 +1657,22 @@ async fn sandbox_wait_for_ssh_tunnel_inner(
     }
 }
 
+async fn sandbox_get_ssh_tunnel_info_inner(
+    client: &mut ModalClient,
+    sandbox: &Sandbox,
+    options: &SandboxSshOptions,
+) -> Result<SandboxSshInfo> {
+    sandbox_wait_for_ssh_tunnel_inner(client, sandbox, options).await
+}
+
 async fn sandbox_start_ssh_tunnel_inner(
     client: &mut ModalClient,
     sandbox: &Sandbox,
     options: SandboxSshOptions,
 ) -> Result<SandboxSshInfo> {
-    sandbox_write_authorized_keys_inner(client, sandbox, &options.pub_keys).await?;
-    sandbox_start_sshd_inner(client, sandbox, &options).await?;
+    sandbox_prepare_ssh_tunnel_inner(client, sandbox, &options).await?;
     sleep(Duration::from_millis(500)).await;
-    sandbox_wait_for_ssh_tunnel_inner(client, sandbox, &options).await
+    sandbox_get_ssh_tunnel_info_inner(client, sandbox, &options).await
 }
 
 async fn sandbox_from_name_inner(

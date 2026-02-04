@@ -57,14 +57,24 @@ pub enum SandboxCommands {
             help = "Read KEY from local env and attach as an ephemeral secret"
         )]
         local_secret: Vec<String>,
-        #[arg(long, help = "Start sshd and print SSH connection info")]
+        #[arg(
+            long,
+            help = "Start sshd and wait for SSH tunnel info (prints connection info)",
+            conflicts_with = "ssh_ready"
+        )]
         ssh: bool,
+        #[arg(
+            long = "ssh-ready",
+            help = "Prepare SSH access (copy keys, start sshd) without waiting for tunnel",
+            conflicts_with = "ssh"
+        )]
+        ssh_ready: bool,
         #[arg(
             long = "pub-key-source",
             alias = "pubkey-source",
             short = 'k',
             help = "SSH public key sources (file path or URL)",
-            requires = "ssh"
+            required_if_eq_any = [("ssh", "true"), ("ssh_ready", "true")]
         )]
         pub_key_source: Vec<String>,
         #[arg(long, help = "App name", default_value = "modalrs")]
@@ -157,7 +167,7 @@ pub enum SandboxCommands {
         #[arg(long, help = "Timeout in seconds")]
         timeout: Option<u32>,
     },
-    /// Start sshd in a sandbox and print connection info.
+    /// Wait for SSH tunnel info and optionally connect.
     Ssh {
         #[arg(help = "Sandbox ID")]
         sandbox_id: String,
@@ -170,6 +180,8 @@ pub enum SandboxCommands {
         pub_key_source: Vec<String>,
         #[arg(long = "secret-key", help = "Env keys to export in SSH sessions")]
         secret_key: Vec<String>,
+        #[arg(long, help = "Connect directly using ssh after tunnel is ready")]
+        connect: bool,
         #[arg(long, default_value = "30", help = "sshd start timeout in seconds")]
         timeout: u32,
         #[arg(long, default_value = "2", help = "Tunnel poll timeout in seconds")]
@@ -266,6 +278,7 @@ pub async fn run(args: SandboxArgs, env: Option<String>) -> Result<()> {
             modal_secret,
             local_secret,
             ssh,
+            ssh_ready,
             pub_key_source,
             app,
             image,
@@ -284,6 +297,7 @@ pub async fn run(args: SandboxArgs, env: Option<String>) -> Result<()> {
                 modal_secrets: modal_secret,
                 local_secrets: local_secret,
                 ssh,
+                ssh_ready,
                 pub_key_sources: pub_key_source,
                 app_name: app,
                 image_id: image,
@@ -322,6 +336,7 @@ pub async fn run(args: SandboxArgs, env: Option<String>) -> Result<()> {
             sandbox_id,
             pub_key_source,
             secret_key,
+            connect,
             timeout,
             tunnel_timeout,
             retries,
@@ -330,6 +345,7 @@ pub async fn run(args: SandboxArgs, env: Option<String>) -> Result<()> {
                 &sandbox_id,
                 &pub_key_source,
                 secret_key,
+                connect,
                 timeout,
                 tunnel_timeout,
                 retries,
@@ -399,6 +415,7 @@ struct CreateParams {
     modal_secrets: Vec<String>,
     local_secrets: Vec<String>,
     ssh: bool,
+    ssh_ready: bool,
     pub_key_sources: Vec<String>,
     app_name: String,
     image_id: Option<String>,
@@ -419,6 +436,7 @@ async fn create(params: CreateParams) -> Result<()> {
         modal_secrets,
         local_secrets,
         ssh,
+        ssh_ready,
         pub_key_sources,
         app_name,
         image_id,
@@ -469,7 +487,7 @@ async fn create(params: CreateParams) -> Result<()> {
         sandbox_options = sandbox_options.with_idle_timeout(idle_timeout);
     }
 
-    if ssh {
+    if ssh || ssh_ready {
         sandbox_options = sandbox_options.with_ssh_port();
     }
 
@@ -600,19 +618,22 @@ async fn create(params: CreateParams) -> Result<()> {
             .await?;
         eprintln!("Host: {}", info.host);
         eprintln!("Port: {}", info.port);
-        if keys.is_empty() {
-            eprintln!(
-                "Command: ssh -o StrictHostKeyChecking=accept-new root@{} -p {}",
-                info.host, info.port
-            );
-        } else {
-            eprintln!(
-                "Command: ssh -o StrictHostKeyChecking=accept-new -o SendEnv={} root@{} -p {}",
-                keys.join(","),
-                info.host,
-                info.port
-            );
-        }
+        let ssh_cmd = build_ssh_command(&info.host, info.port, &keys);
+        eprintln!("Command: {}", ssh_cmd.join(" "));
+    } else if ssh_ready {
+        let options = apply_ssh_sources(
+            SandboxSshOptions::default(),
+            &pub_key_sources,
+            &local_secrets,
+        )
+        .await?;
+        client
+            .sandboxes()
+            .prepare_ssh_tunnel(&sandbox, options)
+            .await?;
+        eprintln!("SSH setup complete. Port 22 is enabled and sshd is running.");
+        eprintln!("To connect later, run:");
+        eprintln!("  modalrs sandbox ssh {}", sandbox.id());
     }
 
     if output_enabled() {
@@ -835,6 +856,22 @@ async fn apply_ssh_sources(
     Ok(options)
 }
 
+fn build_ssh_command(host: &str, port: u32, secret_keys: &[String]) -> Vec<String> {
+    let mut cmd = vec![
+        "ssh".to_string(),
+        "-o".to_string(),
+        "StrictHostKeyChecking=accept-new".to_string(),
+    ];
+    for key in secret_keys {
+        cmd.push("-o".to_string());
+        cmd.push(format!("SendEnv={}", key));
+    }
+    cmd.push(format!("root@{}", host));
+    cmd.push("-p".to_string());
+    cmd.push(port.to_string());
+    cmd
+}
+
 async fn tunnels(sandbox_id: &str, json: bool) -> Result<()> {
     let mut client = ModalClient::connect().await?;
     let sandbox = client.sandboxes().from_id(sandbox_id).await?;
@@ -926,6 +963,7 @@ async fn ssh(
     sandbox_id: &str,
     pub_key_sources: &[String],
     secret_key: Vec<String>,
+    connect: bool,
     timeout: u32,
     tunnel_timeout: f32,
     retries: u32,
@@ -940,24 +978,31 @@ async fn ssh(
     let options = apply_ssh_sources(options, pub_key_sources, &secret_key).await?;
     let keys = options.secret_keys.clone();
 
+    if !pub_key_sources.is_empty() || !keys.is_empty() {
+        client
+            .sandboxes()
+            .prepare_ssh_tunnel(&sandbox, options.clone())
+            .await?;
+    }
+
     let info = client
         .sandboxes()
-        .start_ssh_tunnel(&sandbox, options)
+        .get_ssh_tunnel_info(&sandbox, options)
         .await?;
     println!("Host: {}", info.host);
     println!("Port: {}", info.port);
-    if keys.is_empty() {
-        println!(
-            "Command: ssh -o StrictHostKeyChecking=accept-new root@{} -p {}",
-            info.host, info.port
-        );
-    } else {
-        println!(
-            "Command: ssh -o StrictHostKeyChecking=accept-new -o SendEnv={} root@{} -p {}",
-            keys.join(","),
-            info.host,
-            info.port
-        );
+    let ssh_cmd = build_ssh_command(&info.host, info.port, &keys);
+    println!("Command: {}", ssh_cmd.join(" "));
+
+    if connect {
+        use std::process::Command;
+        let status = Command::new(&ssh_cmd[0])
+            .args(&ssh_cmd[1..])
+            .status()
+            .context("failed to run ssh")?;
+        if !status.success() {
+            bail!("SSH connection failed");
+        }
     }
     Ok(())
 }

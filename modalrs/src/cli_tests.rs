@@ -473,6 +473,7 @@ mod tests {
                     modal_secret,
                     local_secret,
                     ssh,
+                    ssh_ready,
                     pub_key_source,
                     app,
                     image,
@@ -489,6 +490,7 @@ mod tests {
                     assert!(modal_secret.is_empty());
                     assert!(local_secret.is_empty());
                     assert!(!ssh);
+                    assert!(!ssh_ready);
                     assert!(pub_key_source.is_empty());
                     assert_eq!(app, "modalrs");
                     assert!(image.is_none());
@@ -555,6 +557,7 @@ mod tests {
                     modal_secret,
                     local_secret,
                     ssh,
+                    ssh_ready,
                     pub_key_source,
                     app,
                     image,
@@ -571,6 +574,7 @@ mod tests {
                     assert!(modal_secret.is_empty());
                     assert!(local_secret.is_empty());
                     assert!(!ssh);
+                    assert!(!ssh_ready);
                     assert!(pub_key_source.is_empty());
                     assert_eq!(app, "my-app");
                     assert_eq!(image.as_deref(), Some("im-xxx"));
@@ -633,12 +637,14 @@ mod tests {
                     modal_secret,
                     local_secret,
                     ssh,
+                    ssh_ready,
                     ..
                 } => {
                     assert_eq!(name.as_deref(), Some("my-sandbox"));
                     assert_eq!(modal_secret, vec!["named-secret", "other-secret"]);
                     assert_eq!(local_secret, vec!["API_TOKEN"]);
                     assert!(!ssh);
+                    assert!(!ssh_ready);
                 }
                 _ => panic!("expected SandboxCommands::Create"),
             },
@@ -648,21 +654,6 @@ mod tests {
 
     #[test]
     fn parse_sandbox_create_with_ssh() {
-        let cli = Cli::parse_from(["modalrs", "sandbox", "create", "my-sandbox", "--ssh"]);
-        match cli.command {
-            Commands::Sandbox(args) => match args.command {
-                SandboxCommands::Create { name, ssh, .. } => {
-                    assert_eq!(name.as_deref(), Some("my-sandbox"));
-                    assert!(ssh);
-                }
-                _ => panic!("expected SandboxCommands::Create"),
-            },
-            _ => panic!("expected Commands::Sandbox"),
-        }
-    }
-
-    #[test]
-    fn parse_sandbox_create_with_pub_key_source() {
         let cli = Cli::parse_from([
             "modalrs",
             "sandbox",
@@ -677,17 +668,78 @@ mod tests {
                 SandboxCommands::Create {
                     name,
                     ssh,
+                    ssh_ready,
                     pub_key_source,
                     ..
                 } => {
                     assert_eq!(name.as_deref(), Some("my-sandbox"));
                     assert!(ssh);
+                    assert!(!ssh_ready);
                     assert_eq!(pub_key_source, vec!["~/.ssh/id_ed25519.pub"]);
                 }
                 _ => panic!("expected SandboxCommands::Create"),
             },
             _ => panic!("expected Commands::Sandbox"),
         }
+    }
+
+    #[test]
+    fn parse_sandbox_create_with_ssh_ready() {
+        let cli = Cli::parse_from([
+            "modalrs",
+            "sandbox",
+            "create",
+            "my-sandbox",
+            "--ssh-ready",
+            "--pub-key-source",
+            "~/.ssh/id_ed25519.pub",
+        ]);
+        match cli.command {
+            Commands::Sandbox(args) => match args.command {
+                SandboxCommands::Create {
+                    name,
+                    ssh,
+                    ssh_ready,
+                    pub_key_source,
+                    ..
+                } => {
+                    assert_eq!(name.as_deref(), Some("my-sandbox"));
+                    assert!(!ssh);
+                    assert!(ssh_ready);
+                    assert_eq!(pub_key_source, vec!["~/.ssh/id_ed25519.pub"]);
+                }
+                _ => panic!("expected SandboxCommands::Create"),
+            },
+            _ => panic!("expected Commands::Sandbox"),
+        }
+    }
+
+    #[test]
+    fn parse_sandbox_create_ssh_requires_pub_key() {
+        let err = Cli::try_parse_from(["modalrs", "sandbox", "create", "my-sandbox", "--ssh"]);
+        assert!(err.is_err());
+    }
+
+    #[test]
+    fn parse_sandbox_create_ssh_ready_requires_pub_key() {
+        let err =
+            Cli::try_parse_from(["modalrs", "sandbox", "create", "my-sandbox", "--ssh-ready"]);
+        assert!(err.is_err());
+    }
+
+    #[test]
+    fn parse_sandbox_create_ssh_conflicts_with_ssh_ready() {
+        let err = Cli::try_parse_from([
+            "modalrs",
+            "sandbox",
+            "create",
+            "my-sandbox",
+            "--ssh",
+            "--ssh-ready",
+            "--pub-key-source",
+            "~/.ssh/id_ed25519.pub",
+        ]);
+        assert!(err.is_err());
     }
 
     #[test]
@@ -738,6 +790,7 @@ mod tests {
             "FOO",
             "--secret-key",
             "BAR",
+            "--connect",
             "--timeout",
             "10",
             "--tunnel-timeout",
@@ -751,6 +804,7 @@ mod tests {
                     sandbox_id,
                     pub_key_source,
                     secret_key,
+                    connect,
                     timeout,
                     tunnel_timeout,
                     retries,
@@ -758,6 +812,7 @@ mod tests {
                     assert_eq!(sandbox_id, "sb-123456");
                     assert_eq!(pub_key_source, vec!["https://sshid.io/thehuman"]);
                     assert_eq!(secret_key, vec!["FOO", "BAR"]);
+                    assert!(connect);
                     assert_eq!(timeout, 10);
                     assert_eq!(tunnel_timeout, 3.0);
                     assert_eq!(retries, 2);
