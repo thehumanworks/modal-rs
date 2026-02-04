@@ -100,6 +100,10 @@ and adding follow-up tasks when necessary.
 - CLI env resolution falls back to the sole workspace environment (typically `main`) only when no default is configured; it should error if multiple environments exist.
 - For onboarding and examples, see `modalrs/README.md`; keep that doc updated as features land.
 
+## agi notes
+
+- `.env` injection in agi is implemented by parsing `.env` locally and using `SecretService::from_map` (there is no `Secret::from_dotenv` helper in the Rust SDK).
+
 ## Knowledge
 
 - Ratatui 0.30 notes for TUI scaffolding: `.codex/knowledge/ratatui-0.30-notes.md`
