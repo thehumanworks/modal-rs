@@ -4,7 +4,8 @@ import { persist } from 'zustand/middleware';
 interface AuthState {
   tokenId: string | null;
   tokenSecret: string | null;
-  setCredentials: (tokenId: string, tokenSecret: string) => void;
+  source: 'manual' | 'config' | null;
+  setCredentials: (tokenId: string, tokenSecret: string, source?: 'manual' | 'config') => void;
   clearCredentials: () => void;
   getToken: () => string | null;
 }
@@ -14,8 +15,10 @@ export const useAuthStore = create<AuthState>()(
     (set, get) => ({
       tokenId: null,
       tokenSecret: null,
-      setCredentials: (tokenId, tokenSecret) => set({ tokenId, tokenSecret }),
-      clearCredentials: () => set({ tokenId: null, tokenSecret: null }),
+      source: null,
+      setCredentials: (tokenId, tokenSecret, source = 'manual') =>
+        set({ tokenId, tokenSecret, source }),
+      clearCredentials: () => set({ tokenId: null, tokenSecret: null, source: null }),
       getToken: () => {
         const { tokenId, tokenSecret } = get();
         return tokenId && tokenSecret ? `${tokenId}:${tokenSecret}` : null;

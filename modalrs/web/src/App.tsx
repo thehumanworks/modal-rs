@@ -1,13 +1,35 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Sidebar } from './components/Sidebar';
 import { TerminalTabs } from './components/TerminalTabs';
 import { Settings } from './components/Settings';
 import { useAuthStore } from './stores/authStore';
+import { api } from './api/client';
 
 export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const hasCredentials = useAuthStore(s => !!s.tokenId);
+  const tokenId = useAuthStore(s => s.tokenId);
+  const tokenSecret = useAuthStore(s => s.tokenSecret);
+  const setCredentials = useAuthStore(s => s.setCredentials);
+  const hasCredentials = !!tokenId;
+  const attemptedAutoLoad = useRef(false);
+
+  useEffect(() => {
+    if (attemptedAutoLoad.current) return;
+    if (tokenId && tokenSecret) return;
+    attemptedAutoLoad.current = true;
+
+    api
+      .getLocalConfig()
+      .then((config) => {
+        if (config?.token_id && config?.token_secret) {
+          setCredentials(config.token_id, config.token_secret, 'config');
+        }
+      })
+      .catch(() => {
+        // Ignore errors and fall back to manual entry.
+      });
+  }, [tokenId, tokenSecret, setCredentials]);
 
   return (
     <div className="h-screen flex flex-col bg-terminal-bg text-terminal-text overflow-hidden">

@@ -8,7 +8,7 @@ interface Props {
 }
 
 export function Settings({ isOpen, onClose }: Props) {
-  const { tokenId, tokenSecret, setCredentials, clearCredentials } = useAuthStore();
+  const { tokenId, tokenSecret, setCredentials, clearCredentials, source } = useAuthStore();
   const [newTokenId, setNewTokenId] = useState(tokenId || '');
   const [newTokenSecret, setNewTokenSecret] = useState(tokenSecret || '');
 
@@ -16,7 +16,7 @@ export function Settings({ isOpen, onClose }: Props) {
 
   const handleSave = () => {
     if (newTokenId && newTokenSecret) {
-      setCredentials(newTokenId, newTokenSecret);
+      setCredentials(newTokenId, newTokenSecret, 'manual');
       onClose();
     }
   };
@@ -101,6 +101,33 @@ export function Settings({ isOpen, onClose }: Props) {
               autoComplete="off"
             />
           </div>
+
+          {source === 'config' && (
+            <div className="flex items-start gap-2 p-3 rounded-lg bg-terminal-elevated/50 border border-terminal-border">
+              <svg
+                className="w-4 h-4 text-accent-secondary mt-0.5 flex-shrink-0"
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M4 6.75A2.25 2.25 0 016.25 4.5h11.5A2.25 2.25 0 0120 6.75v10.5A2.25 2.25 0 0117.75 19.5H6.25A2.25 2.25 0 014 17.25V6.75z"
+                />
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M8 8.5h8M8 12h8M8 15.5h5"
+                />
+              </svg>
+              <p className="text-xs text-terminal-subtle">
+                Loaded from <span className="font-mono">~/.modal.toml</span> on this machine.
+              </p>
+            </div>
+          )}
 
           <div>
             <label className="block text-sm font-medium text-terminal-text mb-2">

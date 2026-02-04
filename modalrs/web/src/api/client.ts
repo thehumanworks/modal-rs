@@ -30,6 +30,22 @@ export interface Sandbox {
   status: 'running' | 'finished';
 }
 
+export interface LocalConfig {
+  token_id: string;
+  token_secret: string;
+  source: string;
+}
+
+async function fetchLocalConfig(): Promise<LocalConfig | null> {
+  const res = await fetch(`${API_BASE}/auth/local-config`);
+  if (res.status === 204) return null;
+  if (!res.ok) {
+    const error = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(error.error || 'Failed to load local config');
+  }
+  return res.json();
+}
+
 export const api = {
   listSandboxes: (): Promise<Sandbox[]> => fetchWithAuth('/sandboxes'),
 
@@ -38,6 +54,8 @@ export const api = {
   terminateSandbox: (id: string) => fetchWithAuth(`/sandboxes/${id}/terminate`, { method: 'POST' }),
 
   validateToken: () => fetchWithAuth('/auth/validate', { method: 'POST' }),
+
+  getLocalConfig: (): Promise<LocalConfig | null> => fetchLocalConfig(),
 
   getWebSocketUrl: (sandboxId: string, cols: number, rows: number): string => {
     const token = useAuthStore.getState().getToken();
