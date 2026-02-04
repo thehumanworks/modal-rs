@@ -15,6 +15,9 @@ pub struct Cli {
     #[arg(short, long, global = true, help = "Environment to use")]
     pub env: Option<String>,
 
+    #[arg(long, global = true, help = "Enable verbose log output")]
+    pub verbose: bool,
+
     #[command(subcommand)]
     pub command: Commands,
 }

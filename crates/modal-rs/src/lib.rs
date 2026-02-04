@@ -21,6 +21,15 @@
 //! }
 //! ```
 //!
+//! ## Output
+//!
+//! ```rust,no_run
+//! use modal_rs as modal;
+//!
+//! // Enable SDK log output globally for this scope.
+//! let _guard = modal::enable_output();
+//! ```
+//!
 //! ## Configuration
 //!
 //! By default, `ModalClient::connect()` loads credentials from `~/.modal.toml`.
@@ -69,6 +78,7 @@ pub mod dict;
 pub mod environment;
 pub mod error;
 pub mod image;
+pub mod output;
 pub mod pickle;
 pub mod sandbox;
 pub mod sandbox_filesystem;
@@ -79,7 +89,10 @@ pub mod volume;
 // Key public types
 pub use agent_images::{AgentImageBuilder, AgentImageKind, BaseImageOptions};
 pub use api::{SeekWhence, SystemErrorCode, VolumeFsVersion};
-pub use app::{App, AppCreateOptions, AppCreateResult, AppService};
+pub use app::{
+    App, AppCreateOptions, AppCreateResult, AppLogEntry, AppLogsBatch, AppLogsFollower,
+    AppLogsOptions, AppLogsStream, AppService,
+};
 pub use client::{AppOptions, ModalClient};
 pub use dict::{
     Dict, DictContentsStream, DictCreateOptions, DictDeleteOptions, DictFromNameOptions, DictInfo,
@@ -88,12 +101,16 @@ pub use dict::{
 pub use environment::{EnvironmentInfo, EnvironmentService};
 pub use error::{Error, Result};
 pub use image::{Image, ImageDockerfileCommandsOptions, ImageService};
+pub use modal::client::FileDescriptor;
+pub use output::{
+    OutputLogEntry, OutputOptions, enable_output, enable_output_with, output_enabled,
+};
 pub use sandbox::{
     Sandbox, SandboxExecExitStatus, SandboxExecOptions, SandboxExecOutput, SandboxExecOutputStream,
     SandboxExecPoller, SandboxExecResult, SandboxExecStream, SandboxInfo, SandboxListOptions,
-    SandboxLogEntry, SandboxLogFileDescriptor, SandboxLogsBatch, SandboxLogsOptions,
-    SandboxLogsStream, SandboxOptions, SandboxPtyInfo, SandboxPtyType, SandboxService,
-    SandboxSshInfo, SandboxSshOptions, SandboxTag, SandboxTaskInfo, SandboxTunnel,
+    SandboxLogEntry, SandboxLogFileDescriptor, SandboxLogsBatch, SandboxLogsFollower,
+    SandboxLogsOptions, SandboxLogsStream, SandboxOptions, SandboxPtyInfo, SandboxPtyType,
+    SandboxService, SandboxSshInfo, SandboxSshOptions, SandboxTag, SandboxTaskInfo, SandboxTunnel,
     SandboxVolumeMount, SandboxWaitResult,
 };
 pub use sandbox_filesystem::{SandboxFile, SandboxFilesystem};

@@ -9,12 +9,14 @@ use ignore::WalkBuilder;
 use modal_rs::agent_images::{
     AgentImageKind, DEFAULT_IMAGE_BUILDER_APP, ensure_image_builder_app, resolve_agent_image,
 };
+use modal_rs::output::write_output;
 use modal_rs::{
     AppOptions, Image, ModalClient, SandboxExecOptions, SandboxFilesystem, SandboxListOptions,
     SandboxLogFileDescriptor, SandboxLogsOptions, SandboxOptions, SandboxSshOptions,
     SandboxVolumeMount, SecretFromNameOptions, SystemErrorCode, VolumeFromNameOptions,
     VolumeFsVersion, VolumeUploadOptions,
 };
+use modal_rs::{OutputLogEntry, output_enabled};
 use path_slash::PathExt;
 use tokio::io::AsyncReadExt;
 use tokio::time::{Duration, sleep};
@@ -610,6 +612,19 @@ async fn create(params: CreateParams) -> Result<()> {
                 info.host,
                 info.port
             );
+        }
+    }
+
+    if output_enabled() {
+        let mut follower =
+            client
+                .sandboxes()
+                .logs_follow(&sandbox, SandboxLogsOptions::default(), true);
+        while let Some(batch) = follower.next_batch().await? {
+            for entry in batch.entries {
+                let output_entry = OutputLogEntry::from(&entry);
+                write_output(&output_entry)?;
+            }
         }
     }
     Ok(())

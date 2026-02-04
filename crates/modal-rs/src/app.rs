@@ -2,9 +2,14 @@
 
 use std::collections::HashMap;
 
-use crate::api::{AppCreateRequest, AppGetOrCreateRequest, AppState, ObjectCreationType};
+use crate::api::{
+    AppCreateRequest, AppGetLogsRequest, AppGetOrCreateRequest, AppState, FileDescriptor,
+    ObjectCreationType, TaskLogsBatch,
+};
 use crate::client::{AppOptions, ModalClient};
 use crate::error::Result;
+use tokio::time::{Duration, sleep};
+use tonic::Streaming;
 
 /// Represents a Modal application.
 #[derive(Debug, Clone)]
@@ -90,6 +95,196 @@ pub struct AppCreateResult {
     pub app_logs_url: String,
 }
 
+/// Options for reading app logs.
+#[derive(Debug, Clone)]
+pub struct AppLogsOptions {
+    pub timeout_secs: f32,
+    pub last_entry_id: Option<String>,
+    pub file_descriptor: Option<FileDescriptor>,
+    pub function_id: Option<String>,
+    pub parametrized_function_id: Option<String>,
+    pub input_id: Option<String>,
+    pub task_id: Option<String>,
+    pub function_call_id: Option<String>,
+    pub sandbox_id: Option<String>,
+}
+
+impl Default for AppLogsOptions {
+    fn default() -> Self {
+        Self {
+            timeout_secs: 2.0,
+            last_entry_id: None,
+            file_descriptor: None,
+            function_id: None,
+            parametrized_function_id: None,
+            input_id: None,
+            task_id: None,
+            function_call_id: None,
+            sandbox_id: None,
+        }
+    }
+}
+
+/// Single log line from app logs.
+#[derive(Debug, Clone)]
+pub struct AppLogEntry {
+    pub message: String,
+    pub timestamp: f64,
+    pub timestamp_ns: Option<u64>,
+    pub file_descriptor: FileDescriptor,
+}
+
+/// Batch of log entries returned by AppGetLogs.
+#[derive(Debug, Clone)]
+pub struct AppLogsBatch {
+    pub entries: Vec<AppLogEntry>,
+    pub entry_id: Option<String>,
+    pub eof: bool,
+    pub app_done: bool,
+    pub task_id: Option<String>,
+    pub function_id: Option<String>,
+    pub input_id: Option<String>,
+    pub image_id: Option<String>,
+    pub pty_exec_id: Option<String>,
+    pub root_function_id: Option<String>,
+    pub ttl_days: Option<u32>,
+}
+
+/// Streaming logs reader for app logs.
+pub struct AppLogsStream {
+    inner: Streaming<TaskLogsBatch>,
+}
+
+impl AppLogsStream {
+    pub async fn next_batch(&mut self) -> Result<Option<AppLogsBatch>> {
+        let Some(batch) = self.inner.message().await? else {
+            return Ok(None);
+        };
+
+        let entries = batch
+            .items
+            .into_iter()
+            .map(|item| {
+                let file_descriptor = FileDescriptor::try_from(item.file_descriptor)
+                    .unwrap_or(FileDescriptor::Unspecified);
+                AppLogEntry {
+                    message: item.data,
+                    timestamp: item.timestamp,
+                    timestamp_ns: if item.timestamp_ns == 0 {
+                        None
+                    } else {
+                        Some(item.timestamp_ns)
+                    },
+                    file_descriptor,
+                }
+            })
+            .collect();
+
+        Ok(Some(AppLogsBatch {
+            entries,
+            entry_id: if batch.entry_id.is_empty() {
+                None
+            } else {
+                Some(batch.entry_id)
+            },
+            eof: batch.eof,
+            app_done: batch.app_done,
+            task_id: if batch.task_id.is_empty() {
+                None
+            } else {
+                Some(batch.task_id)
+            },
+            function_id: if batch.function_id.is_empty() {
+                None
+            } else {
+                Some(batch.function_id)
+            },
+            input_id: if batch.input_id.is_empty() {
+                None
+            } else {
+                Some(batch.input_id)
+            },
+            image_id: if batch.image_id.is_empty() {
+                None
+            } else {
+                Some(batch.image_id)
+            },
+            pty_exec_id: if batch.pty_exec_id.is_empty() {
+                None
+            } else {
+                Some(batch.pty_exec_id)
+            },
+            root_function_id: if batch.root_function_id.is_empty() {
+                None
+            } else {
+                Some(batch.root_function_id)
+            },
+            ttl_days: if batch.ttl_days == 0 {
+                None
+            } else {
+                Some(batch.ttl_days)
+            },
+        }))
+    }
+}
+
+/// Streaming helper that follows app logs until EOF (or until follow is disabled).
+pub struct AppLogsFollower<'a> {
+    client: &'a mut ModalClient,
+    app: App,
+    options: AppLogsOptions,
+    follow: bool,
+    last_entry_id: Option<String>,
+    reached_eof: bool,
+    stream: Option<AppLogsStream>,
+}
+
+impl<'a> AppLogsFollower<'a> {
+    fn new(client: &'a mut ModalClient, app: &App, options: AppLogsOptions, follow: bool) -> Self {
+        Self {
+            client,
+            app: app.clone(),
+            last_entry_id: options.last_entry_id.clone(),
+            options,
+            follow,
+            reached_eof: false,
+            stream: None,
+        }
+    }
+
+    pub async fn next_batch(&mut self) -> Result<Option<AppLogsBatch>> {
+        if self.reached_eof || (!self.follow && self.stream.is_none()) {
+            return Ok(None);
+        }
+
+        loop {
+            if self.stream.is_none() {
+                let mut options = self.options.clone();
+                options.last_entry_id = self.last_entry_id.clone();
+                self.stream = Some(app_logs_inner(self.client, &self.app, options).await?);
+            }
+
+            if let Some(batch) = self.stream.as_mut().unwrap().next_batch().await? {
+                if let Some(entry_id) = &batch.entry_id {
+                    self.last_entry_id = Some(entry_id.clone());
+                }
+                if batch.eof {
+                    self.reached_eof = true;
+                }
+                return Ok(Some(batch));
+            }
+
+            self.stream = None;
+
+            if self.reached_eof || !self.follow {
+                return Ok(None);
+            }
+
+            sleep(Duration::from_millis(250)).await;
+        }
+    }
+}
+
 /// Namespaced app operations for ModalClient.
 pub struct AppService<'a> {
     client: &'a mut ModalClient,
@@ -153,4 +348,43 @@ impl<'a> AppService<'a> {
             app_logs_url: response.app_logs_url,
         })
     }
+
+    /// Stream app logs.
+    pub async fn logs(&mut self, app: &App, options: AppLogsOptions) -> Result<AppLogsStream> {
+        app_logs_inner(self.client, app, options).await
+    }
+
+    /// Create a log follower that fetches app logs until EOF (or until follow is disabled).
+    pub fn logs_follow(
+        &mut self,
+        app: &App,
+        options: AppLogsOptions,
+        follow: bool,
+    ) -> AppLogsFollower<'_> {
+        AppLogsFollower::new(self.client, app, options, follow)
+    }
+}
+
+async fn app_logs_inner(
+    client: &mut ModalClient,
+    app: &App,
+    options: AppLogsOptions,
+) -> Result<AppLogsStream> {
+    let request = AppGetLogsRequest {
+        app_id: app.id.clone(),
+        timeout: options.timeout_secs,
+        last_entry_id: options.last_entry_id.unwrap_or_default(),
+        file_descriptor: options
+            .file_descriptor
+            .unwrap_or(FileDescriptor::Unspecified) as i32,
+        function_id: options.function_id.unwrap_or_default(),
+        parametrized_function_id: options.parametrized_function_id.unwrap_or_default(),
+        input_id: options.input_id.unwrap_or_default(),
+        task_id: options.task_id.unwrap_or_default(),
+        function_call_id: options.function_call_id.unwrap_or_default(),
+        sandbox_id: options.sandbox_id.unwrap_or_default(),
+    };
+
+    let stream = client.inner_mut().app_get_logs(request).await?.into_inner();
+    Ok(AppLogsStream { inner: stream })
 }

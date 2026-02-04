@@ -1011,6 +1011,68 @@ impl SandboxLogsStream {
     }
 }
 
+/// Streaming helper that follows sandbox logs until EOF (or until follow is disabled).
+pub struct SandboxLogsFollower<'a> {
+    client: &'a mut ModalClient,
+    sandbox: Sandbox,
+    options: SandboxLogsOptions,
+    follow: bool,
+    last_entry_id: Option<String>,
+    reached_eof: bool,
+    stream: Option<SandboxLogsStream>,
+}
+
+impl<'a> SandboxLogsFollower<'a> {
+    fn new(
+        client: &'a mut ModalClient,
+        sandbox: &Sandbox,
+        options: SandboxLogsOptions,
+        follow: bool,
+    ) -> Self {
+        Self {
+            client,
+            sandbox: sandbox.clone(),
+            last_entry_id: options.last_entry_id.clone(),
+            options,
+            follow,
+            reached_eof: false,
+            stream: None,
+        }
+    }
+
+    pub async fn next_batch(&mut self) -> Result<Option<SandboxLogsBatch>> {
+        if self.reached_eof || (!self.follow && self.stream.is_none()) {
+            return Ok(None);
+        }
+
+        loop {
+            if self.stream.is_none() {
+                let mut options = self.options.clone();
+                options.last_entry_id = self.last_entry_id.clone();
+                self.stream = Some(sandbox_logs_inner(self.client, &self.sandbox, options).await?);
+            }
+
+            if let Some(batch) = self.stream.as_mut().unwrap().next_batch().await? {
+                if let Some(entry_id) = &batch.entry_id {
+                    self.last_entry_id = Some(entry_id.clone());
+                }
+                if batch.eof {
+                    self.reached_eof = true;
+                }
+                return Ok(Some(batch));
+            }
+
+            self.stream = None;
+
+            if self.reached_eof || !self.follow {
+                return Ok(None);
+            }
+
+            sleep(Duration::from_millis(250)).await;
+        }
+    }
+}
+
 /// Sandbox tag for filtering list requests.
 #[derive(Debug, Clone)]
 pub struct SandboxTag {
@@ -1279,6 +1341,16 @@ impl<'a> SandboxService<'a> {
         options: SandboxLogsOptions,
     ) -> Result<SandboxLogsStream> {
         sandbox_logs_inner(self.client, sandbox, options).await
+    }
+
+    /// Create a log follower that fetches sandbox logs until EOF (or until follow is disabled).
+    pub fn logs_follow(
+        &mut self,
+        sandbox: &Sandbox,
+        options: SandboxLogsOptions,
+        follow: bool,
+    ) -> SandboxLogsFollower<'_> {
+        SandboxLogsFollower::new(self.client, sandbox, options, follow)
     }
 
     /// Access sandbox filesystem operations.
