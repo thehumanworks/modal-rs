@@ -57,17 +57,25 @@ sb_id=$(modalrs sandbox create my-sandbox --volume my-vol:/workdir --upload-cwd)
 # Create a sandbox with secrets
 sb_id=$(modalrs sandbox create my-sandbox --modal-secret my-secret --local-secret API_TOKEN)
 
-# Start sshd and print SSH connection info
+# Prepare a sandbox for SSH without waiting for the tunnel.
+sb_id=$(modalrs sandbox create my-sandbox --ssh-ready --pub-key-source ~/.ssh/id_ed25519.pub)
+#
+# Later, wait for tunnel info (and optionally connect).
+modalrs sandbox ssh "$sb_id"
+modalrs sandbox ssh "$sb_id" --connect
+#
+# If you need to (re)install keys or restart sshd on an existing sandbox:
 modalrs sandbox ssh "$sb_id" --pub-key-source ~/.ssh/id_ed25519.pub
 #
 # Or fetch keys from a URL.
 modalrs sandbox ssh "$sb_id" --pub-key-source https://sshid.io/thehuman
 #
-# Or create with --ssh to open port 22 and print the SSH command.
+# Or create with --ssh to open port 22 and print the SSH command immediately.
 # (Sandbox ID is still printed to stdout; SSH info prints to stderr.)
 sb_id=$(modalrs sandbox create my-sandbox --ssh --pub-key-source ~/.ssh/id_ed25519.pub)
 #
-# If you pass --local-secret KEY, the SSH command will include:
+# If you pass --local-secret KEY (or --secret-key on `sandbox ssh`), the SSH
+# command will include:
 #   -o SendEnv=KEY
 #
 # Note: --pub-key-source file paths are read on the machine running modalrs.

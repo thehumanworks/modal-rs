@@ -338,9 +338,11 @@ Tests are organized by module:
 
 ### SSH Access
 
-- **SSH auth failures**: `modalrs sandbox ssh` and `sandbox create --ssh` install `authorized_keys`
-  from `--pub-key-source` (local path or https URL). Paths resolve on the machine running the CLI,
-  so use an https URL when running inside Modal or other remote environments.
+- **SSH auth failures**: `modalrs sandbox create --ssh-ready` and `--ssh` install `authorized_keys`
+  from `--pub-key-source` (local path or https URL). `modalrs sandbox ssh` waits for tunnel info
+  and can (re)install keys or restart sshd when `--pub-key-source` is provided. Paths resolve on
+  the machine running the CLI, so use an https URL when running inside Modal or other remote
+  environments.
 
 ### Clippy Warnings
 
