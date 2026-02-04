@@ -12,9 +12,11 @@ use ignore::WalkBuilder;
 use modal_rs::agent_images::{
     AgentImageKind, DEFAULT_IMAGE_BUILDER_APP, ensure_image_builder_app, resolve_agent_image,
 };
+use modal_rs::volume::{Volume, VolumeFromNameOptions, VolumeUploadFile, VolumeUploadOptions};
 use modal_rs::{
     App, AppOptions, Image, ModalClient, Sandbox, SandboxExecOptions, SandboxFilesystem,
     SandboxListOptions, SandboxSshOptions, Secret, SecretFromMapOptions, SystemErrorCode,
+    VolumeFsVersion,
 };
 use path_slash::PathExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -435,6 +437,21 @@ async fn create_and_setup_sandbox(
         options = options.with_secrets(ctx.secrets.clone());
     }
 
+    let mut workdir_volume = None;
+    if ctx.upload_files.is_some() {
+        let volume_name = workdir_volume_name(&ctx.app, &ctx.name, index, ctx.suffix_index);
+        let volume = client
+            .volumes()
+            .from_name(
+                &volume_name,
+                &ctx.app.environment,
+                VolumeFromNameOptions::create_if_missing().with_version(VolumeFsVersion::V2),
+            )
+            .await?;
+        options = options.with_volume(&volume, &ctx.workdir);
+        workdir_volume = Some(volume);
+    }
+
     let sandbox = Sandbox::create(client, &ctx.app, &ctx.image, options).await?;
 
     if let Some(bytes) = ctx.codex_auth_bytes.as_deref() {
@@ -443,8 +460,8 @@ async fn create_and_setup_sandbox(
         }
     }
 
-    if let Some(files) = ctx.upload_files.as_ref() {
-        upload_cwd(client, &sandbox, &ctx.workdir, files, ctx.put_concurrency).await?;
+    if let (Some(files), Some(volume)) = (ctx.upload_files.as_ref(), workdir_volume.as_ref()) {
+        upload_cwd(client, volume, files, ctx.put_concurrency).await?;
     }
 
     for spec in &ctx.extra_specs {
@@ -467,6 +484,19 @@ fn sandbox_name(base: &Option<String>, index: usize, suffix_index: bool) -> Opti
         Some(format!("{name}-{index}"))
     } else {
         Some(name.to_string())
+    }
+}
+
+fn workdir_volume_name(
+    app: &App,
+    base: &Option<String>,
+    index: usize,
+    suffix_index: bool,
+) -> String {
+    if let Some(name) = sandbox_name(base, index, suffix_index) {
+        format!("{name}-workdir")
+    } else {
+        format!("{}-workdir-{}", app.id, index)
     }
 }
 
@@ -602,13 +632,48 @@ async fn run_exec(client: &mut ModalClient, sandbox: &Sandbox, command: Vec<Stri
 
 async fn upload_cwd(
     client: &mut ModalClient,
-    sandbox: &Sandbox,
-    workdir: &str,
+    volume: &Volume,
     files: &Arc<Vec<(PathBuf, String)>>,
     concurrency: usize,
 ) -> Result<()> {
-    let mut fs = sandbox.filesystem(client).await?;
-    upload_files(&mut fs, workdir, files, concurrency).await
+    let uploads = collect_volume_uploads(files, concurrency).await?;
+    let options = VolumeUploadOptions::overwrite().with_put_concurrency(concurrency.max(1));
+    client.volumes().upload(volume, uploads, options).await?;
+    Ok(())
+}
+
+async fn collect_volume_uploads(
+    files: &Arc<Vec<(PathBuf, String)>>,
+    concurrency: usize,
+) -> Result<Vec<VolumeUploadFile>> {
+    let concurrency = concurrency.max(1);
+    let results: Vec<Result<VolumeUploadFile>> = stream::iter(files.iter().cloned())
+        .map(|(local_path, rel)| async move {
+            let data = tokio::fs::read(&local_path)
+                .await
+                .with_context(|| format!("read file {}", local_path.display()))?;
+            let mut upload = VolumeUploadFile::new(rel, data);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = tokio::fs::metadata(&local_path)
+                    .await
+                    .with_context(|| format!("read metadata {}", local_path.display()))?
+                    .permissions()
+                    .mode();
+                upload = upload.with_mode(mode);
+            }
+            Ok(upload)
+        })
+        .buffer_unordered(concurrency)
+        .collect()
+        .await;
+
+    let mut uploads = Vec::with_capacity(results.len());
+    for result in results {
+        uploads.push(result?);
+    }
+    Ok(uploads)
 }
 
 async fn upload_extra(
@@ -1604,5 +1669,23 @@ mod tests {
         let specs = parse_extra_specs(&[spec], "/workdir").expect("parse specs");
         assert_eq!(specs.len(), 1);
         assert_eq!(specs[0].remote_path, "/workdir/subdir/file.txt");
+    }
+
+    #[test]
+    fn workdir_volume_name_uses_sandbox_name_when_set() {
+        let app = App::new("ap-123", "agi", "main");
+        let base = Some("demo".to_string());
+        assert_eq!(workdir_volume_name(&app, &base, 0, false), "demo-workdir");
+        assert_eq!(workdir_volume_name(&app, &base, 2, true), "demo-2-workdir");
+    }
+
+    #[test]
+    fn workdir_volume_name_falls_back_to_app_id() {
+        let app = App::new("ap-123", "agi", "main");
+        let base = None;
+        assert_eq!(
+            workdir_volume_name(&app, &base, 0, false),
+            "ap-123-workdir-0"
+        );
     }
 }

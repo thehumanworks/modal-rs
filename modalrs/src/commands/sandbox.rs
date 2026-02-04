@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use clap::{ArgGroup, Args, Subcommand};
@@ -9,16 +11,14 @@ use ignore::WalkBuilder;
 use modal_rs::agent_images::{
     AgentImageKind, DEFAULT_IMAGE_BUILDER_APP, ensure_image_builder_app, resolve_agent_image,
 };
-use modal_rs::output::write_output;
 use modal_rs::{
-    AppOptions, Image, ModalClient, SandboxExecOptions, SandboxFilesystem, SandboxListOptions,
-    SandboxLogFileDescriptor, SandboxLogsOptions, SandboxOptions, SandboxSshOptions,
-    SandboxVolumeMount, SecretFromNameOptions, SystemErrorCode, VolumeFromNameOptions,
-    VolumeFsVersion, VolumeUploadFile, VolumeUploadOptions,
+    AppOptions, Image, ModalClient, Sandbox, SandboxExecExitStatus, SandboxExecOptions,
+    SandboxFilesystem, SandboxListOptions, SandboxLogFileDescriptor, SandboxLogsOptions,
+    SandboxOptions, SandboxSshOptions, SandboxVolumeMount, SecretFromNameOptions, SystemErrorCode,
+    VolumeFromNameOptions, VolumeFsVersion, VolumeUploadFile, VolumeUploadOptions,
 };
-use modal_rs::{OutputLogEntry, output_enabled};
 use path_slash::PathExt;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::{Duration, sleep};
 
 use crate::commands::{
@@ -112,6 +112,12 @@ pub enum SandboxCommands {
             help = "Parallel upload concurrency"
         )]
         put_concurrency: usize,
+        #[arg(
+            long,
+            short = 'c',
+            help = "Command to run after sandbox creation (executed via sh -c)"
+        )]
+        cmd: Option<String>,
     },
     /// Get a sandbox ID from its name
     Id {
@@ -292,6 +298,7 @@ pub async fn run(args: SandboxArgs, env: Option<String>) -> Result<()> {
             idle_timeout,
             upload_cwd,
             put_concurrency,
+            cmd,
         } => {
             create(CreateParams {
                 env,
@@ -311,6 +318,7 @@ pub async fn run(args: SandboxArgs, env: Option<String>) -> Result<()> {
                 idle_timeout,
                 upload_cwd,
                 put_concurrency,
+                cmd,
             })
             .await
         }
@@ -429,6 +437,70 @@ struct CreateParams {
     idle_timeout: Option<u32>,
     upload_cwd: bool,
     put_concurrency: usize,
+    cmd: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct GitRepoInfo {
+    user_name: Option<String>,
+    user_email: Option<String>,
+    default_branch: Option<String>,
+}
+
+/// Execute a command in the sandbox and stream output to stderr.
+async fn run_sandbox_cmd_streaming(
+    client: &mut ModalClient,
+    sandbox: &Sandbox,
+    workdir: &str,
+    cmd: &str,
+) -> Result<i32> {
+    let command = vec!["sh".to_string(), "-c".to_string(), cmd.to_string()];
+    let options = SandboxExecOptions::new(command).with_workdir(workdir.to_string());
+    let mut exec = client.sandboxes().exec_stream(sandbox, options).await?;
+
+    let mut stdout_rx = exec.take_stdout().context("no stdout")?;
+    let mut stderr_rx = exec.take_stderr().context("no stderr")?;
+    let wait_handle = exec.take_wait().context("no wait handle")?;
+
+    let stdout_task = tokio::spawn(async move {
+        let mut out = tokio::io::stderr();
+        while let Some(chunk) = stdout_rx.recv().await {
+            if let Ok(data) = chunk {
+                if !data.is_empty() {
+                    let _ = out.write_all(&data).await;
+                    let _ = out.flush().await;
+                }
+            }
+        }
+    });
+
+    let stderr_task = tokio::spawn(async move {
+        let mut out = tokio::io::stderr();
+        while let Some(chunk) = stderr_rx.recv().await {
+            if let Ok(data) = chunk {
+                if !data.is_empty() {
+                    let _ = out.write_all(&data).await;
+                    let _ = out.flush().await;
+                }
+            }
+        }
+    });
+
+    let exit_status = wait_handle
+        .await
+        .context("wait failed")?
+        .context("exec failed")?;
+
+    let _ = tokio::time::timeout(
+        Duration::from_millis(500),
+        futures_util::future::join(stdout_task, stderr_task),
+    )
+    .await;
+
+    match exit_status {
+        SandboxExecExitStatus::Code(code) => Ok(code),
+        SandboxExecExitStatus::Signal(sig) => bail!("command killed by signal {}", sig),
+    }
 }
 
 async fn create(params: CreateParams) -> Result<()> {
@@ -450,7 +522,17 @@ async fn create(params: CreateParams) -> Result<()> {
         idle_timeout,
         upload_cwd,
         put_concurrency,
+        cmd,
     } = params;
+
+    let has_github_token = has_github_token_secret(&modal_secrets, &local_secrets);
+    let cwd = if upload_cwd || has_github_token {
+        Some(std::env::current_dir().context("resolve current working directory")?)
+    } else {
+        None
+    };
+    let git_info = cwd.as_ref().and_then(|cwd| git_repo_info(cwd));
+
     let mut client = ModalClient::connect().await?;
     let environment = env_name(&mut client, env).await?;
 
@@ -571,11 +653,9 @@ async fn create(params: CreateParams) -> Result<()> {
     let mut deferred_upload = None;
     if upload_cwd {
         if let Some((volume, vol_name)) = upload_volume {
-            let cwd = std::env::current_dir().context("resolve current working directory")?;
-            let options = UploadCollectOptions::default()
-                .with_exclude_names(SANDBOX_UPLOAD_EXCLUDES.iter().copied())
-                .allow_empty(true);
-            let files = collect_upload_files_with_options(&cwd, "", options).await?;
+            let cwd = cwd.as_ref().context("resolve current working directory")?;
+            let options = UploadCollectOptions::default().allow_empty(true);
+            let files = collect_upload_files_for_cwd(cwd, "", options).await?;
             let err_style = OutputStyle::stderr();
             if files.is_empty() {
                 eprintln!(
@@ -603,11 +683,11 @@ async fn create(params: CreateParams) -> Result<()> {
                 );
             }
         } else {
-            let cwd = std::env::current_dir().context("resolve current working directory")?;
+            let cwd = cwd.as_ref().context("resolve current working directory")?;
             let options = UploadCollectOptions::default()
                 .with_exclude_names(SANDBOX_UPLOAD_EXCLUDES.iter().copied())
                 .allow_empty(true);
-            let files = collect_upload_files_with_options(&cwd, "", options).await?;
+            let files = collect_upload_files_for_cwd(cwd, "", options).await?;
             let err_style = OutputStyle::stderr();
             if files.is_empty() {
                 eprintln!(
@@ -646,6 +726,42 @@ async fn create(params: CreateParams) -> Result<()> {
                 uploaded, workdir
             ))
         );
+    }
+
+    // Set up git config when uploading a git repo
+    if let Some(info) = &git_info
+        && let Err(err) =
+            setup_git_in_sandbox(&mut client, &sandbox, &workdir, info, has_github_token).await
+    {
+        let err_style = OutputStyle::stderr();
+        eprintln!(
+            "{}",
+            err_style.warning(&format!("Warning: failed to set up git in sandbox: {err}"))
+        );
+    }
+
+    // Execute --cmd if provided
+    if let Some(cmd_str) = &cmd {
+        let err_style = OutputStyle::stderr();
+        eprintln!("{}", err_style.subtle(&format!("Running: {}", cmd_str)));
+
+        match run_sandbox_cmd_streaming(&mut client, &sandbox, &workdir, cmd_str).await {
+            Ok(0) => {
+                eprintln!("{}", err_style.success("Command completed successfully"));
+            }
+            Ok(code) => {
+                eprintln!(
+                    "{}",
+                    err_style.warning(&format!("Warning: command exited with code {}", code))
+                );
+            }
+            Err(err) => {
+                eprintln!(
+                    "{}",
+                    err_style.warning(&format!("Warning: command execution failed: {}", err))
+                );
+            }
+        }
     }
 
     if ssh {
@@ -705,17 +821,331 @@ async fn create(params: CreateParams) -> Result<()> {
         }
     }
 
-    if output_enabled() {
-        let mut sandboxes = client.sandboxes();
-        let mut follower = sandboxes.logs_follow(&sandbox, SandboxLogsOptions::default(), true);
-        while let Some(batch) = follower.next_batch().await? {
-            for entry in batch.entries {
-                let output_entry = OutputLogEntry::from(&entry);
-                write_output(&output_entry)?;
-            }
+    Ok(())
+}
+
+fn has_github_token_secret(modal_secrets: &[String], local_secrets: &[String]) -> bool {
+    modal_secrets
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case("github"))
+        || local_secrets
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case("GITHUB_TOKEN"))
+}
+
+fn git_repo_info(root: &Path) -> Option<GitRepoInfo> {
+    let inside = git_command_output(root, &["rev-parse", "--is-inside-work-tree"]);
+    let has_git_dir = root.join(".git").exists();
+    if inside.as_deref().map(str::trim) != Some("true") && !has_git_dir {
+        return None;
+    }
+
+    Some(GitRepoInfo {
+        user_name: git_command_output(root, &["config", "--get", "user.name"]),
+        user_email: git_command_output(root, &["config", "--get", "user.email"]),
+        default_branch: git_command_output(root, &["config", "--get", "init.defaultBranch"]),
+    })
+}
+
+fn git_command_output(root: &Path, args: &[&str]) -> Option<String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if stdout.is_empty() {
+        None
+    } else {
+        Some(stdout)
+    }
+}
+
+async fn collect_upload_files_for_cwd(
+    root: &Path,
+    base_remote: &str,
+    options: UploadCollectOptions,
+) -> Result<Vec<VolumeUploadFile>> {
+    let mut files = collect_upload_files_with_options(root, base_remote, options).await?;
+    let materialized = match materialize_git_dir(root) {
+        Ok(materialized) => materialized,
+        Err(err) => {
+            let err_style = OutputStyle::stderr();
+            eprintln!(
+                "{}",
+                err_style.warning(&format!(
+                    "Warning: failed to materialize linked git directory: {err}"
+                ))
+            );
+            None
+        }
+    };
+
+    if let Some(materialized) = materialized {
+        let git_remote_path = join_remote(base_remote, ".git");
+        files.retain(|file| file.path != git_remote_path);
+        let git_files = collect_upload_files_with_options(
+            materialized.path(),
+            &git_remote_path,
+            UploadCollectOptions::default().respect_gitignore(false),
+        )
+        .await?;
+        files.extend(git_files);
+    }
+
+    Ok(files)
+}
+
+struct MaterializedGitDir {
+    path: PathBuf,
+}
+
+impl MaterializedGitDir {
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for MaterializedGitDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+fn materialize_git_dir(root: &Path) -> Result<Option<MaterializedGitDir>> {
+    let git_file = root.join(".git");
+    if !git_file.is_file() {
+        return Ok(None);
+    }
+
+    let Some(gitdir) = parse_gitdir_file(&git_file)? else {
+        return Ok(None);
+    };
+    let gitdir = if gitdir.is_absolute() {
+        gitdir
+    } else {
+        root.join(gitdir)
+    };
+
+    if !gitdir.exists() {
+        bail!("linked git directory '{}' does not exist", gitdir.display());
+    }
+
+    let common_dir = resolve_common_git_dir(&gitdir)?;
+    if !common_dir.exists() {
+        bail!(
+            "linked git common directory '{}' does not exist",
+            common_dir.display()
+        );
+    }
+
+    let temp_dir = create_temp_dir("gitdir")?;
+    copy_dir_recursive(&common_dir, &temp_dir)?;
+    if gitdir != common_dir {
+        copy_dir_recursive(&gitdir, &temp_dir)?;
+    }
+
+    let _ = std::fs::remove_file(temp_dir.join("commondir"));
+    let _ = std::fs::remove_file(temp_dir.join("gitdir"));
+
+    Ok(Some(MaterializedGitDir { path: temp_dir }))
+}
+
+fn parse_gitdir_file(path: &Path) -> Result<Option<PathBuf>> {
+    let contents = std::fs::read_to_string(path)
+        .with_context(|| format!("read gitdir file {}", path.display()))?;
+    let line = contents.lines().next().unwrap_or("").trim();
+    let Some(rest) = line.strip_prefix("gitdir:") else {
+        return Ok(None);
+    };
+    let gitdir = rest.trim();
+    if gitdir.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(PathBuf::from(gitdir)))
+}
+
+fn resolve_common_git_dir(gitdir: &Path) -> Result<PathBuf> {
+    let commondir_path = gitdir.join("commondir");
+    if !commondir_path.is_file() {
+        return Ok(gitdir.to_path_buf());
+    }
+
+    let contents = std::fs::read_to_string(&commondir_path)
+        .with_context(|| format!("read commondir {}", commondir_path.display()))?;
+    let commondir = contents.lines().next().unwrap_or("").trim();
+    if commondir.is_empty() {
+        return Ok(gitdir.to_path_buf());
+    }
+
+    let commondir_path = Path::new(commondir);
+    if commondir_path.is_absolute() {
+        Ok(commondir_path.to_path_buf())
+    } else {
+        Ok(gitdir.join(commondir_path))
+    }
+}
+
+fn create_temp_dir(prefix: &str) -> Result<PathBuf> {
+    let mut dir = std::env::temp_dir();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let pid = std::process::id();
+    dir.push(format!("modalrs-{prefix}-{pid}-{nanos}"));
+    std::fs::create_dir_all(&dir).with_context(|| format!("create temp dir {}", dir.display()))?;
+    Ok(dir)
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
+    std::fs::create_dir_all(dst).with_context(|| format!("create dir {}", dst.display()))?;
+    for entry in std::fs::read_dir(src).with_context(|| format!("read dir {}", src.display()))? {
+        let entry = entry.with_context(|| format!("read entry in {}", src.display()))?;
+        let path = entry.path();
+        let target = dst.join(entry.file_name());
+        let file_type = entry
+            .file_type()
+            .with_context(|| format!("read file type {}", path.display()))?;
+        if file_type.is_dir() {
+            copy_dir_recursive(&path, &target)?;
+        } else {
+            std::fs::copy(&path, &target)
+                .with_context(|| format!("copy {} -> {}", path.display(), target.display()))?;
         }
     }
     Ok(())
+}
+
+async fn setup_git_in_sandbox(
+    client: &mut ModalClient,
+    sandbox: &modal_rs::Sandbox,
+    workdir: &str,
+    info: &GitRepoInfo,
+    setup_github_credentials: bool,
+) -> Result<()> {
+    let user_name = info
+        .user_name
+        .clone()
+        .or_else(|| std::env::var("GIT_AUTHOR_NAME").ok())
+        .or_else(|| std::env::var("GIT_COMMITTER_NAME").ok())
+        .or_else(|| std::env::var("USER").ok())
+        .unwrap_or_else(|| "modalrs".to_string());
+    let user_email = info
+        .user_email
+        .clone()
+        .or_else(|| std::env::var("GIT_AUTHOR_EMAIL").ok())
+        .or_else(|| std::env::var("GIT_COMMITTER_EMAIL").ok())
+        .or_else(|| std::env::var("EMAIL").ok())
+        .unwrap_or_else(|| "modalrs@local".to_string());
+
+    // Basic git config that's always needed when uploading a git repo
+    let mut commands: Vec<Vec<String>> = vec![
+        vec![
+            "git".to_string(),
+            "config".to_string(),
+            "--global".to_string(),
+            "user.name".to_string(),
+            user_name,
+        ],
+        vec![
+            "git".to_string(),
+            "config".to_string(),
+            "--global".to_string(),
+            "user.email".to_string(),
+            user_email,
+        ],
+        // Required for git 2.35.2+ to work with directories owned by different users
+        vec![
+            "git".to_string(),
+            "config".to_string(),
+            "--global".to_string(),
+            "safe.directory".to_string(),
+            "*".to_string(),
+        ],
+    ];
+
+    // GitHub-specific config only when credentials are available
+    if setup_github_credentials {
+        let helper = "!f() { echo username=x-access-token; echo password=$GITHUB_TOKEN; }; f";
+        commands.extend([
+            vec![
+                "git".to_string(),
+                "config".to_string(),
+                "--global".to_string(),
+                "credential.https://github.com.helper".to_string(),
+                helper.to_string(),
+            ],
+            vec![
+                "git".to_string(),
+                "config".to_string(),
+                "--global".to_string(),
+                "url.https://github.com/.insteadOf".to_string(),
+                "git@github.com:".to_string(),
+            ],
+            vec![
+                "git".to_string(),
+                "config".to_string(),
+                "--global".to_string(),
+                "url.https://github.com/.insteadOf".to_string(),
+                "ssh://git@github.com/".to_string(),
+            ],
+        ]);
+    }
+
+    if let Some(default_branch) = info.default_branch.clone() {
+        commands.push(vec![
+            "git".to_string(),
+            "config".to_string(),
+            "--global".to_string(),
+            "init.defaultBranch".to_string(),
+            default_branch,
+        ]);
+    }
+
+    for command in commands {
+        run_sandbox_command(client, sandbox, workdir, command).await?;
+    }
+
+    Ok(())
+}
+
+async fn run_sandbox_command(
+    client: &mut ModalClient,
+    sandbox: &modal_rs::Sandbox,
+    workdir: &str,
+    command: Vec<String>,
+) -> Result<()> {
+    let options = SandboxExecOptions::new(command.clone()).with_workdir(workdir.to_string());
+    let result = client.sandboxes().exec(sandbox, options).await?;
+
+    match result.exit_status {
+        modal_rs::SandboxExecExitStatus::Code(0) => Ok(()),
+        modal_rs::SandboxExecExitStatus::Code(code) => {
+            let stderr = result
+                .stderr
+                .as_deref()
+                .map(|data| String::from_utf8_lossy(data).trim().to_string())
+                .unwrap_or_default();
+            bail!(
+                "command {:?} failed with exit code {}{}",
+                command,
+                code,
+                if stderr.is_empty() {
+                    "".to_string()
+                } else {
+                    format!(": {stderr}")
+                }
+            );
+        }
+        modal_rs::SandboxExecExitStatus::Signal(signal) => {
+            bail!("command {:?} killed by signal {}", command, signal);
+        }
+    }
 }
 
 async fn resolve_sandbox_image(
@@ -1783,9 +2213,13 @@ fn parse_cp_endpoint(raw: &str) -> Result<CpEndpoint> {
 
 #[cfg(test)]
 mod tests {
-    use super::{SANDBOX_UPLOAD_EXCLUDES, normalize_abs_path, sandbox_upload_path};
+    use super::{
+        SANDBOX_UPLOAD_EXCLUDES, collect_upload_files_for_cwd, normalize_abs_path,
+        sandbox_upload_path,
+    };
     use crate::commands::helpers::{UploadCollectOptions, collect_upload_files_with_options};
     use std::path::{Path, PathBuf};
+    use std::process::Command;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn create_temp_dir(prefix: &str) -> PathBuf {
@@ -1869,5 +2303,85 @@ mod tests {
         assert!(!paths.contains(&"ignored.log".to_string()));
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn sandbox_upload_materializes_linked_git_dir() {
+        if Command::new("git").arg("--version").output().is_err() {
+            return;
+        }
+
+        let repo = create_temp_dir("sandbox-upload-repo");
+        let status = Command::new("git")
+            .arg("init")
+            .arg(&repo)
+            .status()
+            .expect("git init");
+        assert!(status.success(), "git init failed");
+        write_file(&repo.join("file.txt"), "hello");
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .arg("add")
+            .arg(".")
+            .status()
+            .expect("git add");
+        assert!(status.success(), "git add failed");
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["-c", "user.name=Test User"])
+            .args(["-c", "user.email=test@example.com"])
+            .args(["commit", "-m", "init"])
+            .status()
+            .expect("git commit");
+        assert!(status.success(), "git commit failed");
+
+        let worktree = create_temp_dir("sandbox-upload-worktree");
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .arg("worktree")
+            .arg("add")
+            .arg(&worktree)
+            .status()
+            .expect("git worktree add");
+        assert!(status.success(), "git worktree add failed");
+        write_file(&worktree.join("file.txt"), "hello world");
+
+        let options = UploadCollectOptions::default()
+            .with_exclude_names(SANDBOX_UPLOAD_EXCLUDES.iter().copied());
+        let files = collect_upload_files_for_cwd(&worktree, "", options)
+            .await
+            .expect("collect files");
+
+        let sandbox_root = create_temp_dir("sandbox-upload-materialized");
+        for file in files {
+            let rel = file.path.trim_start_matches('/');
+            let dest = sandbox_root.join(rel);
+            if let Some(parent) = dest.parent() {
+                std::fs::create_dir_all(parent).expect("create parent");
+            }
+            std::fs::write(&dest, &file.data).expect("write file");
+        }
+
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(&sandbox_root)
+            .arg("status")
+            .arg("--porcelain")
+            .output()
+            .expect("git status");
+        assert!(
+            status.status.success(),
+            "git status failed: {}",
+            String::from_utf8_lossy(&status.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&status.stdout);
+        assert!(stdout.contains("file.txt"));
+
+        let _ = std::fs::remove_dir_all(&sandbox_root);
+        let _ = std::fs::remove_dir_all(&worktree);
+        let _ = std::fs::remove_dir_all(&repo);
     }
 }

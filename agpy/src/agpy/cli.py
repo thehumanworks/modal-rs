@@ -13,7 +13,7 @@ def create_codex_sandbox(
     timeout: int = 86400,
     idle_timeout: int = 86400,
     volume: list[str] | None = None,
-    copy_cwd: bool = True,
+    copy_cwd: bool = False,
     setup_git: bool = True,
 ):
     """
@@ -56,7 +56,7 @@ def create_claude_code_sandbox(
     timeout: int = 86400,
     idle_timeout: int = 86400,
     volume: list[str] | None = None,
-    copy_cwd: bool = True,
+    copy_cwd: bool = False,
     setup_git: bool = True,
 ):
     """
@@ -70,15 +70,13 @@ def create_claude_code_sandbox(
     with modal.enable_output():
         try:
             volumes = (
-                [
-                    {
-                        mp: modal.Volume.from_name(v, create_if_missing=True, version=2)
-                        for (v, mp) in vol.split(":")
-                    }
+                {
+                    mp: modal.Volume.from_name(v, create_if_missing=True, version=2)
                     for vol in volume
-                ]
+                    for (v, mp) in [vol.split(":")]
+                }
                 if volume is not None and len(volume) > 0
-                else None
+                else {}
             )
             sb = sandbox.create(
                 agent="claude_code",
@@ -98,7 +96,7 @@ def create_cursor_agent_sandbox(
     timeout: int = 86400,
     idle_timeout: int = 86400,
     volume: list[str] | None = None,
-    copy_cwd: bool = True,
+    copy_cwd: bool = False,
     setup_git: bool = True,
 ):
     """
@@ -112,15 +110,13 @@ def create_cursor_agent_sandbox(
     with modal.enable_output():
         try:
             volumes = (
-                [
-                    {
-                        mp: modal.Volume.from_name(v, create_if_missing=True, version=2)
-                        for (v, mp) in vol.split(":")
-                    }
+                {
+                    mp: modal.Volume.from_name(v, create_if_missing=True, version=2)
                     for vol in volume
-                ]
+                    for (v, mp) in [vol.split(":")]
+                }
                 if volume is not None and len(volume) > 0
-                else None
+                else {}
             )
             sb = sandbox.create(
                 agent="cursor_agent",

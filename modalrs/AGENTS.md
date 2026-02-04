@@ -324,6 +324,7 @@ Tests are organized by module:
 ## Sandbox Upload Notes
 
 - `sandbox create --upload-cwd` respects `.gitignore`/global gitignore rules but does **not** exclude `.git`; only `target` is skipped by default. If no volume is mounted at `--workdir`, files are uploaded directly to the sandbox filesystem.
+- If the local checkout uses a linked `.git` file (git worktree/submodule style), materialize the linked gitdir so the sandbox has a standalone `.git` directory and `git status` works after upload.
 
 ## Web UI Notes
 

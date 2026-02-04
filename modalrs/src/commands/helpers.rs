@@ -49,10 +49,21 @@ fn confirm_with_io<R: BufRead, W: Write>(
     bail!("Confirmation required");
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct UploadCollectOptions {
     pub allow_empty: bool,
     pub exclude_names: Vec<String>,
+    pub respect_gitignore: bool,
+}
+
+impl Default for UploadCollectOptions {
+    fn default() -> Self {
+        Self {
+            allow_empty: false,
+            exclude_names: Vec::new(),
+            respect_gitignore: true,
+        }
+    }
 }
 
 impl UploadCollectOptions {
@@ -67,6 +78,11 @@ impl UploadCollectOptions {
         S: Into<String>,
     {
         self.exclude_names.extend(names.into_iter().map(Into::into));
+        self
+    }
+
+    pub fn respect_gitignore(mut self, respect_gitignore: bool) -> Self {
+        self.respect_gitignore = respect_gitignore;
         self
     }
 }
@@ -89,28 +105,31 @@ pub async fn collect_upload_files_with_options(
         .map(OsString::from)
         .collect();
 
-    let walker = WalkBuilder::new(&root)
-        .hidden(false)
-        .git_ignore(true)
-        .git_global(true)
-        .git_exclude(true)
-        .ignore(false)
-        .parents(true)
-        .filter_entry(move |entry| {
-            if entry.path() == root_for_filter {
-                return true;
-            }
-            if exclude_names.is_empty() {
-                return true;
-            }
-            if exclude_names.contains(entry.file_name())
-                && entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false)
-            {
-                return false;
-            }
-            true
-        })
-        .build();
+    let mut walker = WalkBuilder::new(&root);
+    walker.hidden(false).ignore(false).parents(true);
+    if options.respect_gitignore {
+        walker.git_ignore(true).git_global(true).git_exclude(true);
+    } else {
+        walker
+            .git_ignore(false)
+            .git_global(false)
+            .git_exclude(false);
+    }
+    let walker = walker.filter_entry(move |entry| {
+        if entry.path() == root_for_filter {
+            return true;
+        }
+        if exclude_names.is_empty() {
+            return true;
+        }
+        if exclude_names.contains(entry.file_name())
+            && entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false)
+        {
+            return false;
+        }
+        true
+    });
+    let walker = walker.build();
 
     let mut files = Vec::new();
     for result in walker {

@@ -8,6 +8,7 @@ import shlex
 import shutil
 import tarfile
 import tempfile
+import uuid
 from typing_extensions import Literal
 import urllib.request
 from . import image as img
@@ -19,7 +20,7 @@ _app: modal.App | None = None
 def _get_app() -> modal.App:
     global _app
     if _app is None:
-        _app = modal.App.lookup("modalpy", create_if_missing=True)
+        _app = modal.App.lookup("agi", create_if_missing=True)
     return _app
 
 
@@ -124,6 +125,207 @@ def setup_git_identity(sb: modal.Sandbox):
         return True
     except Exception as e:
         print(f"[WARNING] failed to setup git identity: {e}")
+        return False
+
+
+def get_local_git_branch() -> str | None:
+    """Get the current branch name from the local git repository."""
+    import git
+
+    try:
+        repo = git.Repo(pathlib.Path.cwd(), search_parent_directories=True)
+        return repo.active_branch.name
+    except Exception:
+        return None
+
+
+def get_local_git_remote_url() -> str | None:
+    """Get the remote URL from the local git repository (prefers 'origin')."""
+    import git
+
+    try:
+        repo = git.Repo(pathlib.Path.cwd(), search_parent_directories=True)
+        if "origin" in [r.name for r in repo.remotes]:
+            return repo.remotes.origin.url
+        elif repo.remotes:
+            return repo.remotes[0].url
+        return None
+    except Exception:
+        return None
+
+
+def _normalize_git_repo(repo: str) -> tuple[str, bool]:
+    """
+    Normalize a git repository reference to a clone-able format.
+
+    Args:
+        repo: Either a full URL (https://, git@) or shorthand (owner/repo).
+
+    Returns:
+        Tuple of (normalized_repo, is_shorthand) where is_shorthand indicates
+        if the input was in owner/repo format (should use gh clone).
+    """
+    # Check if it's already a full URL
+    if repo.startswith(("https://", "http://", "git@", "ssh://")):
+        return repo, False
+
+    # Check if it looks like owner/repo format (no protocol, contains exactly one /)
+    parts = repo.split("/")
+    if len(parts) == 2 and all(p and not p.startswith(".") for p in parts):
+        # It's shorthand format like "owner/repo"
+        return repo, True
+
+    # Assume it's a URL or path that git can handle
+    return repo, False
+
+
+def clone_repo_in_sandbox(
+    sb: modal.Sandbox,
+    git_clone: str,
+    git_base_branch: str | None,
+    git_feature_branch: str | None,
+    workdir: str = "/workdir",
+) -> bool:
+    """
+    Clone a git repository in the sandbox, optionally checkout a base branch,
+    and optionally create a feature branch from it.
+
+    Args:
+        sb: The sandbox to clone into.
+        git_clone: Repository to clone. Can be:
+            - Full URL: https://github.com/owner/repo.git, git@github.com:owner/repo.git
+            - Shorthand: owner/repo (uses gh CLI with your GitHub auth)
+        git_base_branch: The base branch to checkout after cloning.
+            If None, uses the repo's default branch (usually main/master).
+        git_feature_branch: A new feature branch to create from the base branch.
+            If None, stays on the base branch.
+        workdir: The directory to clone into.
+
+    Returns:
+        True if successful, False otherwise.
+    """
+    try:
+        repo, is_shorthand = _normalize_git_repo(git_clone)
+
+        if is_shorthand:
+            # Use gh repo clone for shorthand format (handles auth automatically)
+            print(f"[INFO] Cloning {repo} to {workdir} using gh...")
+            clone_cmd = ["gh", "repo", "clone", repo, workdir]
+        else:
+            # Use git clone for full URLs
+            print(f"[INFO] Cloning {repo} to {workdir}...")
+            clone_cmd = ["git", "clone", repo, workdir]
+
+        p = sb.exec(*clone_cmd)
+        p.wait()
+        if p.returncode != 0:
+            error = p.stderr.read()
+            print(f"[ERROR] Failed to clone repository: {error}")
+            return False
+
+        # Checkout base branch if specified
+        if git_base_branch:
+            print(f"[INFO] Checking out base branch: {git_base_branch}")
+            p = sb.exec("git", "checkout", git_base_branch, workdir=workdir)
+            p.wait()
+            if p.returncode != 0:
+                error = p.stderr.read()
+                print(f"[ERROR] Failed to checkout base branch: {error}")
+                return False
+
+        # Create feature branch if specified
+        if git_feature_branch:
+            print(f"[INFO] Creating feature branch: {git_feature_branch}")
+            p = sb.exec("git", "checkout", "-b", git_feature_branch, workdir=workdir)
+            p.wait()
+            if p.returncode != 0:
+                error = p.stderr.read()
+                print(f"[ERROR] Failed to create feature branch: {error}")
+                return False
+
+        return True
+    except Exception as e:
+        print(f"[ERROR] Failed to clone repository: {e}")
+        return False
+
+
+def checkout_or_create_branch_in_sandbox(
+    sb: modal.Sandbox,
+    git_base_branch: str | None,
+    git_feature_branch: str | None,
+    workdir: str = "/workdir",
+) -> bool:
+    """
+    Checkout a base branch and/or create a feature branch in an existing git repo.
+
+    Args:
+        sb: The sandbox with an existing git repo.
+        git_base_branch: The base branch to checkout. If None, stays on current branch.
+        git_feature_branch: A new feature branch to create. If None, stays on base branch.
+        workdir: The working directory with the git repo.
+
+    Returns:
+        True if successful, False otherwise.
+    """
+    try:
+        # Checkout base branch if specified
+        if git_base_branch:
+            # Check if the branch exists locally
+            p = sb.exec(
+                "git", "rev-parse", "--verify", git_base_branch, workdir=workdir
+            )
+            p.wait()
+            branch_exists_locally = p.returncode == 0
+
+            if branch_exists_locally:
+                print(f"[INFO] Checking out existing local branch: {git_base_branch}")
+                p = sb.exec("git", "checkout", git_base_branch, workdir=workdir)
+            else:
+                # Check if branch exists on remote
+                p = sb.exec(
+                    "git",
+                    "ls-remote",
+                    "--heads",
+                    "origin",
+                    git_base_branch,
+                    workdir=workdir,
+                )
+                p.wait()
+                branch_exists_remote = bool(p.stdout.read().strip())
+
+                if branch_exists_remote:
+                    print(f"[INFO] Checking out remote branch: {git_base_branch}")
+                    p = sb.exec(
+                        "git",
+                        "checkout",
+                        "-b",
+                        git_base_branch,
+                        "origin/" + git_base_branch,
+                        workdir=workdir,
+                    )
+                else:
+                    print(f"[ERROR] Base branch does not exist: {git_base_branch}")
+                    return False
+
+            p.wait()
+            if p.returncode != 0:
+                error = p.stderr.read()
+                print(f"[ERROR] Failed to checkout base branch: {error}")
+                return False
+
+        # Create feature branch if specified
+        if git_feature_branch:
+            print(f"[INFO] Creating feature branch: {git_feature_branch}")
+            p = sb.exec("git", "checkout", "-b", git_feature_branch, workdir=workdir)
+            p.wait()
+            if p.returncode != 0:
+                error = p.stderr.read()
+                print(f"[ERROR] Failed to create feature branch: {error}")
+                return False
+
+        return True
+    except Exception as e:
+        print(f"[ERROR] Failed to checkout/create branch: {e}")
         return False
 
 
@@ -280,17 +482,33 @@ def setup_and_start_ssh_tunnel(
 
 def list_sandboxes():
     print("[INFO] Listing sandboxes...")
-    return {
-        "sandboxes": list(
-            map(
-                lambda s: {
-                    "id": s.object_id,
-                    "name": s._name if "_name" in s.__dict__ else None,
-                },
-                modal.Sandbox.list(app_id=_get_app().app_id),
-            )
-        )
-    }
+    sandboxes = list(modal.Sandbox.list(app_id=_get_app().app_id))
+
+    # Build a map of workdir volume names to volume info
+    workdir_volumes: dict[str, dict] = {}
+    for vol in modal.Volume.list():
+        if vol.name and vol.name.startswith("workdir-"):
+            workdir_volumes[vol.name] = {
+                "name": vol.name,
+                "id": vol.object_id,
+            }
+
+    results = []
+    for sb in sandboxes:
+        sandbox_info: dict = {
+            "id": sb.object_id,
+            "name": sb._name if "_name" in sb.__dict__ else None,
+        }
+        # Check for associated workdir volume
+        expected_volume_name = f"workdir-{sb.object_id}"
+        if expected_volume_name in workdir_volumes:
+            sandbox_info["workdir_volume"] = workdir_volumes[expected_volume_name]
+        else:
+            sandbox_info["workdir_volume"] = None
+
+        results.append(sandbox_info)
+
+    return {"sandboxes": results}
 
 
 def create(
@@ -300,14 +518,50 @@ def create(
     timeout: int = 86400,
     idle_timeout: int = 86400,
     volumes: dict[str, modal.Volume] = dict(),
-    copy_cwd: bool = True,
+    copy_cwd: bool = False,
     setup_git: bool = True,
 ):
     """
+    Create a sandbox for the specified agent.
+
+    Args:
+        agent: The agent type to create the sandbox for.
+        modal_secret_names: Modal secret names to attach.
+        local_secret_keys: Local environment keys to attach as secrets.
+        timeout: The timeout for the sandbox in seconds.
+        idle_timeout: The idle timeout for the sandbox in seconds.
+        volumes: Volumes to mount to the sandbox.
+        copy_cwd: Whether to copy the current directory to the sandbox (default: False).
+        setup_git: Whether to setup git identity in the sandbox.
+
     NOTE: `git` setup reads from local git config (user.name, user.email)
     """
+    workdir_volume_name = f"workdir-{uuid.uuid4()}"
+    workdir_volume = modal.Volume.from_name(
+        workdir_volume_name, create_if_missing=True, version=2
+    )
+    if copy_cwd:
+        cwd = pathlib.Path.cwd()
+        files_to_upload = filter_out_gitignore(cwd, include_git=True)
+
+        def upload_file(batch, local_file: pathlib.Path, remote_path: str):
+            batch.put_file(local_file, remote_path)
+
+        with workdir_volume.batch_upload(force=True) as batch:
+            with ThreadPoolExecutor(
+                max_workers=max((os.cpu_count() or 1) * 2, 4)
+            ) as executor:
+                futures = [
+                    executor.submit(
+                        upload_file, batch, cwd / rel_path, rel_path.as_posix()
+                    )
+                    for rel_path in files_to_upload
+                ]
+                wait(futures)
+
     with modal.enable_output():
         image = img.__dict__[f"get_{agent}_image"]()
+
         sb = modal.Sandbox.create(
             app=_get_app(),
             image=image,
@@ -318,24 +572,29 @@ def create(
             ),
             timeout=timeout,
             idle_timeout=idle_timeout,
-            volumes=volumes,
+            volumes={**volumes, "/workdir": workdir_volume},
             unencrypted_ports=[22],
             encrypted_ports=[3000, 4096, 5173, 8000, 8080, 8081],
             env={"IS_SANDBOX": "1", "HOME": "/root"},
         )
+
         with ThreadPoolExecutor(
             max_workers=max((os.cpu_count() or 1) * 2, 4)
         ) as executor:
             futures = []
             futures.append(executor.submit(copy_auth_files_to_sandbox, sb, agent))
-            if copy_cwd:
-                futures.append(
-                    executor.submit(
-                        copy_files_to_sandbox, sb, pathlib.Path.cwd(), "/workdir"
-                    )
+            futures.append(
+                executor.submit(
+                    workdir_volume.rename,
+                    old_name=workdir_volume_name,
+                    new_name=f"workdir-{sb.object_id}",
                 )
+            )
+
             if setup_git:
                 futures.append(executor.submit(setup_git_identity, sb))
+
+            # Wait for git identity setup before git operations
             wait(futures)
 
         return sb
