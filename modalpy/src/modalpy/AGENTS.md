@@ -30,3 +30,7 @@ Where SANDBOX_ID is being used in the commands above, it should also be possible
 - Local sandbox name aliases are stored at `~/.modalpy/sandboxes.json` to support `--sandbox-name`.
 - When copying local files to a sandbox, always compute relative POSIX paths from the local root and join them to the remote base path; joining a remote base with an absolute local path drops the remote prefix.
 - Gitignore filtering should be rooted at the local copy base (not `cwd`), include `.git` explicitly, and prune ignored directories during traversal to avoid needless work.
+
+## Notes (Fire CLI)
+- CLI entrypoints in `cli.py`, `image.py`, and `dockerfile_generator.py` now use `modalpy.fire_utils.Fire` instead of `fire.Fire`.
+- `modalpy.fire_utils` normalizes kebab-case flags (e.g. `--continue-last`) to snake_case, expands unique single-letter short flags (e.g. `-c`), and treats boolean flags without explicit values as `True` (or `--no-<flag>` as `False`) even when followed by positional args.

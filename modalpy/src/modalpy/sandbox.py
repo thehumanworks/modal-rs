@@ -21,7 +21,7 @@ def _get_app() -> modal.App:
 
 
 def get_secrets(
-    agent: Literal["codex", "claude_code", "gemini", "opencode"],
+    agent: Literal["codex", "claude_code", "gemini", "opencode", "cursor_agent"],
     modal_secret_names: list[str] | None = None,
     local_secret_keys: list[str] | None = None,
 ):
@@ -48,12 +48,15 @@ def get_secrets(
             )
         case "opencode":
             secrets.extend([modal.Secret.from_name("opencode")])
+        case "cursor_agent":
+            secrets.extend([modal.Secret.from_name("cursor-agent")])
 
     return secrets
 
 
 def copy_auth_files_to_sandbox(
-    sb: modal.Sandbox, agent: Literal["codex", "claude_code", "gemini", "opencode"]
+    sb: modal.Sandbox,
+    agent: Literal["codex", "claude_code", "gemini", "opencode", "cursor_agent"],
 ):
     if not modal.is_local():
         return
@@ -86,6 +89,9 @@ def copy_auth_files_to_sandbox(
                 os.path.expanduser("~/.local/share/opencode/auth.json"),
                 "/root/.local/share/opencode/auth.json",
             )
+        case "cursor_agent":
+            # Cursor agent auth files - to be determined
+            pass
 
 
 def setup_git_identity(sb: modal.Sandbox):
@@ -119,11 +125,14 @@ def setup_git_identity(sb: modal.Sandbox):
 
 
 def create(
-    agent: Literal["codex", "claude_code", "gemini", "opencode"],
+    agent: Literal["codex", "claude_code", "gemini", "opencode", "cursor_agent"],
     modal_secret_names: list[str] | None = None,
     local_secret_keys: list[str] | None = None,
-    with_cwd_copy: bool = True,
-    with_git_setup: bool = True,
+    timeout: int = 86400,
+    idle_timeout: int = 86400,
+    volumes: dict[str, modal.Volume] | None = None,
+    copy_cwd: bool = True,
+    setup_git: bool = True,
 ):
     """
     NOTE: `git` setup reads from local git config (user.name, user.email)
@@ -138,8 +147,9 @@ def create(
                 modal_secret_names=modal_secret_names,
                 local_secret_keys=local_secret_keys,
             ),
-            timeout=86400,
-            idle_timeout=3600,
+            timeout=timeout,
+            idle_timeout=idle_timeout,
+            volumes=volumes,
             env={"IS_SANDBOX": "1", "HOME": "/root"},
         )
         with ThreadPoolExecutor(
@@ -147,13 +157,13 @@ def create(
         ) as executor:
             futures = []
             futures.append(executor.submit(copy_auth_files_to_sandbox, sb, agent))
-            if with_cwd_copy:
+            if copy_cwd:
                 futures.append(
                     executor.submit(
                         copy_files_to_sandbox, sb, pathlib.Path.cwd(), "/workdir"
                     )
                 )
-            if with_git_setup:
+            if setup_git:
                 futures.append(executor.submit(setup_git_identity, sb))
             wait(futures)
 

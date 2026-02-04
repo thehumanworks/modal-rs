@@ -64,3 +64,14 @@ def set_opencode_image_id(image_id: str):
 def get_opencode_image_id() -> str | None:
     """Get the opencode image ID."""
     return get_image_id("opencode")
+
+
+def set_cursor_agent_image_id(image_id: str):
+    """Set the cursor_agent image ID."""
+    set_image_id("cursor_agent", image_id)
+    return {"image_id": image_id, "name": "cursor_agent"}
+
+
+def get_cursor_agent_image_id() -> str | None:
+    """Get the cursor_agent image ID."""
+    return get_image_id("cursor_agent")

@@ -293,8 +293,6 @@ def build_opencode_dockerfile() -> str:
 if __name__ == "__main__":
     import sys
 
-    import fire
-
     def generate(
         image_type: str = "base",
         output: str | None = None,
@@ -327,4 +325,6 @@ if __name__ == "__main__":
         else:
             print(dockerfile)
 
-    fire.Fire({"generate": generate})
+    from . import fire_utils
+
+    fire_utils.Fire({"generate": generate})

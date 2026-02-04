@@ -141,6 +141,14 @@ class ImageBuilder:
         )
         return self
 
+    def with_cursor_agent(self):
+        self.image = self.image.env({"IS_SANDBOX": "1"}).run_commands(
+            "curl https://cursor.com/install -fsS | bash",
+            "ln -s /root/.local/bin/cursor-agent /usr/local/bin/agent",
+            "mkdir -p /root/.cursor-agent",
+        )
+        return self
+
     def with_workdir(self, workdir: str | None = None) -> Self:
         if not workdir:
             return self
@@ -221,6 +229,15 @@ def build_opencode_image() -> modal.Image:
     return image
 
 
+def build_cursor_agent_image(force_build: bool = False) -> modal.Image:
+    if force_build:
+        os.environ["MODAL_FORCE_BUILD"] = "1"
+    with modal.enable_output():
+        image = ImageBuilder.build_from_base().with_cursor_agent().build(modal_app=app)
+    config.set_image_id("cursor_agent", image.object_id)
+    return image
+
+
 def get_base_image(use_latest: bool = True):
     if use_latest and (base_image_id := config.get_base_image_id()):
         return modal.Image.from_id(base_image_id)
@@ -251,6 +268,12 @@ def get_gemini_image(use_latest: bool = True):
     return build_gemini_image()
 
 
+def get_cursor_agent_image(use_latest: bool = True):
+    if use_latest and (cursor_agent_image_id := config.get_cursor_agent_image_id()):
+        return modal.Image.from_id(cursor_agent_image_id)
+    return build_cursor_agent_image()
+
+
 def _image_id(fn):
     @wraps(fn)
     def wrapper(*args, **kwargs):
@@ -260,8 +283,7 @@ def _image_id(fn):
 
 
 def main():
-    import fire
-
+    from . import fire_utils
     from .dockerfile_generator import (
         build_base_dockerfile,
         build_claude_code_dockerfile,
@@ -270,7 +292,7 @@ def main():
         build_opencode_dockerfile,
     )
 
-    fire.Fire(
+    fire_utils.Fire(
         {
             "get": {
                 "base": _image_id(get_base_image),
@@ -278,6 +300,7 @@ def main():
                 "claude_code": _image_id(get_claude_code_image),
                 "gemini": _image_id(get_gemini_image),
                 "opencode": _image_id(get_opencode_image),
+                "cursor_agent": _image_id(get_cursor_agent_image),
             },
             "build": {
                 "base": _image_id(build_base_image),
@@ -285,6 +308,7 @@ def main():
                 "claude_code": _image_id(build_claude_code_image),
                 "gemini": _image_id(build_gemini_image),
                 "opencode": _image_id(build_opencode_image),
+                "cursor_agent": _image_id(build_cursor_agent_image),
             },
             "set": {
                 "base": config.set_base_image_id,
@@ -292,6 +316,7 @@ def main():
                 "claude_code": config.set_claude_code_image_id,
                 "gemini": config.set_gemini_image_id,
                 "opencode": config.set_opencode_image_id,
+                "cursor_agent": config.set_cursor_agent_image_id,
             },
             "dockerfile": {
                 "base": build_base_dockerfile,
