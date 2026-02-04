@@ -2,7 +2,6 @@ import os
 import shlex
 from functools import wraps
 from typing import Final, Self
-import requests
 import modal
 
 from . import config
@@ -148,19 +147,6 @@ class ImageBuilder:
         self.image = self.image.workdir(workdir)
         return self
 
-    def with_ssh(self, ssh_pubkeys: list[str] | None = None) -> Self:
-        if not ssh_pubkeys:
-            return self
-        self.image = self.image.run_commands(
-            "mkdir -p /run/sshd /root/.ssh",
-            "chmod 700 /root/.ssh",
-        )
-        for ssh_pubkey in ssh_pubkeys:
-            command = f"printf '%s\\n' {shlex.quote(ssh_pubkey)} >> /root/.ssh/authorized_keys"
-            self.image = self.image.run_commands(command)
-        self.image = self.image.run_commands("chmod 600 /root/.ssh/authorized_keys")
-        return self
-
     def build(
         self,
         modal_app: modal.App | None = None,
@@ -169,7 +155,9 @@ class ImageBuilder:
         if entrypoint:
             if isinstance(entrypoint, str):
                 entrypoint_args = shlex.split(entrypoint)
-            elif isinstance(entrypoint, list) and all(isinstance(x, str) for x in entrypoint):
+            elif isinstance(entrypoint, list) and all(
+                isinstance(x, str) for x in entrypoint
+            ):
                 entrypoint_args = entrypoint
             else:
                 raise ValueError("entrypoint must be a string or list of strings")
@@ -199,34 +187,6 @@ def build_base_image(
         )
         config.set_image_id("base", image.object_id)
         return image
-
-
-def build_base_image_with_ssh(
-    ssh_pubkey_paths: list[str],
-) -> modal.Image:
-    with modal.enable_output():
-        ssh_pubkeys = []
-        for p in ssh_pubkey_paths:
-            if p.startswith("https"):
-                response = requests.get(p, timeout=10)
-                response.raise_for_status()
-                ssh_pubkeys.append(response.text)
-            elif os.path.exists(p):
-                with open(p, "r") as f:
-                    ssh_pubkeys.append(f.read())
-            else:
-                raise ValueError(f"Invalid SSH pubkey path: {p}")
-
-        if not ssh_pubkeys or len(ssh_pubkeys) == 0:
-            raise ValueError("No SSH pubkeys found")
-
-        image = (
-            ImageBuilder.build_from_base()
-            .with_ssh(ssh_pubkeys=ssh_pubkeys)
-            .build(modal_app=app)
-        )
-    config.set_image_id("base_with_ssh", image.object_id)
-    return image
 
 
 def build_codex_image() -> modal.Image:
@@ -300,7 +260,6 @@ def main():
 
     from .dockerfile_generator import (
         build_base_dockerfile,
-        build_base_with_ssh_dockerfile,
         build_claude_code_dockerfile,
         build_codex_dockerfile,
         build_gemini_dockerfile,
@@ -332,7 +291,6 @@ def main():
             },
             "dockerfile": {
                 "base": build_base_dockerfile,
-                "base_with_ssh": build_base_with_ssh_dockerfile,
                 "codex": build_codex_dockerfile,
                 "claude_code": build_claude_code_dockerfile,
                 "gemini": build_gemini_dockerfile,
