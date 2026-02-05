@@ -5,7 +5,7 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
-use clap::{ArgGroup, Args, Subcommand};
+use clap::{Args, Subcommand};
 use futures_util::stream::{self, StreamExt};
 use ignore::WalkBuilder;
 use modal_rs::agent_images::{
@@ -43,7 +43,6 @@ pub struct SandboxArgs {
 #[derive(Subcommand)]
 pub enum SandboxCommands {
     /// Create a sandbox
-    #[command(group = ArgGroup::new("ssh_mode").args(["ssh", "ssh_ready"]))]
     Create {
         #[arg(help = "Sandbox name")]
         name: Option<String>,
@@ -61,23 +60,15 @@ pub enum SandboxCommands {
         local_secret: Vec<String>,
         #[arg(
             long,
-            help = "Start sshd and wait for SSH tunnel info (prints connection info)",
-            conflicts_with = "ssh_ready"
+            help = "Start sshd and wait for SSH tunnel info (prints connection info)"
         )]
         ssh: bool,
-        #[arg(
-            long = "ssh-ready",
-            help = "Prepare SSH access (copy keys, start sshd) without waiting for tunnel",
-            conflicts_with = "ssh"
-        )]
-        ssh_ready: bool,
         #[arg(
             long = "pub-key-source",
             alias = "pubkey-source",
             short = 'k',
             help = "SSH public key sources (file path or URL)",
-            requires = "ssh_mode",
-            required_if_eq_any = [("ssh", "true"), ("ssh_ready", "true")]
+            required_if_eq("ssh", "true")
         )]
         pub_key_source: Vec<String>,
         #[arg(long, help = "App name", default_value = "modalrs")]
@@ -287,7 +278,6 @@ pub async fn run(args: SandboxArgs, env: Option<String>) -> Result<()> {
             modal_secret,
             local_secret,
             ssh,
-            ssh_ready,
             pub_key_source,
             app,
             image,
@@ -307,7 +297,6 @@ pub async fn run(args: SandboxArgs, env: Option<String>) -> Result<()> {
                 modal_secrets: modal_secret,
                 local_secrets: local_secret,
                 ssh,
-                ssh_ready,
                 pub_key_sources: pub_key_source,
                 app_name: app,
                 image_id: image,
@@ -426,7 +415,6 @@ struct CreateParams {
     modal_secrets: Vec<String>,
     local_secrets: Vec<String>,
     ssh: bool,
-    ssh_ready: bool,
     pub_key_sources: Vec<String>,
     app_name: String,
     image_id: Option<String>,
@@ -511,7 +499,6 @@ async fn create(params: CreateParams) -> Result<()> {
         modal_secrets,
         local_secrets,
         ssh,
-        ssh_ready,
         pub_key_sources,
         app_name,
         image_id,
@@ -572,7 +559,7 @@ async fn create(params: CreateParams) -> Result<()> {
         sandbox_options = sandbox_options.with_idle_timeout(idle_timeout);
     }
 
-    if ssh || ssh_ready {
+    if ssh {
         sandbox_options = sandbox_options.with_ssh_port();
     }
 
@@ -792,32 +779,6 @@ async fn create(params: CreateParams) -> Result<()> {
             eprintln!("{}", err_style.kv("Command", command));
         } else {
             eprintln!("Command: {}", command);
-        }
-    } else if ssh_ready {
-        let options = apply_ssh_sources(
-            SandboxSshOptions::default(),
-            &pub_key_sources,
-            &local_secrets,
-        )
-        .await?;
-        client
-            .sandboxes()
-            .prepare_ssh_tunnel(&sandbox, options)
-            .await?;
-        let err_style = OutputStyle::stderr();
-        if err_style.is_tty() {
-            eprintln!(
-                "{}",
-                err_style.success("SSH setup complete. Port 22 is enabled and sshd is running.")
-            );
-            eprintln!(
-                "{}",
-                err_style.kv("Next", format!("modalrs sandbox ssh {}", sandbox.id()))
-            );
-        } else {
-            eprintln!("SSH setup complete. Port 22 is enabled and sshd is running.");
-            eprintln!("To connect later, run:");
-            eprintln!("  modalrs sandbox ssh {}", sandbox.id());
         }
     }
 
