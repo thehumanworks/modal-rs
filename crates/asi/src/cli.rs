@@ -45,6 +45,22 @@ pub struct CreateArgs {
     /// Path to config file.
     #[arg(long, default_value = ".agents/asi/config.toml")]
     pub config: PathBuf,
+
+    /// Additional encrypted ports to open (repeatable).
+    #[arg(long = "port", value_name = "PORT")]
+    pub encrypted_ports: Vec<u32>,
+
+    /// Additional unencrypted ports to open (repeatable).
+    #[arg(long = "port-plain", value_name = "PORT")]
+    pub unencrypted_ports: Vec<u32>,
+
+    /// Additional environment variables as KEY=VALUE (repeatable).
+    #[arg(long = "env", value_name = "KEY=VALUE")]
+    pub extra_env: Vec<String>,
+
+    /// Additional Modal secrets by name (repeatable).
+    #[arg(long = "secret", value_name = "NAME")]
+    pub extra_secrets: Vec<String>,
 }
 
 #[derive(Args, Debug)]
@@ -239,5 +255,79 @@ mod tests {
     fn exec_requires_command() {
         let result = Cli::try_parse_from(["asi", "exec", "sb-123"]);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn parse_create_with_ports() {
+        let cli = Cli::parse_from([
+            "asi",
+            "create",
+            "--codex",
+            "1",
+            "--port",
+            "9090",
+            "--port",
+            "9091",
+            "--port-plain",
+            "8443",
+        ]);
+        match cli.command {
+            Command::Create(args) => {
+                assert_eq!(args.encrypted_ports, vec![9090, 9091]);
+                assert_eq!(args.unencrypted_ports, vec![8443]);
+            }
+            _ => panic!("expected Create subcommand"),
+        }
+    }
+
+    #[test]
+    fn parse_create_with_env() {
+        let cli = Cli::parse_from([
+            "asi", "create", "--codex", "1", "--env", "FOO=bar", "--env", "BAZ=qux",
+        ]);
+        match cli.command {
+            Command::Create(args) => {
+                assert_eq!(args.extra_env, vec!["FOO=bar", "BAZ=qux"]);
+            }
+            _ => panic!("expected Create subcommand"),
+        }
+    }
+
+    #[test]
+    fn parse_create_with_secrets() {
+        let cli = Cli::parse_from([
+            "asi",
+            "create",
+            "--codex",
+            "1",
+            "--secret",
+            "my-secret",
+            "--secret",
+            "another",
+        ]);
+        match cli.command {
+            Command::Create(args) => {
+                assert_eq!(args.extra_secrets, vec!["my-secret", "another"]);
+            }
+            _ => panic!("expected Create subcommand"),
+        }
+    }
+
+    #[test]
+    fn parse_create_env_with_equals_in_value() {
+        let cli = Cli::parse_from([
+            "asi",
+            "create",
+            "--codex",
+            "1",
+            "--env",
+            "KEY=VALUE=WITH=EQUALS",
+        ]);
+        match cli.command {
+            Command::Create(args) => {
+                assert_eq!(args.extra_env, vec!["KEY=VALUE=WITH=EQUALS"]);
+            }
+            _ => panic!("expected Create subcommand"),
+        }
     }
 }

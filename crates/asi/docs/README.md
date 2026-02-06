@@ -34,6 +34,21 @@ asi create --codex 1 --source none
 # Use a project config file
 asi create --config .agents/asi/config.toml
 
+# Add extra encrypted ports
+asi create --codex 1 --port 9090 --port 9091
+
+# Add extra unencrypted ports
+asi create --claude 1 --port-plain 8443
+
+# Set extra environment variables
+asi create --codex 1 --env MY_VAR=value --env DEBUG=1
+
+# Attach extra Modal secrets by name
+asi create --claude 1 --secret my-secret --secret another-secret
+
+# Combine multiple extras
+asi create --codex 2 --port 9090 --env FOO=bar --secret my-secret
+
 # Execute a command in a running sandbox (by ID)
 asi exec sb-abc123 -- bash -c "echo hello"
 

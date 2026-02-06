@@ -127,8 +127,14 @@ and adding follow-up tasks when necessary.
 - ASI documentation lives in `crates/asi/docs/` (index at `crates/asi/docs/README.md`).
 - ASI uses a Clap CLI with subcommands: `asi create` (sandbox provisioning) and `asi exec`
   (run a command in a sandbox). Create flags: `--codex`, `--claude`, `--source`,
-  `--no-local-changes`, `--image`, `--config`. Exec flags: positional `<SANDBOX_ID>` or
+  `--no-local-changes`, `--image`, `--config`, `--port` (encrypted, repeatable),
+  `--port-plain` (unencrypted, repeatable), `--env KEY=VALUE` (repeatable),
+  `--secret NAME` (repeatable). Exec flags: positional `<SANDBOX_ID>` or
   `--name` + `--app`, plus `--workdir`, `--timeout`, and `-- <CMD>`.
+- The `--port`, `--port-plain`, `--env`, and `--secret` flags are additive to per-agent
+  defaults. Ports are merged and deduplicated. Env vars: agent defaults win conflicts.
+  Secrets are appended. Config file also supports `encrypted_ports`, `unencrypted_ports`,
+  `env`, and `secrets` under `[sandbox]`; CLI flags take precedence over config values.
 - Config file: `.agents/asi/config.toml` (relative to CWD); see `crates/asi/docs/config.md`.
 - Module layout: `cli.rs` (Clap + Command enum + CreateArgs/ExecArgs + SourceStrategy),
   `config.rs` (TOML + ResolvedConfig), `exec.rs` (sandbox exec logic + validation),

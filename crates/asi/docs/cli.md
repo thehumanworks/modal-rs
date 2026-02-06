@@ -16,6 +16,10 @@ asi [OPTIONS]
 | `--no-local-changes` | flag | `false` | Exclude uncommitted/unpushed changes when using `git-clone`. |
 | `--image <ID>` | `String` | _(none)_ | Override image ID for all sandboxes. Bypasses Dict lookup. |
 | `--config <PATH>` | `PathBuf` | `.agents/asi/config.toml` | Path to the config file. |
+| `--port <PORT>` | `u32` | _(none)_ | Additional encrypted port (repeatable). |
+| `--port-plain <PORT>` | `u32` | _(none)_ | Additional unencrypted port (repeatable). |
+| `--env <KEY=VALUE>` | `String` | _(none)_ | Additional environment variable (repeatable). |
+| `--secret <NAME>` | `String` | _(none)_ | Additional Modal secret by name (repeatable). |
 | `-h, --help` | | | Print help. |
 
 ## Merge Precedence
@@ -30,6 +34,15 @@ For example, `--codex 3` overrides `[sandbox.agents.codex] count = 2` from the c
 
 The `--no-local-changes` flag is a one-way override: when present it forces
 `include_local_changes = false` regardless of the config file value.
+
+### Additive flags (`--port`, `--port-plain`, `--env`, `--secret`)
+
+These flags are **additive** to per-agent hardcoded defaults and config file values:
+
+- **Ports**: CLI ports + config ports + agent default ports are merged and deduplicated.
+- **Env vars**: CLI env + config env are merged (CLI wins over config on conflict). Agent
+  hardcoded defaults always win over both (e.g., Claude's `IS_SANDBOX=1` cannot be overridden).
+- **Secrets**: CLI secrets + config secrets + agent default secrets are combined (deduplicated).
 
 ## Output Behavior
 
@@ -66,4 +79,19 @@ asi --claude 1 --source upload-cwd
 
 # No code delivery -- just get empty sandboxes
 asi --codex 1 --claude 1 --source none
+
+# Add extra encrypted ports (merged with agent defaults, deduplicated)
+asi create --codex 1 --port 9090 --port 9091
+
+# Add extra unencrypted ports
+asi create --claude 1 --port-plain 8443
+
+# Set extra environment variables (agent defaults win on conflict)
+asi create --codex 1 --env MY_VAR=value --env DEBUG=1
+
+# Attach extra Modal secrets by name
+asi create --claude 1 --secret my-secret --secret another-secret
+
+# Combine extras
+asi create --codex 2 --port 9090 --env FOO=bar --secret my-secret
 ```

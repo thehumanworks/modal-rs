@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use modal_rs::{
     App, DictCreateOptions, Image, ModalClient, Sandbox, SandboxOptions, SecretFromNameOptions,
     Volume, VolumeFromNameOptions, VolumeFsVersion,
@@ -25,7 +23,7 @@ impl SandboxKind {
 }
 
 macro_rules! modal_secret {
-    ($name:tt, $client:ident, $environment:ident, $keys:expr) => {
+    ($name:expr, $client:ident, $environment:ident, $keys:expr) => {
         $client.secrets().from_name(
             $name,
             $environment,
@@ -126,15 +124,34 @@ async fn create_claude_code_sandbox(
     )
     .await?;
 
+    // Merge ports: start with agent defaults, extend with extras, dedup.
+    let mut encrypted_ports = vec![3000, 4093, 5173, 8000, 8080, 8081];
+    encrypted_ports.extend(&resolved.extra_encrypted_ports);
+    encrypted_ports.sort();
+    encrypted_ports.dedup();
+
+    let mut unencrypted_ports = vec![22];
+    unencrypted_ports.extend(&resolved.extra_unencrypted_ports);
+    unencrypted_ports.sort();
+    unencrypted_ports.dedup();
+
+    // Merge env: start with extras, then overwrite with agent defaults (agent wins).
+    let mut env = resolved.extra_env.clone();
+    env.insert("IS_SANDBOX".to_string(), "1".to_string());
+
+    // Merge secrets: start with agent defaults, append extras.
+    let mut secrets = vec![claude_code_secret, github_secret];
+    for secret_name in &resolved.extra_secrets {
+        let secret = modal_secret!(secret_name.as_str(), client, environment, vec![]).await?;
+        secrets.push(secret);
+    }
+
     let sandbox_options = SandboxOptions::default()
         .with_name(name)
-        .with_unencrypted_ports(vec![22])
-        .with_encrypted_ports(vec![3000, 4093, 5173, 8000, 8080, 8081])
-        .with_env(HashMap::from_iter([(
-            "IS_SANDBOX".to_string(),
-            "1".to_string(),
-        )]))
-        .with_secrets(vec![claude_code_secret, github_secret])
+        .with_unencrypted_ports(unencrypted_ports)
+        .with_encrypted_ports(encrypted_ports)
+        .with_env(env)
+        .with_secrets(secrets)
         .with_timeout(resolved.timeout)
         .with_idle_timeout(resolved.idle_timeout)
         .with_volume(&workdir_volume, &resolved.workdir)
@@ -180,15 +197,40 @@ async fn create_codex_sandbox(
         vec!["GITHUB_TOKEN".to_string()]
     )
     .await?;
-    let sandbox_options = SandboxOptions::default()
+    // Merge ports: start with agent defaults, extend with extras, dedup.
+    let mut encrypted_ports = vec![3000, 4093, 5173, 8000, 8080, 8081];
+    encrypted_ports.extend(&resolved.extra_encrypted_ports);
+    encrypted_ports.sort();
+    encrypted_ports.dedup();
+
+    let mut unencrypted_ports = vec![22];
+    unencrypted_ports.extend(&resolved.extra_unencrypted_ports);
+    unencrypted_ports.sort();
+    unencrypted_ports.dedup();
+
+    // Merge env: start with extras (codex has no default env vars to overwrite).
+    let env = resolved.extra_env.clone();
+
+    // Merge secrets: start with agent defaults, append extras.
+    let mut secrets = vec![github_secret];
+    for secret_name in &resolved.extra_secrets {
+        let secret = modal_secret!(secret_name.as_str(), client, environment, vec![]).await?;
+        secrets.push(secret);
+    }
+
+    let mut sandbox_options = SandboxOptions::default()
         .with_name(name)
-        .with_unencrypted_ports(vec![22])
-        .with_encrypted_ports(vec![3000, 4093, 5173, 8000, 8080, 8081])
-        .with_secrets(vec![github_secret])
+        .with_unencrypted_ports(unencrypted_ports)
+        .with_encrypted_ports(encrypted_ports)
+        .with_secrets(secrets)
         .with_timeout(resolved.timeout)
         .with_idle_timeout(resolved.idle_timeout)
         .with_volume(&workdir_volume, &resolved.workdir)
         .with_workdir(&resolved.workdir);
+
+    if !env.is_empty() {
+        sandbox_options = sandbox_options.with_env(env);
+    }
 
     let sandbox = client
         .sandboxes()

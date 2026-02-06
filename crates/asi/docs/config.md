@@ -21,6 +21,12 @@ source = "git-clone"
 # When source = "git-clone":
 include_local_changes = true
 
+# Additional ports, env vars, and secrets (additive to per-agent defaults)
+encrypted_ports = [9090, 9091]
+unencrypted_ports = [8443]
+env = { MY_VAR = "value", DEBUG = "1" }
+secrets = ["my-secret", "another-secret"]
+
 [sandbox.agents.codex]
 count = 2
 
@@ -42,6 +48,10 @@ count = 2
 | `idle_timeout` | `u32` | `86400` | Sandbox idle timeout in seconds. |
 | `source` | `String` | `"git-clone"` | Source strategy. One of: `git-clone`, `upload-cwd`, `none`. See [Source Strategies](source-strategies.md). |
 | `include_local_changes` | `bool` | `true` | When `source = "git-clone"`, whether to capture and apply uncommitted changes and unpushed commits. |
+| `encrypted_ports` | `Vec<u32>` | `[]` | Additional encrypted ports to open, merged with per-agent defaults. |
+| `unencrypted_ports` | `Vec<u32>` | `[]` | Additional unencrypted ports to open, merged with per-agent defaults. |
+| `env` | `Map<String, String>` | `{}` | Additional environment variables, merged with per-agent defaults (agent defaults win on conflict). |
+| `secrets` | `Vec<String>` | `[]` | Additional Modal secrets by name, appended to per-agent defaults. |
 
 ### `[sandbox.agents.codex]`
 
