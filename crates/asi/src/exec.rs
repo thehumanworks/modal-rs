@@ -94,15 +94,95 @@ pub async fn run_exec(args: ExecArgs) -> anyhow::Result<i32> {
 
     let result = sandbox.exec(&mut client, exec_opts).await?;
 
-    // Write stdout/stderr to the terminal.
+    // Write stdout/stderr to the terminal and flush before exit.
     if let Some(ref stdout_bytes) = result.stdout {
-        std::io::stdout().write_all(stdout_bytes)?;
+        let mut out = std::io::stdout();
+        out.write_all(stdout_bytes)?;
+        out.flush()?;
     }
     if let Some(ref stderr_bytes) = result.stderr {
-        std::io::stderr().write_all(stderr_bytes)?;
+        let mut err = std::io::stderr();
+        err.write_all(stderr_bytes)?;
+        err.flush()?;
     }
 
     let exit_code = match result.exit_status {
+        SandboxExecExitStatus::Code(code) => code,
+        SandboxExecExitStatus::Signal(signal) => 128 + signal,
+    };
+
+    Ok(exit_code)
+}
+
+pub async fn run_stream(args: ExecArgs) -> anyhow::Result<i32> {
+    validate_args(&args)?;
+
+    let command = resolve_command(&args.command)?;
+
+    let _guard = enable_output();
+    let mut client = ModalClient::connect().await?;
+
+    let sandbox = resolve_sandbox(&mut client, &args).await?;
+
+    let mut exec_opts = SandboxExecOptions::new(command);
+    if let Some(ref workdir) = args.workdir {
+        exec_opts = exec_opts.with_workdir(workdir);
+    }
+    if let Some(timeout) = args.timeout {
+        exec_opts = exec_opts.with_timeout(timeout);
+    }
+    if args.pty {
+        // Default PTY: 24 rows x 80 cols, shell mode.
+        exec_opts = exec_opts.with_pty_info(SandboxPtyInfo::shell(24, 80));
+    }
+
+    let mut stream = sandbox.exec_stream(&mut client, exec_opts).await?;
+
+    let mut stdout_rx = stream
+        .take_stdout()
+        .ok_or_else(|| anyhow::anyhow!("exec stream did not provide stdout"))?;
+    let mut stderr_rx = stream
+        .take_stderr()
+        .ok_or_else(|| anyhow::anyhow!("exec stream did not provide stderr"))?;
+    let wait_handle = stream
+        .take_wait()
+        .ok_or_else(|| anyhow::anyhow!("exec stream did not provide wait handle"))?;
+
+    let stdout_task = tokio::spawn(async move {
+        let mut out = tokio::io::stdout();
+        while let Some(chunk) = stdout_rx.recv().await {
+            let data = chunk?;
+            if !data.is_empty() {
+                tokio::io::AsyncWriteExt::write_all(&mut out, &data).await?;
+                tokio::io::AsyncWriteExt::flush(&mut out).await?;
+            }
+        }
+        Ok::<(), anyhow::Error>(())
+    });
+
+    let stderr_task = tokio::spawn(async move {
+        let mut err = tokio::io::stderr();
+        while let Some(chunk) = stderr_rx.recv().await {
+            let data = chunk?;
+            if !data.is_empty() {
+                tokio::io::AsyncWriteExt::write_all(&mut err, &data).await?;
+                tokio::io::AsyncWriteExt::flush(&mut err).await?;
+            }
+        }
+        Ok::<(), anyhow::Error>(())
+    });
+
+    let exit_status = wait_handle.await??;
+
+    // Wait for output tasks to finish flushing.
+    if let Err(e) = stdout_task.await? {
+        eprintln!("stdout stream error: {e}");
+    }
+    if let Err(e) = stderr_task.await? {
+        eprintln!("stderr stream error: {e}");
+    }
+
+    let exit_code = match exit_status {
         SandboxExecExitStatus::Code(code) => code,
         SandboxExecExitStatus::Signal(signal) => 128 + signal,
     };

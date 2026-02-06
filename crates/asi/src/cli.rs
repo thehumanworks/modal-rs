@@ -16,6 +16,8 @@ pub enum Command {
     Create(CreateArgs),
     /// Execute a command in a running sandbox.
     Exec(ExecArgs),
+    /// Execute a command in a running sandbox with streaming output.
+    Stream(ExecArgs),
 }
 
 #[derive(Args, Debug)]
@@ -47,6 +49,41 @@ pub struct CreateArgs {
 
 #[derive(Args, Debug)]
 pub struct ExecArgs {
+    /// Sandbox ID to exec into.
+    #[arg(group = "target")]
+    pub sandbox_id: Option<String>,
+
+    /// Sandbox name to exec into (requires --app).
+    #[arg(long, group = "target")]
+    pub name: Option<String>,
+
+    /// App name (required when using --name).
+    #[arg(long)]
+    pub app: Option<String>,
+
+    /// Modal environment.
+    #[arg(long)]
+    pub environment: Option<String>,
+
+    /// Working directory for the command inside the sandbox.
+    #[arg(long)]
+    pub workdir: Option<String>,
+
+    /// Timeout in seconds for the command.
+    #[arg(long)]
+    pub timeout: Option<u32>,
+
+    /// Enable PTY for the exec (required for interactive tools like Claude Code).
+    #[arg(long)]
+    pub pty: bool,
+
+    /// Command and arguments to execute (after --).
+    #[arg(last = true, required = true)]
+    pub command: Vec<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct StreamArgs {
     /// Sandbox ID to exec into.
     #[arg(group = "target")]
     pub sandbox_id: Option<String>,

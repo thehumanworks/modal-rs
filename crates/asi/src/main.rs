@@ -5,7 +5,7 @@ use modal_rs::{AppOptions, ModalClient, enable_output};
 
 use asi::cli::{Cli, Command, CreateArgs, SourceStrategy};
 use asi::config::{ResolvedConfig, load_config};
-use asi::exec::run_exec;
+use asi::exec::{run_exec, run_stream};
 use asi::git::detect_repo_state;
 use asi::sandbox::{SandboxKind, create_many_sandboxes};
 use asi::source::{setup_sandbox_repo, upload_cwd_to_sandbox};
@@ -140,6 +140,10 @@ async fn main() -> anyhow::Result<()> {
         Command::Create(args) => run_create(args).await,
         Command::Exec(args) => {
             let exit_code = run_exec(args).await?;
+            std::process::exit(exit_code);
+        }
+        Command::Stream(args) => {
+            let exit_code = run_stream(args).await?;
             std::process::exit(exit_code);
         }
     }
