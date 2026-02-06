@@ -39,6 +39,21 @@ asi exec sb-abc123 -- bash -c "echo hello"
 
 # Execute a command in a running sandbox (by name)
 asi exec --name asi-codex-0 --app asi -- make test
+
+# Terminate a single sandbox by ID
+asi terminate sb-abc123
+
+# Terminate a single sandbox by name
+asi terminate --name asi-codex-0 --app asi
+
+# Terminate all sandboxes for a project directory
+asi terminate --project my-app --app asi
+
+# Terminate all sandboxes for an agent type
+asi terminate --agent codex --app asi
+
+# Terminate ALL ASI sandboxes
+asi terminate --all --app asi
 ```
 
 Sandbox IDs are printed to stdout immediately after creation. Background setup (code delivery)
@@ -48,12 +63,13 @@ runs concurrently and reports status to stderr when complete.
 
 ```
 crates/asi/src/
-  lib.rs      -- pub mod declarations
-  main.rs     -- CLI parse + subcommand dispatch (create / exec)
-  cli.rs      -- Cli, Command enum (Create/Exec), CreateArgs, ExecArgs, SourceStrategy
-  config.rs   -- AsiConfig, load_config(), ResolvedConfig
-  exec.rs     -- run_exec(), resolve_sandbox(), validate_args()
-  git.rs      -- LocalRepoState, detect_repo_state()
-  sandbox.rs  -- SandboxKind, create_*_sandbox, create_many_sandboxes
-  source.rs   -- git clone/patch, CWD upload, filesystem helpers
+  lib.rs         -- pub mod declarations
+  main.rs        -- CLI parse + subcommand dispatch (create / exec / terminate)
+  cli.rs         -- Cli, Command enum, CreateArgs, ExecArgs, TerminateArgs, SourceStrategy
+  config.rs      -- AsiConfig, load_config(), ResolvedConfig
+  exec.rs        -- run_exec(), resolve_sandbox(), validate_args()
+  terminate.rs   -- run_terminate(), batch termination with concurrent execution
+  git.rs         -- LocalRepoState, detect_repo_state()
+  sandbox.rs     -- SandboxKind, create_*_sandbox, create_many_sandboxes
+  source.rs      -- git clone/patch, CWD upload, filesystem helpers
 ```

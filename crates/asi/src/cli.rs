@@ -18,6 +18,8 @@ pub enum Command {
     Exec(ExecArgs),
     /// Execute a command in a running sandbox with streaming output.
     Stream(ExecArgs),
+    /// Terminate running sandboxes.
+    Terminate(TerminateArgs),
 }
 
 #[derive(Args, Debug)]
@@ -115,6 +117,37 @@ pub struct StreamArgs {
     /// Command and arguments to execute (after --).
     #[arg(last = true, required = true)]
     pub command: Vec<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct TerminateArgs {
+    /// Sandbox ID to terminate.
+    #[arg(group = "selector")]
+    pub sandbox_id: Option<String>,
+
+    /// Sandbox name to terminate (requires --app).
+    #[arg(long, group = "selector")]
+    pub name: Option<String>,
+
+    /// Terminate all sandboxes for this project directory name.
+    #[arg(long, group = "selector")]
+    pub project: Option<String>,
+
+    /// Terminate all sandboxes for this agent type (codex or claude).
+    #[arg(long, group = "selector", value_parser = ["codex", "claude"])]
+    pub agent: Option<String>,
+
+    /// Terminate ALL ASI sandboxes.
+    #[arg(long, group = "selector")]
+    pub all: bool,
+
+    /// App name (required for --name, --project, --agent, --all).
+    #[arg(long)]
+    pub app: Option<String>,
+
+    /// Modal environment.
+    #[arg(long)]
+    pub environment: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, ValueEnum, PartialEq, Eq)]
@@ -238,6 +271,97 @@ mod tests {
     #[test]
     fn exec_requires_command() {
         let result = Cli::try_parse_from(["asi", "exec", "sb-123"]);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn parse_terminate_by_id() {
+        let cli = Cli::parse_from(["asi", "terminate", "sb-123"]);
+        match cli.command {
+            Command::Terminate(args) => {
+                assert_eq!(args.sandbox_id, Some("sb-123".to_string()));
+                assert!(args.name.is_none());
+                assert!(args.project.is_none());
+                assert!(args.agent.is_none());
+                assert!(!args.all);
+            }
+            _ => panic!("expected Terminate subcommand"),
+        }
+    }
+
+    #[test]
+    fn parse_terminate_by_name() {
+        let cli = Cli::parse_from(["asi", "terminate", "--name", "foo", "--app", "asi"]);
+        match cli.command {
+            Command::Terminate(args) => {
+                assert!(args.sandbox_id.is_none());
+                assert_eq!(args.name, Some("foo".to_string()));
+                assert_eq!(args.app, Some("asi".to_string()));
+            }
+            _ => panic!("expected Terminate subcommand"),
+        }
+    }
+
+    #[test]
+    fn parse_terminate_by_project() {
+        let cli = Cli::parse_from(["asi", "terminate", "--project", "my-app", "--app", "asi"]);
+        match cli.command {
+            Command::Terminate(args) => {
+                assert_eq!(args.project, Some("my-app".to_string()));
+                assert_eq!(args.app, Some("asi".to_string()));
+            }
+            _ => panic!("expected Terminate subcommand"),
+        }
+    }
+
+    #[test]
+    fn parse_terminate_by_agent() {
+        let cli = Cli::parse_from(["asi", "terminate", "--agent", "codex", "--app", "asi"]);
+        match cli.command {
+            Command::Terminate(args) => {
+                assert_eq!(args.agent, Some("codex".to_string()));
+                assert_eq!(args.app, Some("asi".to_string()));
+            }
+            _ => panic!("expected Terminate subcommand"),
+        }
+    }
+
+    #[test]
+    fn parse_terminate_all() {
+        let cli = Cli::parse_from(["asi", "terminate", "--all", "--app", "asi"]);
+        match cli.command {
+            Command::Terminate(args) => {
+                assert!(args.all);
+                assert_eq!(args.app, Some("asi".to_string()));
+            }
+            _ => panic!("expected Terminate subcommand"),
+        }
+    }
+
+    #[test]
+    fn terminate_rejects_multiple_selectors() {
+        let result = Cli::try_parse_from([
+            "asi",
+            "terminate",
+            "--all",
+            "--agent",
+            "codex",
+            "--app",
+            "asi",
+        ]);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn terminate_rejects_invalid_agent() {
+        let result = Cli::try_parse_from([
+            "asi",
+            "terminate",
+            "--agent",
+            "invalid-value",
+            "--app",
+            "asi",
+        ]);
         assert!(result.is_err());
     }
 }

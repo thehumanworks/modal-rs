@@ -125,15 +125,20 @@ and adding follow-up tasks when necessary.
 ## asi notes
 
 - ASI documentation lives in `crates/asi/docs/` (index at `crates/asi/docs/README.md`).
-- ASI uses a Clap CLI with subcommands: `asi create` (sandbox provisioning) and `asi exec`
-  (run a command in a sandbox). Create flags: `--codex`, `--claude`, `--source`,
-  `--no-local-changes`, `--image`, `--config`. Exec flags: positional `<SANDBOX_ID>` or
-  `--name` + `--app`, plus `--workdir`, `--timeout`, and `-- <CMD>`.
+- ASI uses a Clap CLI with subcommands: `asi create` (sandbox provisioning), `asi exec`
+  (run a command in a sandbox), and `asi terminate` (terminate sandboxes). Create flags:
+  `--codex`, `--claude`, `--source`, `--no-local-changes`, `--image`, `--config`. Exec flags:
+  positional `<SANDBOX_ID>` or `--name` + `--app`, plus `--workdir`, `--timeout`, and
+  `-- <CMD>`. Terminate flags: positional `<SANDBOX_ID>`, or `--name`, `--project`, `--agent`,
+  `--all` (mutually exclusive selectors), plus `--app` (required for all except bare ID) and
+  `--environment`.
 - Config file: `.agents/asi/config.toml` (relative to CWD); see `crates/asi/docs/config.md`.
-- Module layout: `cli.rs` (Clap + Command enum + CreateArgs/ExecArgs + SourceStrategy),
-  `config.rs` (TOML + ResolvedConfig), `exec.rs` (sandbox exec logic + validation),
-  `git.rs` (local repo detection), `sandbox.rs` (sandbox creation + secrets), `source.rs`
-  (git clone/patch + CWD upload), `main.rs` (subcommand dispatch).
+- Module layout: `cli.rs` (Clap + Command enum + CreateArgs/ExecArgs/TerminateArgs +
+  SourceStrategy), `config.rs` (TOML + ResolvedConfig), `exec.rs` (sandbox exec logic +
+  validation), `terminate.rs` (sandbox termination by ID/name/project/agent/all with
+  concurrent batch execution), `git.rs` (local repo detection), `sandbox.rs` (sandbox
+  creation + secrets), `source.rs` (git clone/patch + CWD upload), `main.rs` (subcommand
+  dispatch).
 - Image resolution chain: CLI `--image` > config `image_id` > Modal Dict `"image-config"`
   per-agent key (`codex`, `claude_code`). Dict values are fetched via typed `get::<String>()`.
 - Source strategies: `git-clone` (default, with optional local patches), `upload-cwd`, `none`.

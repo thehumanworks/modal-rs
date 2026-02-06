@@ -146,5 +146,6 @@ async fn main() -> anyhow::Result<()> {
             let exit_code = run_stream(args).await?;
             std::process::exit(exit_code);
         }
+        Command::Terminate(args) => asi::terminate::run_terminate(args).await,
     }
 }
