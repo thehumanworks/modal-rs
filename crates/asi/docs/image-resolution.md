@@ -32,7 +32,8 @@ The lookup keys are:
 | Claude Code | `claude_code` | Image ID for Claude Code sandboxes |
 
 This allows different agent types to use different images without any CLI/config changes. The
-Dict values are raw bytes storing the image ID string (e.g., `im-abc123...`).
+Dict values are stored as strings (e.g., `im-abc123...`) and fetched via typed
+`dict.get::<String>(key)`.
 
 ### Error Behavior
 

@@ -37,3 +37,16 @@ asi --config .agents/asi/config.toml
 
 Sandbox IDs are printed to stdout immediately after creation. Background setup (code delivery)
 runs concurrently and reports status to stderr when complete.
+
+## Code Layout
+
+```
+crates/asi/src/
+  lib.rs      -- pub mod declarations
+  main.rs     -- CLI parse + orchestration
+  cli.rs      -- Cli struct (clap), SourceStrategy enum
+  config.rs   -- AsiConfig, load_config(), ResolvedConfig
+  git.rs      -- LocalRepoState, detect_repo_state()
+  sandbox.rs  -- SandboxKind, create_*_sandbox, create_many_sandboxes
+  source.rs   -- git clone/patch, CWD upload, filesystem helpers
+```

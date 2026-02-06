@@ -35,9 +35,11 @@ upstream branch with no local modifications.
 
 ### GitHub private repos
 
-If a Modal secret named `"github"` exists with a `GITHUB_TOKEN` key, ASI injects it into the
-clone exec call. The setup script configures a git credential helper that uses the token for
-HTTPS cloning, and rewrites `git@github.com:` / `ssh://git@github.com/` URLs to HTTPS.
+The `"github"` Modal secret (`GITHUB_TOKEN`) is injected at sandbox creation time as a
+sandbox-level secret, so `$GITHUB_TOKEN` is available in the environment for all commands.
+The setup script configures a git credential helper that uses the token for HTTPS cloning,
+and rewrites `git@github.com:` / `ssh://git@github.com/` URLs to HTTPS. No separate
+per-exec secret injection is needed.
 
 ### Fallback
 

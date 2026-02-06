@@ -36,6 +36,23 @@ For each task, follow this sequence unless the request explicitly says otherwise
 5) Run `cargo fmt --all`, `cargo clippy -p <crate> -- -D warnings`, `cargo test -p <crate>`, and `cargo build -p <crate> --release`.
 6) Update docs/roadmaps/AGENTS.md when behavior or expectations change.
 
+## Knowledge Capture
+
+**At the end of every conversation turn where research was performed or meaningful learnings
+occurred, evaluate whether new information should be persisted.** Check:
+
+- Did we discover API constraints, validation rules, or undocumented behavior? -> Add to
+  the relevant `## <crate> notes` section in this file.
+- Did we change CLI flags, config schema, source strategies, image resolution, or agent
+  setup? -> Update the corresponding doc in `crates/asi/docs/`.
+- Did we add or change a module, struct, or public API? -> Update the crate's notes section
+  and any architecture docs.
+- Did we learn something about Modal's API behavior (naming rules, secret handling, etc.)?
+  -> Add to `## modalrs notes` or the relevant crate's notes section.
+
+If none of the above apply, no update is needed. Prefer concise, factual bullet points over
+verbose prose.
+
 Note: protobuf compilation typically requires `protoc` available on `PATH`.
 
 ## Security & configuration
@@ -110,10 +127,22 @@ and adding follow-up tasks when necessary.
 - ASI documentation lives in `crates/asi/docs/` (index at `crates/asi/docs/README.md`).
 - ASI uses a Clap CLI (`--codex`, `--claude`, `--source`, `--no-local-changes`, `--image`, `--config`).
 - Config file: `.agents/asi/config.toml` (relative to CWD); see `crates/asi/docs/config.md`.
-- Image resolution chain: CLI `--image` > config `image_id` > Modal Dict `"image-config"` per-agent key (`codex`, `claude_code`).
+- Module layout: `cli.rs` (Clap + SourceStrategy), `config.rs` (TOML + ResolvedConfig),
+  `git.rs` (local repo detection), `sandbox.rs` (sandbox creation + secrets), `source.rs`
+  (git clone/patch + CWD upload), `main.rs` (orchestration only).
+- Image resolution chain: CLI `--image` > config `image_id` > Modal Dict `"image-config"`
+  per-agent key (`codex`, `claude_code`). Dict values are fetched via typed `get::<String>()`.
 - Source strategies: `git-clone` (default, with optional local patches), `upload-cwd`, `none`.
+- Sandbox naming: each sandbox is named `asi-{agent}-{index}` (e.g., `asi-codex-0`,
+  `asi-claude-1`). Modal sandbox names must match `^[a-zA-Z0-9-_.]+$`, max 64 chars, and
+  must not look like an App ID (`ap-...`).
+- Both agent types inject a `"github"` Modal secret (`GITHUB_TOKEN`) at sandbox creation time.
+  The git clone setup script uses `$GITHUB_TOKEN` from the sandbox environment (no separate
+  per-exec secret injection needed).
+- Claude Code sandboxes additionally inject a `"claude-code"` Modal secret with
+  `CLAUDE_CODE_OAUTH_TOKEN` and set `IS_SANDBOX=1` as an environment variable.
 - Codex sandboxes copy `~/.codex/auth.json` into the sandbox post-creation.
-- Claude Code sandboxes inject a `"claude-code"` Modal secret with `CLAUDE_CODE_OAUTH_TOKEN`.
+- The `modal_secret!` macro (in `sandbox.rs`) reduces boilerplate for fetching named secrets.
 
 ## agi notes
 
