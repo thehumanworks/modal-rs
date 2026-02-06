@@ -674,9 +674,9 @@ impl Default for SandboxExecOptions {
 
 impl SandboxExecOptions {
     /// Create options with the command to execute.
-    pub fn new(command: Vec<String>) -> Self {
+    pub fn new(command: Vec<impl Into<String>>) -> Self {
         Self {
-            command,
+            command: command.into_iter().map(|s| s.into()).collect(),
             ..Default::default()
         }
     }

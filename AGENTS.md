@@ -6,7 +6,7 @@ This repository is a Rust **workspace**.
 
 - `Cargo.toml`: workspace manifest (`edition = "2024"`).
 - `crates/modal-rs/`: main SDK crate.
-- `agi/`: small dev harness / scratch crate.
+- `crates/asi/`: AI agent sandbox provisioning CLI. Documentation: `crates/asi/docs/`.
 - `tasks/`: parity roadmap and reference notes.
   - `tasks/ROADMAP.md` is the source of truth for parity work.
   - `tasks/resources/` contains cross-SDK reference docs.
@@ -14,12 +14,17 @@ This repository is a Rust **workspace**.
 
 ## Build, test, lint
 
+**Always use `--release` for all `cargo build` invocations unless the user explicitly says
+otherwise.** This applies to both `modal-rs` and `asi` crates.
+
 Common commands:
 
-- `cargo build -p modal-rs`
+- `cargo build -p modal-rs --release`
+- `cargo build -p asi --release`
 - `cargo test -p modal-rs`
 - `cargo fmt --all`
 - `cargo clippy -p modal-rs -- -D warnings`
+- `cargo clippy -p asi -- -D warnings`
 
 ## Standard Agent Workflow
 
@@ -28,7 +33,7 @@ For each task, follow this sequence unless the request explicitly says otherwise
 2) Plan the work and create clear subtasks.
 3) Research/confirm behavior against docs or repo specs as needed.
 4) Write tests and code (prefer tests first when feasible).
-5) Run `cargo fmt --all`, `cargo clippy -p modal-rs -- -D warnings`, `cargo test -p modal-rs`, and `cargo build -p modal-rs --release`.
+5) Run `cargo fmt --all`, `cargo clippy -p <crate> -- -D warnings`, `cargo test -p <crate>`, and `cargo build -p <crate> --release`.
 6) Update docs/roadmaps/AGENTS.md when behavior or expectations change.
 
 Note: protobuf compilation typically requires `protoc` available on `PATH`.
@@ -99,6 +104,16 @@ and adding follow-up tasks when necessary.
 - `modalrs shell` now polls TaskExecPoll alongside TaskExecWait to avoid hangs on `exit` when the wait RPC stalls; shutdown is driven by the first exit status that arrives.
 - CLI env resolution falls back to the sole workspace environment (typically `main`) only when no default is configured; it should error if multiple environments exist.
 - For onboarding and examples, see `modalrs/README.md`; keep that doc updated as features land.
+
+## asi notes
+
+- ASI documentation lives in `crates/asi/docs/` (index at `crates/asi/docs/README.md`).
+- ASI uses a Clap CLI (`--codex`, `--claude`, `--source`, `--no-local-changes`, `--image`, `--config`).
+- Config file: `.agents/asi/config.toml` (relative to CWD); see `crates/asi/docs/config.md`.
+- Image resolution chain: CLI `--image` > config `image_id` > Modal Dict `"image-config"` per-agent key (`codex`, `claude_code`).
+- Source strategies: `git-clone` (default, with optional local patches), `upload-cwd`, `none`.
+- Codex sandboxes copy `~/.codex/auth.json` into the sandbox post-creation.
+- Claude Code sandboxes inject a `"claude-code"` Modal secret with `CLAUDE_CODE_OAUTH_TOKEN`.
 
 ## agi notes
 
