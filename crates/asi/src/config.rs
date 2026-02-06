@@ -2,7 +2,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::cli::{Cli, SourceStrategy};
+use crate::cli::{CreateArgs, SourceStrategy};
 
 /// Top-level config deserialized from `.agents/asi/config.toml`.
 #[derive(Debug, Default, Deserialize)]
@@ -65,10 +65,10 @@ pub struct ResolvedConfig {
 }
 
 impl ResolvedConfig {
-    pub fn from_cli_and_config(cli: &Cli, cfg: &AsiConfig) -> Self {
+    pub fn from_cli_and_config(args: &CreateArgs, cfg: &AsiConfig) -> Self {
         let sc = &cfg.sandbox;
         Self {
-            image_id: match &cli.image {
+            image_id: match &args.image {
                 Some(image) => Some(image.clone()),
                 None => sc.image_id.clone(),
             },
@@ -77,17 +77,20 @@ impl ResolvedConfig {
             workdir: sc.workdir.clone().unwrap_or_else(|| "/workdir".to_string()),
             timeout: sc.timeout.unwrap_or(86400),
             idle_timeout: sc.idle_timeout.unwrap_or(86400),
-            source: cli.source.or(sc.source).unwrap_or(SourceStrategy::GitClone),
-            include_local_changes: if cli.no_local_changes {
+            source: args
+                .source
+                .or(sc.source)
+                .unwrap_or(SourceStrategy::GitClone),
+            include_local_changes: if args.no_local_changes {
                 false
             } else {
                 sc.include_local_changes.unwrap_or(true)
             },
-            codex_count: cli
+            codex_count: args
                 .codex
                 .or_else(|| sc.agents.as_ref()?.codex.as_ref()?.count)
                 .unwrap_or(0),
-            claude_count: cli
+            claude_count: args
                 .claude
                 .or_else(|| sc.agents.as_ref()?.claude.as_ref()?.count)
                 .unwrap_or(0),

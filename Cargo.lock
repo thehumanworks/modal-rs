@@ -93,6 +93,7 @@ dependencies = [
  "ratatui",
  "serde",
  "serde_json",
+ "shlex",
  "tokio",
  "tokio-stream",
  "toml",

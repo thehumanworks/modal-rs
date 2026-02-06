@@ -20,19 +20,25 @@ single CLI binary backed by an optional project-level config file.
 
 ```bash
 # Provision 2 Codex + 2 Claude Code sandboxes using defaults
-asi --codex 2 --claude 2
+asi create --codex 2 --claude 2
 
 # Clone remote only (exclude local uncommitted/unpushed changes)
-asi --codex 1 --source git-clone --no-local-changes
+asi create --codex 1 --source git-clone --no-local-changes
 
 # Upload CWD instead of cloning
-asi --claude 1 --source upload-cwd
+asi create --claude 1 --source upload-cwd
 
 # Skip code delivery entirely
-asi --codex 1 --source none
+asi create --codex 1 --source none
 
 # Use a project config file
-asi --config .agents/asi/config.toml
+asi create --config .agents/asi/config.toml
+
+# Execute a command in a running sandbox (by ID)
+asi exec sb-abc123 -- bash -c "echo hello"
+
+# Execute a command in a running sandbox (by name)
+asi exec --name asi-codex-0 --app asi -- make test
 ```
 
 Sandbox IDs are printed to stdout immediately after creation. Background setup (code delivery)
@@ -43,9 +49,10 @@ runs concurrently and reports status to stderr when complete.
 ```
 crates/asi/src/
   lib.rs      -- pub mod declarations
-  main.rs     -- CLI parse + orchestration
-  cli.rs      -- Cli struct (clap), SourceStrategy enum
+  main.rs     -- CLI parse + subcommand dispatch (create / exec)
+  cli.rs      -- Cli, Command enum (Create/Exec), CreateArgs, ExecArgs, SourceStrategy
   config.rs   -- AsiConfig, load_config(), ResolvedConfig
+  exec.rs     -- run_exec(), resolve_sandbox(), validate_args()
   git.rs      -- LocalRepoState, detect_repo_state()
   sandbox.rs  -- SandboxKind, create_*_sandbox, create_many_sandboxes
   source.rs   -- git clone/patch, CWD upload, filesystem helpers

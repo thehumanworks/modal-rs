@@ -3,20 +3,19 @@ use std::sync::Arc;
 use clap::Parser;
 use modal_rs::{AppOptions, ModalClient, enable_output};
 
-use asi::cli::{Cli, SourceStrategy};
+use asi::cli::{Cli, Command, CreateArgs, SourceStrategy};
 use asi::config::{ResolvedConfig, load_config};
+use asi::exec::run_exec;
 use asi::git::detect_repo_state;
 use asi::sandbox::{SandboxKind, create_many_sandboxes};
 use asi::source::{setup_sandbox_repo, upload_cwd_to_sandbox};
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn run_create(args: CreateArgs) -> anyhow::Result<()> {
     let _guard = enable_output();
-    let cli = Cli::parse();
 
     // Load config file (missing file is fine, parse errors are fatal).
-    let config = load_config(&cli.config)?;
-    let resolved = ResolvedConfig::from_cli_and_config(&cli, &config);
+    let config = load_config(&args.config)?;
+    let resolved = ResolvedConfig::from_cli_and_config(&args, &config);
 
     if resolved.codex_count == 0 && resolved.claude_count == 0 {
         eprintln!("Nothing to do: both --codex and --claude counts are 0.");
@@ -131,4 +130,17 @@ async fn main() -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let cli = Cli::parse();
+
+    match cli.command {
+        Command::Create(args) => run_create(args).await,
+        Command::Exec(args) => {
+            let exit_code = run_exec(args).await?;
+            std::process::exit(exit_code);
+        }
+    }
 }
