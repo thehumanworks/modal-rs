@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use chrono::Local;
 use clap::Parser;
 use modal_rs::{AppOptions, ModalClient, enable_output};
 
@@ -7,7 +8,7 @@ use asi::cli::{Cli, Command, CreateArgs, SourceStrategy};
 use asi::config::{ResolvedConfig, load_config};
 use asi::exec::{run_exec, run_stream};
 use asi::git::detect_repo_state;
-use asi::sandbox::{SandboxKind, create_many_sandboxes};
+use asi::sandbox::{SandboxKind, create_many_sandboxes, project_slug};
 use asi::source::{setup_sandbox_repo, upload_cwd_to_sandbox};
 
 async fn run_create(args: CreateArgs) -> anyhow::Result<()> {
@@ -24,6 +25,7 @@ async fn run_create(args: CreateArgs) -> anyhow::Result<()> {
     }
 
     let cwd = std::env::current_dir()?;
+    let project = project_slug()?;
 
     // Detect repo state once (shared across all sandboxes).
     let repo_state = if resolved.source == SourceStrategy::GitClone {
@@ -56,12 +58,80 @@ async fn run_create(args: CreateArgs) -> anyhow::Result<()> {
     }
 
     // Create all sandboxes concurrently.
-    let sandboxes =
-        create_many_sandboxes(&mut client, &app, image.as_ref(), &batches, &resolved).await?;
+    let results = create_many_sandboxes(
+        &mut client,
+        &app,
+        image.as_ref(),
+        &batches,
+        &resolved,
+        &project,
+    )
+    .await?;
 
-    // Print IDs immediately -- user is unblocked.
-    for sb in &sandboxes {
-        println!("{}", sb.id());
+    // Print IDs to stdout (machine consumption).
+    for r in &results {
+        println!("{}", r.sandbox.id());
+    }
+
+    // Print rich summary table to stderr.
+    let expires = Local::now() + chrono::Duration::seconds(i64::from(resolved.timeout));
+    let expires_str = expires.format("%Y-%m-%d %H:%M %Z").to_string();
+
+    // Compute column widths.
+    let hdr_project = "PROJECT";
+    let hdr_agent = "AGENT";
+    let hdr_name = "NAME";
+    let hdr_id = "SANDBOX ID";
+    let hdr_vol = "VOLUME";
+    let hdr_exp = "EXPIRES";
+
+    let w_project = results
+        .iter()
+        .map(|_| project.len())
+        .chain(std::iter::once(hdr_project.len()))
+        .max()
+        .unwrap_or(0);
+    let w_agent = results
+        .iter()
+        .map(|r| r.kind.label().len())
+        .chain(std::iter::once(hdr_agent.len()))
+        .max()
+        .unwrap_or(0);
+    let w_name = results
+        .iter()
+        .map(|r| r.name.len())
+        .chain(std::iter::once(hdr_name.len()))
+        .max()
+        .unwrap_or(0);
+    let w_id = results
+        .iter()
+        .map(|r| r.sandbox.id().len())
+        .chain(std::iter::once(hdr_id.len()))
+        .max()
+        .unwrap_or(0);
+    let w_vol = results
+        .iter()
+        .map(|r| r.volume_name.len())
+        .chain(std::iter::once(hdr_vol.len()))
+        .max()
+        .unwrap_or(0);
+    let w_exp = std::cmp::max(expires_str.len(), hdr_exp.len());
+
+    eprintln!(
+        "{:<w_project$}  {:<w_agent$}  {:<w_name$}  {:<w_id$}  {:<w_vol$}  {:<w_exp$}",
+        hdr_project, hdr_agent, hdr_name, hdr_id, hdr_vol, hdr_exp,
+    );
+
+    for r in &results {
+        eprintln!(
+            "{:<w_project$}  {:<w_agent$}  {:<w_name$}  {:<w_id$}  {:<w_vol$}  {:<w_exp$}",
+            project,
+            r.kind.label(),
+            r.name,
+            r.sandbox.id(),
+            r.volume_name,
+            expires_str,
+        );
     }
 
     // Spawn background setup per sandbox.
@@ -69,11 +139,11 @@ async fn run_create(args: CreateArgs) -> anyhow::Result<()> {
     let workdir = resolved.workdir.clone();
     let repo_state = repo_state.map(Arc::new);
 
-    let handles: Vec<_> = sandboxes
+    let handles: Vec<_> = results
         .iter()
-        .map(|sb| {
+        .map(|r| {
             let setup_client = client.clone();
-            let setup_sandbox = sb.clone();
+            let setup_sandbox = r.sandbox.clone();
             let workdir = workdir.clone();
             let cwd = cwd.clone();
             let repo_state = repo_state.clone();

@@ -38,11 +38,24 @@ asi create --config .agents/asi/config.toml
 asi exec sb-abc123 -- bash -c "echo hello"
 
 # Execute a command in a running sandbox (by name)
-asi exec --name asi-codex-0 --app asi -- make test
+asi exec --name asi-my-app-codex-0 --app asi -- make test
 ```
 
-Sandbox IDs are printed to stdout immediately after creation. Background setup (code delivery)
-runs concurrently and reports status to stderr when complete.
+Sandbox IDs are printed to stdout (one per line) for machine consumption. A rich summary
+table is printed to stderr after creation with the following columns:
+
+```
+PROJECT    AGENT    NAME                      SANDBOX ID       VOLUME                                    EXPIRES
+my-app     codex    asi-my-app-codex-0        sb-abc123def     asi-codex-my-app-<uuid>                   2026-02-07 13:05 PST
+my-app     claude   asi-my-app-claude-0       sb-xyz789ghi     asi-claude-my-app-<uuid>                  2026-02-07 13:05 PST
+```
+
+Sandbox naming is project-aware: names follow the pattern `asi-{project}-{agent}-{index}`,
+where `{project}` is the lowercased, sanitized last component of the current directory.
+Indexing is conflict-free -- before creation, existing active sandboxes are queried to
+determine the next available index for each agent type.
+
+Background setup (code delivery) runs concurrently and reports status to stderr when complete.
 
 ## Code Layout
 

@@ -8,7 +8,10 @@ post-creation hooks.
 
 Both agent types receive:
 
-- **Name**: each sandbox is named `asi-{agent}-{index}` (e.g., `asi-codex-0`, `asi-claude-1`).
+- **Name**: each sandbox is named `asi-{project}-{agent}-{index}` (e.g.,
+  `asi-my-app-codex-0`, `asi-my-app-claude-1`). The project slug is derived from the
+  lowercased, sanitized last component of CWD. Indexing is conflict-free: existing active
+  sandboxes are queried before creation so new sandboxes start at `max_existing_index + 1`.
   Names are set via `SandboxOptions::with_name()` and can be used to look up sandboxes later
   with `sandboxes().from_name()`.
 - **Workdir volume**: an ephemeral V2 volume named `asi-{agent}-{cwd_name}-{uuid}`, mounted

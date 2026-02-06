@@ -137,9 +137,15 @@ and adding follow-up tasks when necessary.
 - Image resolution chain: CLI `--image` > config `image_id` > Modal Dict `"image-config"`
   per-agent key (`codex`, `claude_code`). Dict values are fetched via typed `get::<String>()`.
 - Source strategies: `git-clone` (default, with optional local patches), `upload-cwd`, `none`.
-- Sandbox naming: each sandbox is named `asi-{agent}-{index}` (e.g., `asi-codex-0`,
-  `asi-claude-1`). Modal sandbox names must match `^[a-zA-Z0-9-_.]+$`, max 64 chars, and
+- Sandbox naming: each sandbox is named `asi-{project}-{agent}-{index}` (e.g.,
+  `asi-my-app-codex-0`, `asi-my-app-claude-1`). The project slug is the lowercased,
+  sanitized last component of CWD. Before creating sandboxes, existing active sandboxes are
+  listed to determine the next conflict-free index (so new sandboxes never collide with
+  existing ones). Modal sandbox names must match `^[a-zA-Z0-9-_.]+$`, max 64 chars, and
   must not look like an App ID (`ap-...`).
+- After creation, sandbox IDs are printed to stdout (one per line) for machine consumption.
+  A rich summary table is printed to stderr with columns: PROJECT, AGENT, NAME, SANDBOX ID,
+  VOLUME, EXPIRES.
 - Both agent types inject a `"github"` Modal secret (`GITHUB_TOKEN`) at sandbox creation time.
   The git clone setup script uses `$GITHUB_TOKEN` from the sandbox environment (no separate
   per-exec secret injection needed).
