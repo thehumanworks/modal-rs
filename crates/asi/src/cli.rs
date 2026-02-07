@@ -103,23 +103,17 @@ pub struct SpawnArgs {
     #[arg(long)]
     pub environment: Option<String>,
 
-    /// Working directory inside the sandbox.
-    #[arg(long, default_value = "/workdir")]
-    pub workdir: String,
-
-    /// Timeout in seconds for the remote function.
-    #[arg(long, default_value = "3600")]
-    pub timeout: u32,
-
-    /// Enable PTY for the command.
-    #[arg(long)]
-    pub pty: bool,
-
     /// Output as JSON.
     #[arg(long)]
     pub json: bool,
 
-    /// Command and arguments to execute (after --).
+    /// Keyword arguments to pass to the remote function, as KEY=VALUE pairs.
+    /// Values are auto-coerced: "true"/"false" → bool, integers → number,
+    /// "null"/"none" → null. Repeatable: --arg timeout=60 --arg pty=true
+    #[arg(long = "arg", value_name = "KEY=VALUE")]
+    pub kwargs: Vec<String>,
+
+    /// Command/prompt to pass as the second positional arg (after --).
     #[arg(last = true, required = true)]
     pub command: Vec<String>,
 }
@@ -339,10 +333,8 @@ mod tests {
             Command::Spawn(args) => {
                 assert_eq!(args.sandbox_id, "sb-123");
                 assert_eq!(args.function, "exec");
-                assert_eq!(args.workdir, "/workdir");
-                assert_eq!(args.timeout, 3600);
-                assert!(!args.pty);
                 assert!(!args.json);
+                assert!(args.kwargs.is_empty());
                 assert_eq!(args.command, vec!["echo", "hello"]);
             }
             _ => panic!("expected Spawn subcommand"),
@@ -352,17 +344,16 @@ mod tests {
     #[test]
     fn parse_spawn_with_options() {
         let cli = Cli::parse_from([
-            "asi", "spawn", "sb-123", "--function", "codex_exec", "--workdir", "/app",
-            "--timeout", "60", "--pty", "--json", "--", "make", "test",
+            "asi", "spawn", "sb-123", "--function", "codex_exec",
+            "--arg", "timeout=60", "--arg", "pty=true", "--arg", "workdir=/app",
+            "--json", "--", "make", "test",
         ]);
         match cli.command {
             Command::Spawn(args) => {
                 assert_eq!(args.sandbox_id, "sb-123");
                 assert_eq!(args.function, "codex_exec");
-                assert_eq!(args.workdir, "/app");
-                assert_eq!(args.timeout, 60);
-                assert!(args.pty);
                 assert!(args.json);
+                assert_eq!(args.kwargs, vec!["timeout=60", "pty=true", "workdir=/app"]);
                 assert_eq!(args.command, vec!["make", "test"]);
             }
             _ => panic!("expected Spawn subcommand"),

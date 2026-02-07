@@ -168,12 +168,19 @@ pub async fn run_spawn(args: SpawnArgs) -> anyhow::Result<()> {
     let cmd = args.command.join(" ");
     let positional = (&args.sandbox_id, &cmd);
 
+    // Parse --arg KEY=VALUE pairs into kwargs with auto-coercion.
     let mut kwargs = HashMap::new();
-    kwargs.insert("pty", Value::Bool(args.pty));
-    kwargs.insert("timeout", Value::Number(args.timeout.into()));
-    kwargs.insert("workdir", Value::String(args.workdir.clone()));
+    for kv in &args.kwargs {
+        let (key, value) = kv
+            .split_once('=')
+            .ok_or_else(|| anyhow::anyhow!("invalid --arg format '{}': expected KEY=VALUE", kv))?;
+        let json_value = coerce_value(value);
+        kwargs.insert(key.to_string(), json_value);
+    }
 
-    let call = remote_fn.spawn_with(&mut client, positional, kwargs).await?;
+    let call = remote_fn
+        .spawn_with(&mut client, positional, kwargs)
+        .await?;
 
     if args.json {
         let output = serde_json::json!({
@@ -187,6 +194,26 @@ pub async fn run_spawn(args: SpawnArgs) -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+/// Auto-coerce a string value to the most fitting JSON type.
+fn coerce_value(s: &str) -> Value {
+    match s.to_lowercase().as_str() {
+        "true" => Value::Bool(true),
+        "false" => Value::Bool(false),
+        "null" | "none" => Value::Null,
+        _ => {
+            if let Ok(n) = s.parse::<i64>() {
+                Value::Number(n.into())
+            } else if let Ok(f) = s.parse::<f64>() {
+                serde_json::Number::from_f64(f)
+                    .map(Value::Number)
+                    .unwrap_or_else(|| Value::String(s.to_string()))
+            } else {
+                Value::String(s.to_string())
+            }
+        }
+    }
 }
 
 pub async fn run_poll(args: PollArgs) -> anyhow::Result<()> {
