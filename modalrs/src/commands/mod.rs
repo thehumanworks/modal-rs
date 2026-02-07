@@ -16,6 +16,7 @@ pub mod sandbox;
 pub mod secret;
 pub mod serve;
 pub mod setup;
+pub mod spawn;
 pub mod shell;
 pub mod token;
 pub mod volume;

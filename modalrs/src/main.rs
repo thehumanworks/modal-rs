@@ -38,6 +38,7 @@ pub async fn dispatch(cli: Cli) -> Result<()> {
         Commands::Serve(args) => commands::serve::run(args, cli.env).await,
         Commands::Setup(args) => commands::setup::run(args).await,
         Commands::Shell(args) => commands::shell::run(args, cli.env).await,
+        Commands::Spawn(args) => commands::spawn::run(args, cli.env).await,
         Commands::Token(args) => commands::token::run(args).await,
         Commands::Alias(args) => commands::alias::run(args, cli.env).await,
         Commands::Tui => {

@@ -12,7 +12,8 @@ mod tests {
     use crate::commands::{
         alias::AliasCommands, config::ConfigCommands, dict::DictCommands, image::AgentCommands,
         image::ImageCommands, profile::ProfileCommands, queue::QueueCommands,
-        sandbox::SandboxCommands, secret::SecretCommands, shell::ShellArgs, volume::VolumeCommands,
+        sandbox::SandboxCommands, secret::SecretCommands, shell::ShellArgs, spawn::SpawnArgs,
+        volume::VolumeCommands,
     };
 
     // ===== CLI Parsing Tests =====
@@ -1607,6 +1608,75 @@ mod tests {
             },
             _ => panic!("expected Commands::Alias"),
         }
+    }
+
+    // ===== Spawn Tests =====
+
+    #[test]
+    fn parse_spawn_basic() {
+        let cli = Cli::parse_from(["modalrs", "spawn", "--app", "my-app", "--function", "my-func"]);
+        match cli.command {
+            Commands::Spawn(SpawnArgs {
+                app,
+                function,
+                json,
+                args,
+            }) => {
+                assert_eq!(app, "my-app");
+                assert_eq!(function, "my-func");
+                assert!(!json);
+                assert!(args.is_empty());
+            }
+            _ => panic!("expected Commands::Spawn"),
+        }
+    }
+
+    #[test]
+    fn parse_spawn_with_args() {
+        let cli = Cli::parse_from([
+            "modalrs", "spawn", "--app", "my-app", "--function", "square", "--json", "--", "42",
+        ]);
+        match cli.command {
+            Commands::Spawn(SpawnArgs {
+                app,
+                function,
+                json,
+                args,
+            }) => {
+                assert_eq!(app, "my-app");
+                assert_eq!(function, "square");
+                assert!(json);
+                assert_eq!(args, vec!["42"]);
+            }
+            _ => panic!("expected Commands::Spawn"),
+        }
+    }
+
+    #[test]
+    fn parse_spawn_with_env() {
+        let cli = Cli::parse_from([
+            "modalrs", "--env", "staging", "spawn", "--app", "my-app", "--function", "my-func",
+        ]);
+        assert_eq!(cli.env.as_deref(), Some("staging"));
+        match cli.command {
+            Commands::Spawn(SpawnArgs { app, function, .. }) => {
+                assert_eq!(app, "my-app");
+                assert_eq!(function, "my-func");
+            }
+            _ => panic!("expected Commands::Spawn"),
+        }
+    }
+
+    #[test]
+    fn parse_spawn_missing_app() {
+        let result = Cli::try_parse_from(["modalrs", "spawn", "--function", "my-func"]);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn parse_spawn_missing_function() {
+        let result = Cli::try_parse_from(["modalrs", "spawn", "--app", "my-app"]);
+        assert!(result.is_err());
     }
 
     // ===== Error Cases =====

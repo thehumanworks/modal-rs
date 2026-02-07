@@ -4,8 +4,8 @@ use crate::commands::{
     alias::AliasArgs, app::AppArgs, config::ConfigArgs, container::ContainerArgs,
     deploy::DeployArgs, dict::DictArgs, environment::EnvironmentArgs, image::ImageArgs,
     launch::LaunchArgs, profile::ProfileArgs, queue::QueueArgs, run::RunArgs, sandbox::SandboxArgs,
-    secret::SecretArgs, serve::ServeArgs, setup::SetupArgs, shell::ShellArgs, token::TokenArgs,
-    volume::VolumeArgs, web::WebArgs,
+    secret::SecretArgs, serve::ServeArgs, setup::SetupArgs, shell::ShellArgs, spawn::SpawnArgs,
+    token::TokenArgs, volume::VolumeArgs, web::WebArgs,
 };
 
 #[derive(Parser)]
@@ -34,6 +34,9 @@ pub enum Commands {
 
     /// Run a function or local entrypoint
     Run(RunArgs),
+
+    /// Spawn a function call asynchronously
+    Spawn(SpawnArgs),
 
     /// Open a shell in a container or sandbox
     Shell(ShellArgs),
