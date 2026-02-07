@@ -31,6 +31,7 @@ pub async fn dispatch(cli: Cli) -> Result<()> {
         Commands::Environment(args) => commands::environment::run(args).await,
         Commands::Image(args) => commands::image::run(args, cli.env).await,
         Commands::Launch(args) => commands::launch::run(args, cli.env).await,
+        Commands::Poll(args) => commands::poll::run(args, cli.env).await,
         Commands::Profile(args) => commands::profile::run(args).await,
         Commands::Queue(args) => commands::queue::run(args, cli.env).await,
         Commands::Run(args) => commands::run::run(args, cli.env).await,

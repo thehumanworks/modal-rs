@@ -41,6 +41,7 @@ pub struct SandboxArgs {
 }
 
 #[derive(Subcommand)]
+#[allow(clippy::large_enum_variant)]
 pub enum SandboxCommands {
     /// Create a sandbox
     Create {
@@ -453,11 +454,11 @@ async fn run_sandbox_cmd_streaming(
     let stdout_task = tokio::spawn(async move {
         let mut out = tokio::io::stderr();
         while let Some(chunk) = stdout_rx.recv().await {
-            if let Ok(data) = chunk {
-                if !data.is_empty() {
-                    let _ = out.write_all(&data).await;
-                    let _ = out.flush().await;
-                }
+            if let Ok(data) = chunk
+                && !data.is_empty()
+            {
+                let _ = out.write_all(&data).await;
+                let _ = out.flush().await;
             }
         }
     });
@@ -465,11 +466,11 @@ async fn run_sandbox_cmd_streaming(
     let stderr_task = tokio::spawn(async move {
         let mut out = tokio::io::stderr();
         while let Some(chunk) = stderr_rx.recv().await {
-            if let Ok(data) = chunk {
-                if !data.is_empty() {
-                    let _ = out.write_all(&data).await;
-                    let _ = out.flush().await;
-                }
+            if let Ok(data) = chunk
+                && !data.is_empty()
+            {
+                let _ = out.write_all(&data).await;
+                let _ = out.flush().await;
             }
         }
     });

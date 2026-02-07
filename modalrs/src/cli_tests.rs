@@ -11,7 +11,7 @@ mod tests {
     use crate::commands::sandbox::default_put_concurrency;
     use crate::commands::{
         alias::AliasCommands, config::ConfigCommands, dict::DictCommands, image::AgentCommands,
-        image::ImageCommands, profile::ProfileCommands, queue::QueueCommands,
+        image::ImageCommands, poll::PollArgs, profile::ProfileCommands, queue::QueueCommands,
         sandbox::SandboxCommands, secret::SecretCommands, shell::ShellArgs, spawn::SpawnArgs,
         volume::VolumeCommands,
     };
@@ -1676,6 +1676,90 @@ mod tests {
     #[test]
     fn parse_spawn_missing_function() {
         let result = Cli::try_parse_from(["modalrs", "spawn", "--app", "my-app"]);
+        assert!(result.is_err());
+    }
+
+    // ===== Poll Tests =====
+
+    #[test]
+    fn parse_poll_basic() {
+        let cli = Cli::parse_from(["modalrs", "poll", "fc-abc123"]);
+        match cli.command {
+            Commands::Poll(PollArgs {
+                function_call_id,
+                wait_until_complete,
+                interval,
+                timeout,
+                json,
+            }) => {
+                assert_eq!(function_call_id, "fc-abc123");
+                assert!(!wait_until_complete);
+                assert_eq!(interval, 1);
+                assert!(timeout.is_none());
+                assert!(!json);
+            }
+            _ => panic!("expected Commands::Poll"),
+        }
+    }
+
+    #[test]
+    fn parse_poll_wait_until_complete() {
+        let cli = Cli::parse_from([
+            "modalrs",
+            "poll",
+            "fc-abc123",
+            "--wait-until-complete",
+            "--interval",
+            "5",
+            "--timeout",
+            "60",
+        ]);
+        match cli.command {
+            Commands::Poll(PollArgs {
+                function_call_id,
+                wait_until_complete,
+                interval,
+                timeout,
+                json,
+            }) => {
+                assert_eq!(function_call_id, "fc-abc123");
+                assert!(wait_until_complete);
+                assert_eq!(interval, 5);
+                assert_eq!(timeout, Some(60));
+                assert!(!json);
+            }
+            _ => panic!("expected Commands::Poll"),
+        }
+    }
+
+    #[test]
+    fn parse_poll_json() {
+        let cli = Cli::parse_from(["modalrs", "poll", "fc-abc123", "--json"]);
+        match cli.command {
+            Commands::Poll(PollArgs { json, .. }) => {
+                assert!(json);
+            }
+            _ => panic!("expected Commands::Poll"),
+        }
+    }
+
+    #[test]
+    fn parse_poll_with_env() {
+        let cli = Cli::parse_from(["modalrs", "--env", "staging", "poll", "fc-abc123"]);
+        assert_eq!(cli.env.as_deref(), Some("staging"));
+        match cli.command {
+            Commands::Poll(PollArgs {
+                function_call_id, ..
+            }) => {
+                assert_eq!(function_call_id, "fc-abc123");
+            }
+            _ => panic!("expected Commands::Poll"),
+        }
+    }
+
+    #[test]
+    fn parse_poll_missing_call_id() {
+        let result = Cli::try_parse_from(["modalrs", "poll"]);
         assert!(result.is_err());
     }
 
