@@ -1,0 +1,10 @@
+/target
+.env
+error.log
+.DS_Store
+modalrs/vendor/ghostty
+.venv
+node_modules
+__pycache__
+.ruff-cache
+*.egg-info
