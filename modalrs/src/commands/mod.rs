@@ -9,6 +9,7 @@ pub mod helpers;
 pub mod image;
 pub mod launch;
 pub mod output;
+pub mod poll;
 pub mod profile;
 pub mod queue;
 pub mod run;
