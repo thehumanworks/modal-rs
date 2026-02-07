@@ -1,14 +1,15 @@
 use std::collections::HashMap;
 use std::io::Write;
+use std::time::Duration;
 
 use anyhow::bail;
 use modal_rs::{
-    FunctionFromNameOptions, ModalClient, Sandbox, SandboxExecExitStatus, SandboxExecOptions,
-    SandboxPtyInfo, enable_output,
+    FunctionCall, FunctionFromNameOptions, ModalClient, Sandbox, SandboxExecExitStatus,
+    SandboxExecOptions, SandboxPtyInfo, enable_output,
 };
 use serde_json::Value;
 
-use crate::cli::ExecArgs;
+use crate::cli::{ExecArgs, PollArgs, SpawnArgs};
 
 /// Shell-split a single command string into argv tokens.
 ///
@@ -148,6 +149,120 @@ pub async fn run_remote(args: ExecArgs) -> anyhow::Result<i32> {
 
     print!("{result}");
     Ok(0)
+}
+
+pub async fn run_spawn(args: SpawnArgs) -> anyhow::Result<()> {
+    let _guard = enable_output();
+    let mut client = ModalClient::connect().await?;
+
+    let opts = match &args.environment {
+        Some(env) => FunctionFromNameOptions::default().with_environment_name(env),
+        None => FunctionFromNameOptions::default(),
+    };
+
+    let remote_fn = client
+        .functions()
+        .from_name("asi", &args.function, opts)
+        .await?;
+
+    let cmd = args.command.join(" ");
+    let positional = (&args.sandbox_id, &cmd);
+
+    let mut kwargs = HashMap::new();
+    kwargs.insert("pty", Value::Bool(args.pty));
+    kwargs.insert("timeout", Value::Number(args.timeout.into()));
+    kwargs.insert("workdir", Value::String(args.workdir.clone()));
+
+    let call = remote_fn.spawn_with(&mut client, positional, kwargs).await?;
+
+    if args.json {
+        let output = serde_json::json!({
+            "function_call_id": call.id(),
+            "sandbox_id": args.sandbox_id,
+            "function": args.function,
+        });
+        println!("{}", serde_json::to_string_pretty(&output)?);
+    } else {
+        println!("{}", call.id());
+    }
+
+    Ok(())
+}
+
+pub async fn run_poll(args: PollArgs) -> anyhow::Result<()> {
+    let _guard = enable_output();
+    let mut client = ModalClient::connect().await?;
+    let mut call = FunctionCall::from_id(&mut client, &args.function_call_id).await?;
+
+    let deadline = args
+        .timeout
+        .map(|t| tokio::time::Instant::now() + Duration::from_secs(t));
+
+    if args.wait_until_complete {
+        loop {
+            if let Some(dl) = deadline
+                && tokio::time::Instant::now() >= dl
+            {
+                if args.json {
+                    let output = serde_json::json!({
+                        "function_call_id": args.function_call_id,
+                        "status": "timeout",
+                    });
+                    println!("{}", serde_json::to_string_pretty(&output)?);
+                }
+                bail!("poll timed out after {} seconds", args.timeout.unwrap());
+            }
+
+            match call.poll::<Value>(&mut client).await? {
+                Some(result) => {
+                    if args.json {
+                        let output = serde_json::json!({
+                            "function_call_id": args.function_call_id,
+                            "status": "complete",
+                            "result": result,
+                        });
+                        println!("{}", serde_json::to_string_pretty(&output)?);
+                    } else {
+                        print!("{result}");
+                    }
+                    return Ok(());
+                }
+                None => {
+                    if !args.json {
+                        eprintln!("{} pending...", args.function_call_id);
+                    }
+                    tokio::time::sleep(Duration::from_secs(args.interval)).await;
+                }
+            }
+        }
+    } else {
+        match call.poll::<Value>(&mut client).await? {
+            Some(result) => {
+                if args.json {
+                    let output = serde_json::json!({
+                        "function_call_id": args.function_call_id,
+                        "status": "complete",
+                        "result": result,
+                    });
+                    println!("{}", serde_json::to_string_pretty(&output)?);
+                } else {
+                    print!("{result}");
+                }
+            }
+            None => {
+                if args.json {
+                    let output = serde_json::json!({
+                        "function_call_id": args.function_call_id,
+                        "status": "pending",
+                    });
+                    println!("{}", serde_json::to_string_pretty(&output)?);
+                } else {
+                    eprintln!("{} pending", args.function_call_id);
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

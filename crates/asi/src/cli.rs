@@ -16,6 +16,10 @@ pub enum Command {
     Create(CreateArgs),
     /// Execute a command in a running sandbox.
     Exec(ExecArgs),
+    /// Spawn a remote function call asynchronously (returns call ID).
+    Spawn(SpawnArgs),
+    /// Poll a spawned function call for its result.
+    Poll(PollArgs),
     /// Manage agent container images.
     Image(ImageArgs),
 }
@@ -84,6 +88,62 @@ pub struct ExecArgs {
     /// Command and arguments to execute (after --).
     #[arg(last = true, required = true)]
     pub command: Vec<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct SpawnArgs {
+    /// Sandbox ID to run the command in.
+    pub sandbox_id: String,
+
+    /// Remote function to call (exec, codex_exec, claude_exec).
+    #[arg(long, default_value = "exec")]
+    pub function: String,
+
+    /// Modal environment.
+    #[arg(long)]
+    pub environment: Option<String>,
+
+    /// Working directory inside the sandbox.
+    #[arg(long, default_value = "/workdir")]
+    pub workdir: String,
+
+    /// Timeout in seconds for the remote function.
+    #[arg(long, default_value = "3600")]
+    pub timeout: u32,
+
+    /// Enable PTY for the command.
+    #[arg(long)]
+    pub pty: bool,
+
+    /// Output as JSON.
+    #[arg(long)]
+    pub json: bool,
+
+    /// Command and arguments to execute (after --).
+    #[arg(last = true, required = true)]
+    pub command: Vec<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct PollArgs {
+    /// Function call ID to poll (e.g. fc-...).
+    pub function_call_id: String,
+
+    /// Wait until the function call completes.
+    #[arg(long)]
+    pub wait_until_complete: bool,
+
+    /// Polling interval in seconds (used with --wait-until-complete).
+    #[arg(long, default_value = "1")]
+    pub interval: u64,
+
+    /// Timeout in seconds (used with --wait-until-complete).
+    #[arg(long)]
+    pub timeout: Option<u64>,
+
+    /// Output as JSON.
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, ValueEnum, PartialEq, Eq)]
@@ -268,5 +328,97 @@ mod tests {
             }
             _ => panic!("expected Image subcommand"),
         }
+    }
+
+    // ===== Spawn Tests =====
+
+    #[test]
+    fn parse_spawn_basic() {
+        let cli = Cli::parse_from(["asi", "spawn", "sb-123", "--", "echo", "hello"]);
+        match cli.command {
+            Command::Spawn(args) => {
+                assert_eq!(args.sandbox_id, "sb-123");
+                assert_eq!(args.function, "exec");
+                assert_eq!(args.workdir, "/workdir");
+                assert_eq!(args.timeout, 3600);
+                assert!(!args.pty);
+                assert!(!args.json);
+                assert_eq!(args.command, vec!["echo", "hello"]);
+            }
+            _ => panic!("expected Spawn subcommand"),
+        }
+    }
+
+    #[test]
+    fn parse_spawn_with_options() {
+        let cli = Cli::parse_from([
+            "asi", "spawn", "sb-123", "--function", "codex_exec", "--workdir", "/app",
+            "--timeout", "60", "--pty", "--json", "--", "make", "test",
+        ]);
+        match cli.command {
+            Command::Spawn(args) => {
+                assert_eq!(args.sandbox_id, "sb-123");
+                assert_eq!(args.function, "codex_exec");
+                assert_eq!(args.workdir, "/app");
+                assert_eq!(args.timeout, 60);
+                assert!(args.pty);
+                assert!(args.json);
+                assert_eq!(args.command, vec!["make", "test"]);
+            }
+            _ => panic!("expected Spawn subcommand"),
+        }
+    }
+
+    #[test]
+    fn spawn_requires_command() {
+        let result = Cli::try_parse_from(["asi", "spawn", "sb-123"]);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn spawn_requires_sandbox_id() {
+        let result = Cli::try_parse_from(["asi", "spawn", "--", "echo"]);
+        assert!(result.is_err());
+    }
+
+    // ===== Poll Tests =====
+
+    #[test]
+    fn parse_poll_basic() {
+        let cli = Cli::parse_from(["asi", "poll", "fc-abc123"]);
+        match cli.command {
+            Command::Poll(args) => {
+                assert_eq!(args.function_call_id, "fc-abc123");
+                assert!(!args.wait_until_complete);
+                assert_eq!(args.interval, 1);
+                assert!(args.timeout.is_none());
+                assert!(!args.json);
+            }
+            _ => panic!("expected Poll subcommand"),
+        }
+    }
+
+    #[test]
+    fn parse_poll_wait_until_complete() {
+        let cli = Cli::parse_from([
+            "asi", "poll", "fc-abc123", "--wait-until-complete", "--interval", "5",
+            "--timeout", "60", "--json",
+        ]);
+        match cli.command {
+            Command::Poll(args) => {
+                assert_eq!(args.function_call_id, "fc-abc123");
+                assert!(args.wait_until_complete);
+                assert_eq!(args.interval, 5);
+                assert_eq!(args.timeout, Some(60));
+                assert!(args.json);
+            }
+            _ => panic!("expected Poll subcommand"),
+        }
+    }
+
+    #[test]
+    fn poll_requires_call_id() {
+        let result = Cli::try_parse_from(["asi", "poll"]);
+        assert!(result.is_err());
     }
 }

@@ -182,6 +182,8 @@ async fn main() -> anyhow::Result<()> {
             };
             std::process::exit(exit_code);
         }
+        Command::Spawn(args) => asi::exec::run_spawn(args).await,
+        Command::Poll(args) => asi::exec::run_poll(args).await,
         Command::Image(args) => run_image(args).await,
     }
 }
