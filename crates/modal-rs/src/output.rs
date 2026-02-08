@@ -164,8 +164,16 @@ fn format_timestamp(entry: &OutputLogEntry) -> String {
 mod tests {
     use super::*;
 
+    // These tests mutate global output state, so they must not run concurrently.
+    static TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
     #[test]
     fn enable_output_restores_previous_state() {
+        let _lock = TEST_LOCK
+            .get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+
         let initial_enabled = output_enabled();
         let initial_options = output_options();
 
@@ -190,6 +198,11 @@ mod tests {
 
     #[test]
     fn nested_output_guards_restore_in_order() {
+        let _lock = TEST_LOCK
+            .get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+
         let initial_options = output_options();
 
         {

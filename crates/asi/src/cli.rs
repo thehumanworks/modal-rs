@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Parser, Debug)]
 #[command(name = "asi", about = "Provision Modal sandboxes for AI agents")]
@@ -138,7 +138,7 @@ pub struct PollArgs {
     pub json: bool,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, ValueEnum, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, ValueEnum, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum SourceStrategy {
     /// Clone from git remote, apply local patches.
@@ -206,6 +206,12 @@ mod tests {
             }
             _ => panic!("expected Create subcommand"),
         }
+    }
+
+    #[test]
+    fn source_strategy_serializes_to_kebab_case() {
+        let json = serde_json::to_string(&SourceStrategy::GitClone).unwrap();
+        assert_eq!(json, "\"git-clone\"");
     }
 
     #[test]
