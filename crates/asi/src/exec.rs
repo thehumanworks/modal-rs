@@ -35,6 +35,18 @@ fn resolve_command(raw: &[String]) -> anyhow::Result<Vec<String>> {
     }
 }
 
+fn function_lookup_options(environment: Option<&str>) -> FunctionFromNameOptions {
+    match environment {
+        Some(env) => FunctionFromNameOptions::default().with_environment_name(env),
+        None => FunctionFromNameOptions::default(),
+    }
+}
+
+fn command_string_for_remote(raw: &[String]) -> anyhow::Result<String> {
+    let command = resolve_command(raw)?;
+    Ok(shlex::try_join(command.iter().map(|s| s.as_str()))?)
+}
+
 /// Resolve a sandbox from CLI arguments (by ID or by name).
 async fn resolve_sandbox(client: &mut ModalClient, args: &ExecArgs) -> anyhow::Result<Sandbox> {
     match (&args.sandbox_id, &args.name) {
@@ -115,18 +127,25 @@ pub async fn run_exec(args: ExecArgs) -> anyhow::Result<i32> {
 }
 
 pub async fn run_remote(args: ExecArgs) -> anyhow::Result<i32> {
+    validate_args(&args)?;
+
     let _guard = enable_output();
     let mut client = ModalClient::connect().await?;
 
     let remote_fn = client
         .functions()
-        .from_name("asi", "exec", FunctionFromNameOptions::default())
+        .from_name(
+            "asi",
+            "exec",
+            function_lookup_options(args.environment.as_deref()),
+        )
         .await?;
 
-    let sandbox_id = args
-        .sandbox_id
-        .ok_or_else(|| anyhow::anyhow!("Sandbox ID must be set"))?;
-    let cmd = args.command.join(" ");
+    let sandbox = resolve_sandbox(&mut client, &args).await?;
+    let sandbox_id = sandbox.id().to_string();
+
+    // Roundtrip-safe command string for Python's `shlex.split(...)`.
+    let cmd = command_string_for_remote(&args.command)?;
 
     // Positional args: (sandbox_id, cmd)
     let positional = (sandbox_id, cmd);
@@ -155,14 +174,13 @@ pub async fn run_spawn(args: SpawnArgs) -> anyhow::Result<()> {
     let _guard = enable_output();
     let mut client = ModalClient::connect().await?;
 
-    let opts = match &args.environment {
-        Some(env) => FunctionFromNameOptions::default().with_environment_name(env),
-        None => FunctionFromNameOptions::default(),
-    };
-
     let remote_fn = client
         .functions()
-        .from_name(&args.app, &args.function, opts)
+        .from_name(
+            &args.app,
+            &args.function,
+            function_lookup_options(args.environment.as_deref()),
+        )
         .await?;
 
     // Parse --arg KEY=VALUE pairs into kwargs with auto-coercion.
@@ -398,5 +416,39 @@ mod tests {
         let raw = vec!["ls".to_string()];
         let result = resolve_command(&raw).unwrap();
         assert_eq!(result, vec!["ls"]);
+    }
+
+    // --- remote exec helpers ---
+
+    #[test]
+    fn function_lookup_options_none() {
+        let opts = function_lookup_options(None);
+        assert!(opts.environment_name.is_none());
+    }
+
+    #[test]
+    fn function_lookup_options_some() {
+        let opts = function_lookup_options(Some("staging"));
+        assert_eq!(opts.environment_name.as_deref(), Some("staging"));
+    }
+
+    #[test]
+    fn command_string_for_remote_roundtrips_tokens_with_space_arg() {
+        let raw = vec![
+            "bash".to_string(),
+            "-c".to_string(),
+            "echo hello world".to_string(),
+        ];
+        let cmd = command_string_for_remote(&raw).unwrap();
+        let roundtrip = shlex::split(&cmd).unwrap();
+        assert_eq!(roundtrip, vec!["bash", "-c", "echo hello world"]);
+    }
+
+    #[test]
+    fn command_string_for_remote_shell_splits_single_string() {
+        let raw = vec!["echo hello".to_string()];
+        let cmd = command_string_for_remote(&raw).unwrap();
+        let roundtrip = shlex::split(&cmd).unwrap();
+        assert_eq!(roundtrip, vec!["echo", "hello"]);
     }
 }
