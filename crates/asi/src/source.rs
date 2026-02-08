@@ -26,6 +26,7 @@ pub fn generate_setup_script(
     workdir: &str,
     has_github_token: bool,
 ) -> String {
+    let workdir = workdir.replace('\'', "'\\''");
     let mut script = String::from("#!/bin/bash\nset -euo pipefail\n\n");
 
     // Git identity.
@@ -52,11 +53,12 @@ pub fn generate_setup_script(
     }
 
     // Clone.
+    script.push_str(&format!("mkdir -p '{}'\n", workdir));
     script.push_str(&format!(
         "git clone --single-branch --branch '{}' '{}' '{}'\n",
         repo.branch.replace('\'', "'\\''"),
         repo.remote_url.replace('\'', "'\\''"),
-        workdir.replace('\'', "'\\''"),
+        workdir,
     ));
 
     script
@@ -198,4 +200,33 @@ pub async fn upload_cwd_to_sandbox(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn setup_script_creates_workdir_before_clone() {
+        let repo = LocalRepoState {
+            remote_url: "https://example.com/repo.git".to_string(),
+            branch: "main".to_string(),
+            user_name: "user".to_string(),
+            user_email: "user@example.com".to_string(),
+            dirty_patch: None,
+            ahead_patches: None,
+        };
+
+        let workdir = "/tmp/asi/nested/repo";
+        let script = generate_setup_script(&repo, workdir, false);
+
+        let mkdir_line = format!("mkdir -p '{}'\n", workdir);
+        let mkdir_pos = script.find(&mkdir_line).expect("mkdir line missing");
+        let clone_pos = script.find("git clone ").expect("git clone line missing");
+
+        assert!(
+            mkdir_pos < clone_pos,
+            "expected mkdir to appear before git clone"
+        );
+    }
 }

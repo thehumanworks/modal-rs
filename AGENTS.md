@@ -36,6 +36,11 @@ For each task, follow this sequence unless the request explicitly says otherwise
 5) Run `cargo fmt --all`, `cargo clippy -p <crate> -- -D warnings`, `cargo test -p <crate>`, and `cargo build -p <crate> --release`.
 6) Update docs/roadmaps/AGENTS.md when behavior or expectations change.
 
+## Worktrees
+
+- When a task references a specific git worktree path, run all commands from that worktree root and confirm with `git status --porcelain`.
+- Prefer absolute paths in `apply_patch` edits when multiple worktrees are present, to avoid accidentally editing a different checkout.
+
 ## Knowledge Capture
 
 **At the end of every conversation turn where research was performed or meaningful learnings
@@ -155,12 +160,14 @@ and adding follow-up tasks when necessary.
 - Image resolution chain: CLI `--image` > config `image_id` > Modal Dict `"image-config"`
   per-agent key (`codex`, `claude_code`). Dict values are fetched via typed `get::<String>()`.
 - Source strategies: `git-clone` (default, with optional local patches), `upload-cwd`, `none`.
+- `SourceStrategy` derives `Serialize`/`Deserialize` and uses `kebab-case` for JSON (e.g. `"git-clone"`).
 - Sandbox naming: each sandbox is named `asi-{agent}-{index}` (e.g., `asi-codex-0`,
   `asi-claude-1`). Modal sandbox names must match `^[a-zA-Z0-9-_.]+$`, max 64 chars, and
   must not look like an App ID (`ap-...`).
 - Both agent types inject a `"github"` Modal secret (`GITHUB_TOKEN`) at sandbox creation time.
   The git clone setup script uses `$GITHUB_TOKEN` from the sandbox environment (no separate
   per-exec secret injection needed).
+- The git clone setup script ensures the repo workdir exists (`mkdir -p <workdir>`) before cloning.
 - Claude Code sandboxes additionally inject a `"claude-code"` Modal secret with
   `CLAUDE_CODE_OAUTH_TOKEN` and set `IS_SANDBOX=1` as an environment variable.
 - Codex sandboxes copy `~/.codex/auth.json` into the sandbox post-creation.
