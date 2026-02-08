@@ -176,6 +176,8 @@ and adding follow-up tasks when necessary.
   in `functions/remote.py` (app name: `asi`). Uses `Function::remote_with` with positional
   args `(sandbox_id, cmd)` and keyword args (`pty`, `timeout`, `workdir`) via `HashMap`.
   The Python function handles shell-splitting, env vars, and secrets internally.
+- `asi exec --remote` POSIX-quotes/joins argv into `cmd` (single-quote + `'"'"'` escaping) so
+  Python `shlex.split(cmd)` round-trips tokens that contain spaces or quotes.
 - The `build_*_image` functions in `modal_rs::agent_images` set `MODAL_FORCE_BUILD=1` env var
   to force Modal to rebuild even when layers might be cached.
 

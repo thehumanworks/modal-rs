@@ -35,6 +35,36 @@ fn resolve_command(raw: &[String]) -> anyhow::Result<Vec<String>> {
     }
 }
 
+/// Quote a single argv token so that POSIX shell splitting yields the original value.
+///
+/// This mirrors Python's `shlex.quote` behavior and is intended to round-trip with
+/// Python's `shlex.split` in `crates/asi/functions/remote.py`.
+fn shell_quote(value: &str) -> String {
+    if value.is_empty() {
+        return "''".to_string();
+    }
+
+    if value.chars().all(is_shell_safe_char) {
+        return value.to_string();
+    }
+
+    let escaped = value.replace('\'', "'\"'\"'");
+    format!("'{}'", escaped)
+}
+
+fn is_shell_safe_char(c: char) -> bool {
+    c.is_ascii_alphanumeric()
+        || matches!(c, '_' | '@' | '%' | '+' | '=' | ':' | ',' | '.' | '/' | '-')
+}
+
+fn shell_join(values: &[String]) -> String {
+    values
+        .iter()
+        .map(|value| shell_quote(value))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn function_lookup_options(environment: Option<&str>) -> FunctionFromNameOptions {
     match environment {
         Some(env) => FunctionFromNameOptions::default().with_environment_name(env),
@@ -44,7 +74,7 @@ fn function_lookup_options(environment: Option<&str>) -> FunctionFromNameOptions
 
 fn command_string_for_remote(raw: &[String]) -> anyhow::Result<String> {
     let command = resolve_command(raw)?;
-    Ok(shlex::try_join(command.iter().map(|s| s.as_str()))?)
+    Ok(shell_join(&command))
 }
 
 /// Resolve a sandbox from CLI arguments (by ID or by name).
@@ -445,10 +475,39 @@ mod tests {
     }
 
     #[test]
+    fn command_string_for_remote_roundtrips_tokens_with_embedded_single_quotes() {
+        let raw = vec![
+            "bash".to_string(),
+            "-c".to_string(),
+            "echo 'hi there'".to_string(),
+        ];
+        let cmd = command_string_for_remote(&raw).unwrap();
+        let roundtrip = shlex::split(&cmd).unwrap();
+        assert_eq!(roundtrip, vec!["bash", "-c", "echo 'hi there'"]);
+    }
+
+    #[test]
+    fn command_string_for_remote_roundtrips_empty_string_token() {
+        let raw = vec!["printf".to_string(), "%s".to_string(), "".to_string()];
+        let cmd = command_string_for_remote(&raw).unwrap();
+        let roundtrip = shlex::split(&cmd).unwrap();
+        assert_eq!(roundtrip, vec!["printf", "%s", ""]);
+    }
+
+    #[test]
     fn command_string_for_remote_shell_splits_single_string() {
         let raw = vec!["echo hello".to_string()];
         let cmd = command_string_for_remote(&raw).unwrap();
         let roundtrip = shlex::split(&cmd).unwrap();
         assert_eq!(roundtrip, vec!["echo", "hello"]);
+    }
+
+    #[test]
+    fn shell_quote_posix_behavior() {
+        assert_eq!(shell_quote(""), "''");
+        assert_eq!(shell_quote("hello"), "hello");
+        assert_eq!(shell_quote("hello-world_123"), "hello-world_123");
+        assert_eq!(shell_quote("hello world"), "'hello world'");
+        assert_eq!(shell_quote("a'b"), "'a'\"'\"'b'");
     }
 }
