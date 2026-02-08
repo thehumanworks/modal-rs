@@ -15,7 +15,10 @@ pub struct SpawnArgs {
     #[arg(long, help = "Output as JSON")]
     pub json: bool,
 
-    #[arg(trailing_var_arg = true, help = "Arguments to pass to function (as JSON values)")]
+    #[arg(
+        trailing_var_arg = true,
+        help = "Arguments to pass to function (as JSON values)"
+    )]
     pub args: Vec<String>,
 }
 

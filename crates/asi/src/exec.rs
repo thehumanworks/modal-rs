@@ -162,30 +162,25 @@ pub async fn run_spawn(args: SpawnArgs) -> anyhow::Result<()> {
 
     let remote_fn = client
         .functions()
-        .from_name("asi", &args.function, opts)
+        .from_name(&args.app, &args.function, opts)
         .await?;
-
-    let cmd = args.command.join(" ");
-    let positional = (&args.sandbox_id, &cmd);
 
     // Parse --arg KEY=VALUE pairs into kwargs with auto-coercion.
     let mut kwargs = HashMap::new();
-    for kv in &args.kwargs {
+    for kv in &args.args {
         let (key, value) = kv
             .split_once('=')
             .ok_or_else(|| anyhow::anyhow!("invalid --arg format '{}': expected KEY=VALUE", kv))?;
-        let json_value = coerce_value(value);
-        kwargs.insert(key.to_string(), json_value);
+        kwargs.insert(key.to_string(), coerce_value(value));
     }
 
-    let call = remote_fn
-        .spawn_with(&mut client, positional, kwargs)
-        .await?;
+    // No positional args -- everything is kwargs.
+    let call = remote_fn.spawn_with(&mut client, (), kwargs).await?;
 
     if args.json {
         let output = serde_json::json!({
             "function_call_id": call.id(),
-            "sandbox_id": args.sandbox_id,
+            "app": args.app,
             "function": args.function,
         });
         println!("{}", serde_json::to_string_pretty(&output)?);

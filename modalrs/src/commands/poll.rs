@@ -21,10 +21,7 @@ pub struct PollArgs {
     )]
     pub interval: u64,
 
-    #[arg(
-        long,
-        help = "Timeout in seconds (used with --wait-until-complete)"
-    )]
+    #[arg(long, help = "Timeout in seconds (used with --wait-until-complete)")]
     pub timeout: Option<u64>,
 
     #[arg(long, help = "Output as JSON")]

@@ -92,11 +92,12 @@ pub struct ExecArgs {
 
 #[derive(Args, Debug)]
 pub struct SpawnArgs {
-    /// Sandbox ID to run the command in.
-    pub sandbox_id: String,
+    /// App name containing the function.
+    #[arg(long, default_value = "asi")]
+    pub app: String,
 
-    /// Remote function to call (exec, codex_exec, claude_exec).
-    #[arg(long, default_value = "exec")]
+    /// Function name to call.
+    #[arg(long, short = 'f')]
     pub function: String,
 
     /// Modal environment.
@@ -107,15 +108,12 @@ pub struct SpawnArgs {
     #[arg(long)]
     pub json: bool,
 
-    /// Keyword arguments to pass to the remote function, as KEY=VALUE pairs.
-    /// Values are auto-coerced: "true"/"false" → bool, integers → number,
-    /// "null"/"none" → null. Repeatable: --arg timeout=60 --arg pty=true
+    /// Arguments to pass as KEY=VALUE pairs.
+    /// Auto-coerced: "true"/"false" -> bool, integers -> int,
+    /// "null"/"none" -> None. Everything else is str.
+    /// Repeatable: --arg sandbox_id=sb-123 --arg cmd="echo hi"
     #[arg(long = "arg", value_name = "KEY=VALUE")]
-    pub kwargs: Vec<String>,
-
-    /// Command/prompt to pass as the second positional arg (after --).
-    #[arg(last = true, required = true)]
-    pub command: Vec<String>,
+    pub args: Vec<String>,
 }
 
 #[derive(Args, Debug)]
@@ -328,14 +326,22 @@ mod tests {
 
     #[test]
     fn parse_spawn_basic() {
-        let cli = Cli::parse_from(["asi", "spawn", "sb-123", "--", "echo", "hello"]);
+        let cli = Cli::parse_from([
+            "asi",
+            "spawn",
+            "-f",
+            "exec",
+            "--arg",
+            "sandbox_id=sb-123",
+            "--arg",
+            "cmd=echo hello",
+        ]);
         match cli.command {
             Command::Spawn(args) => {
-                assert_eq!(args.sandbox_id, "sb-123");
+                assert_eq!(args.app, "asi");
                 assert_eq!(args.function, "exec");
                 assert!(!args.json);
-                assert!(args.kwargs.is_empty());
-                assert_eq!(args.command, vec!["echo", "hello"]);
+                assert_eq!(args.args, vec!["sandbox_id=sb-123", "cmd=echo hello"]);
             }
             _ => panic!("expected Spawn subcommand"),
         }
@@ -344,32 +350,62 @@ mod tests {
     #[test]
     fn parse_spawn_with_options() {
         let cli = Cli::parse_from([
-            "asi", "spawn", "sb-123", "--function", "codex_exec",
-            "--arg", "timeout=60", "--arg", "pty=true", "--arg", "workdir=/app",
-            "--json", "--", "make", "test",
+            "asi",
+            "spawn",
+            "--app",
+            "asi",
+            "-f",
+            "codex_exec",
+            "--arg",
+            "sandbox_id=sb-123",
+            "--arg",
+            "prompt=fix the bug",
+            "--arg",
+            "timeout=60",
+            "--json",
         ]);
         match cli.command {
             Command::Spawn(args) => {
-                assert_eq!(args.sandbox_id, "sb-123");
+                assert_eq!(args.app, "asi");
                 assert_eq!(args.function, "codex_exec");
                 assert!(args.json);
-                assert_eq!(args.kwargs, vec!["timeout=60", "pty=true", "workdir=/app"]);
-                assert_eq!(args.command, vec!["make", "test"]);
+                assert_eq!(
+                    args.args,
+                    vec!["sandbox_id=sb-123", "prompt=fix the bug", "timeout=60"]
+                );
             }
             _ => panic!("expected Spawn subcommand"),
         }
     }
 
     #[test]
-    fn spawn_requires_command() {
-        let result = Cli::try_parse_from(["asi", "spawn", "sb-123"]);
+    fn spawn_requires_function() {
+        let result = Cli::try_parse_from(["asi", "spawn", "--arg", "x=1"]);
         assert!(result.is_err());
     }
 
     #[test]
-    fn spawn_requires_sandbox_id() {
-        let result = Cli::try_parse_from(["asi", "spawn", "--", "echo"]);
-        assert!(result.is_err());
+    fn parse_spawn_custom_app() {
+        let cli = Cli::parse_from([
+            "asi",
+            "spawn",
+            "--app",
+            "my-ml-app",
+            "--function",
+            "train",
+            "--arg",
+            "epochs=100",
+            "--arg",
+            "lr=0.001",
+        ]);
+        match cli.command {
+            Command::Spawn(args) => {
+                assert_eq!(args.app, "my-ml-app");
+                assert_eq!(args.function, "train");
+                assert_eq!(args.args, vec!["epochs=100", "lr=0.001"]);
+            }
+            _ => panic!("expected Spawn subcommand"),
+        }
     }
 
     // ===== Poll Tests =====
@@ -392,8 +428,15 @@ mod tests {
     #[test]
     fn parse_poll_wait_until_complete() {
         let cli = Cli::parse_from([
-            "asi", "poll", "fc-abc123", "--wait-until-complete", "--interval", "5",
-            "--timeout", "60", "--json",
+            "asi",
+            "poll",
+            "fc-abc123",
+            "--wait-until-complete",
+            "--interval",
+            "5",
+            "--timeout",
+            "60",
+            "--json",
         ]);
         match cli.command {
             Command::Poll(args) => {

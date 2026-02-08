@@ -4,8 +4,8 @@ use crate::commands::{
     alias::AliasArgs, app::AppArgs, config::ConfigArgs, container::ContainerArgs,
     deploy::DeployArgs, dict::DictArgs, environment::EnvironmentArgs, image::ImageArgs,
     launch::LaunchArgs, poll::PollArgs, profile::ProfileArgs, queue::QueueArgs, run::RunArgs,
-    sandbox::SandboxArgs, secret::SecretArgs, serve::ServeArgs, setup::SetupArgs,
-    shell::ShellArgs, spawn::SpawnArgs, token::TokenArgs, volume::VolumeArgs, web::WebArgs,
+    sandbox::SandboxArgs, secret::SecretArgs, serve::ServeArgs, setup::SetupArgs, shell::ShellArgs,
+    spawn::SpawnArgs, token::TokenArgs, volume::VolumeArgs, web::WebArgs,
 };
 
 #[derive(Parser)]

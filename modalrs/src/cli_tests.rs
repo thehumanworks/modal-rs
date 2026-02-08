@@ -1614,7 +1614,14 @@ mod tests {
 
     #[test]
     fn parse_spawn_basic() {
-        let cli = Cli::parse_from(["modalrs", "spawn", "--app", "my-app", "--function", "my-func"]);
+        let cli = Cli::parse_from([
+            "modalrs",
+            "spawn",
+            "--app",
+            "my-app",
+            "--function",
+            "my-func",
+        ]);
         match cli.command {
             Commands::Spawn(SpawnArgs {
                 app,
@@ -1634,7 +1641,15 @@ mod tests {
     #[test]
     fn parse_spawn_with_args() {
         let cli = Cli::parse_from([
-            "modalrs", "spawn", "--app", "my-app", "--function", "square", "--json", "--", "42",
+            "modalrs",
+            "spawn",
+            "--app",
+            "my-app",
+            "--function",
+            "square",
+            "--json",
+            "--",
+            "42",
         ]);
         match cli.command {
             Commands::Spawn(SpawnArgs {
@@ -1655,7 +1670,14 @@ mod tests {
     #[test]
     fn parse_spawn_with_env() {
         let cli = Cli::parse_from([
-            "modalrs", "--env", "staging", "spawn", "--app", "my-app", "--function", "my-func",
+            "modalrs",
+            "--env",
+            "staging",
+            "spawn",
+            "--app",
+            "my-app",
+            "--function",
+            "my-func",
         ]);
         assert_eq!(cli.env.as_deref(), Some("staging"));
         match cli.command {
