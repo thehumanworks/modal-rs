@@ -1,9 +1,104 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::bail;
-use modal_rs::{ModalClient, Sandbox, SandboxExecOptions};
+use modal_rs::{Error as ModalError, ModalClient, Sandbox, SandboxExecOptions, SystemErrorCode};
 
 use crate::git::LocalRepoState;
+
+fn remote_parent_dir(remote_path: &str) -> Option<&str> {
+    let trimmed = remote_path.trim_end_matches('/');
+    if trimmed.is_empty() || trimmed == "/" {
+        return None;
+    }
+    let (parent, _) = trimmed.rsplit_once('/')?;
+    if parent.is_empty() {
+        Some("/")
+    } else {
+        Some(parent)
+    }
+}
+
+async fn mkdir_p(fs: &mut modal_rs::SandboxFilesystem, path: &str) -> anyhow::Result<()> {
+    match fs.mkdir(path, true).await {
+        Ok(()) => Ok(()),
+        Err(ModalError::SandboxFilesystem {
+            code: SystemErrorCode::Exist,
+            ..
+        }) => Ok(()),
+        Err(err) => Err(err.into()),
+    }
+}
+
+async fn write_file_to_fs(
+    fs: &mut modal_rs::SandboxFilesystem,
+    remote_path: &str,
+    data: &[u8],
+) -> anyhow::Result<()> {
+    let mut file = fs.open(remote_path, "w+").await?;
+    file.write(data).await?;
+    file.flush().await?;
+    file.close().await?;
+    Ok(())
+}
+
+#[derive(Debug, Clone)]
+struct UploadEntry {
+    local_path: PathBuf,
+    remote_path: String,
+}
+
+fn collect_upload_entries(cwd: &Path, workdir: &str) -> Vec<UploadEntry> {
+    use std::ffi::OsStr;
+
+    use ignore::WalkBuilder;
+    use path_slash::PathBufExt;
+
+    let mut entries: Vec<UploadEntry> = Vec::new();
+    for result in WalkBuilder::new(cwd)
+        .hidden(false)
+        .filter_entry(|e| e.file_name() != OsStr::new(".git"))
+        .build()
+    {
+        let entry = match result {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        if entry.file_name() == OsStr::new(".git") {
+            continue;
+        }
+        if !entry.file_type().is_some_and(|ft| ft.is_file()) {
+            continue;
+        }
+
+        let rel = entry.path().strip_prefix(cwd).unwrap_or(entry.path());
+        let remote_path = PathBuf::from(workdir)
+            .join(rel)
+            .to_slash_lossy()
+            .to_string();
+        entries.push(UploadEntry {
+            local_path: entry.path().to_path_buf(),
+            remote_path,
+        });
+    }
+
+    // Deterministic ordering.
+    entries.sort_by(|a, b| a.remote_path.cmp(&b.remote_path));
+    entries
+}
+
+fn required_remote_dirs(entries: &[UploadEntry]) -> Vec<String> {
+    use std::collections::BTreeSet;
+
+    let mut dirs: BTreeSet<String> = BTreeSet::new();
+    for entry in entries {
+        if let Some(parent) = remote_parent_dir(&entry.remote_path)
+            && parent != "/"
+        {
+            dirs.insert(parent.to_string());
+        }
+    }
+    dirs.into_iter().collect()
+}
 
 /// Write `data` to `remote_path` inside the sandbox via its filesystem API.
 pub async fn write_file_to_sandbox(
@@ -13,10 +108,12 @@ pub async fn write_file_to_sandbox(
     data: &[u8],
 ) -> anyhow::Result<()> {
     let mut fs = sandbox.filesystem(client).await?;
-    let mut file = fs.open(remote_path, "w+").await?;
-    file.write(data).await?;
-    file.flush().await?;
-    file.close().await?;
+    if let Some(parent) = remote_parent_dir(remote_path)
+        && parent != "/"
+    {
+        mkdir_p(&mut fs, parent).await?;
+    }
+    write_file_to_fs(&mut fs, remote_path, data).await?;
     Ok(())
 }
 
@@ -169,33 +266,86 @@ pub async fn upload_cwd_to_sandbox(
     cwd: PathBuf,
     workdir: String,
 ) -> anyhow::Result<()> {
-    use ignore::WalkBuilder;
-    use path_slash::PathBufExt;
+    use futures_util::{StreamExt, TryStreamExt};
 
-    let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
-    for result in WalkBuilder::new(&cwd).hidden(false).build() {
-        let entry = match result {
-            Ok(e) => e,
-            Err(_) => continue,
-        };
-        if !entry.file_type().is_some_and(|ft| ft.is_file()) {
-            continue;
-        }
-        let rel = entry.path().strip_prefix(&cwd).unwrap_or(entry.path());
-        let remote_path = PathBuf::from(&workdir)
-            .join(rel)
-            .to_slash_lossy()
-            .to_string();
-        let data = match std::fs::read(entry.path()) {
-            Ok(d) => d,
-            Err(_) => continue,
-        };
-        entries.push((remote_path, data));
+    let entries = collect_upload_entries(&cwd, &workdir);
+
+    // Resolve a single filesystem task id and pre-create all required directories.
+    let mut fs = sandbox.filesystem(&mut client).await?;
+    for dir in required_remote_dirs(&entries) {
+        mkdir_p(&mut fs, &dir).await?;
     }
 
-    for (remote_path, data) in &entries {
-        write_file_to_sandbox(&mut client, &sandbox, remote_path, data).await?;
-    }
+    let concurrency = std::cmp::max(4, num_cpus::get());
+    futures_util::stream::iter(entries)
+        .map(|entry| {
+            let mut fs = fs.clone();
+            async move {
+                let data = match tokio::fs::read(&entry.local_path).await {
+                    Ok(data) => data,
+                    Err(_) => return Ok::<_, anyhow::Error>(()),
+                };
+                write_file_to_fs(&mut fs, &entry.remote_path, &data).await?;
+                Ok::<_, anyhow::Error>(())
+            }
+        })
+        .buffer_unordered(concurrency)
+        .try_for_each(|_| async { Ok(()) })
+        .await?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{collect_upload_entries, remote_parent_dir, required_remote_dirs};
+
+    #[test]
+    fn remote_parent_dir_handles_edge_cases() {
+        assert_eq!(remote_parent_dir("file.txt"), None);
+        assert_eq!(remote_parent_dir("dir/file.txt"), Some("dir"));
+        assert_eq!(remote_parent_dir("/file.txt"), Some("/"));
+        assert_eq!(remote_parent_dir("/a/b/c.txt"), Some("/a/b"));
+        assert_eq!(remote_parent_dir("/"), None);
+        assert_eq!(remote_parent_dir(""), None);
+        assert_eq!(remote_parent_dir("/a/"), Some("/"));
+        assert_eq!(remote_parent_dir("/a/b/"), Some("/a"));
+    }
+
+    #[test]
+    fn collect_upload_entries_excludes_dot_git_when_hidden_included() {
+        use std::fs;
+
+        let tmp = std::env::temp_dir().join(format!("asi-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(tmp.join(".git").join("objects")).expect("create .git/objects");
+        fs::write(tmp.join(".git").join("config"), b"cfg").expect("write .git/config");
+        fs::create_dir_all(tmp.join("submodule")).expect("create submodule dir");
+        fs::write(
+            tmp.join("submodule").join(".git"),
+            b"gitdir: /tmp/elsewhere",
+        )
+        .expect("write submodule/.git file");
+
+        fs::create_dir_all(tmp.join("src")).expect("create src");
+        fs::write(tmp.join("src").join("main.rs"), b"fn main() {}\n").expect("write src/main.rs");
+        fs::write(tmp.join(".hidden"), b"x").expect("write .hidden");
+
+        let entries = collect_upload_entries(&tmp, "/work");
+        let remote_paths: Vec<&str> = entries.iter().map(|e| e.remote_path.as_str()).collect();
+
+        assert!(remote_paths.contains(&"/work/src/main.rs"));
+        assert!(remote_paths.contains(&"/work/.hidden"));
+        assert!(
+            !remote_paths
+                .iter()
+                .any(|p| *p == "/work/.git" || p.contains("/.git/"))
+        );
+        assert!(!remote_paths.contains(&"/work/submodule/.git"));
+
+        let dirs = required_remote_dirs(&entries);
+        assert!(dirs.contains(&"/work".to_string()));
+        assert!(dirs.contains(&"/work/src".to_string()));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }
