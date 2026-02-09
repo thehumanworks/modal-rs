@@ -116,6 +116,8 @@ fn dispatch_commands(app: &mut App, backend: &Backend) {
             AppCommand::CopyText { text } => {
                 backend.copy_text(text);
             }
+            AppCommand::TerminateAllSandboxes => backend.terminate_all_sandboxes(),
+            AppCommand::DeleteAllVolumes => backend.delete_all_volumes(),
         }
     }
 }

@@ -78,7 +78,7 @@ fn render_footer(app: &App, frame: &mut Frame, area: Rect) {
         let hints = match app.screen {
             Screen::Dashboard => "1-4: switch tabs | q: quit | ?: help",
             Screen::Sandboxes => {
-                "r: refresh | j/k: move | enter: shell | t: tunnels | x: terminate | q: quit"
+                "r: refresh | j/k: move | enter: shell | t: tunnels | x: terminate | X: terminate all | q: quit"
             }
             Screen::Tunnels => "r: refresh | j/k: move | c: copy URL | q/esc: back",
             Screen::Volumes => {
@@ -89,7 +89,7 @@ fn render_footer(app: &App, frame: &mut Frame, area: Rect) {
                         "c: copy | d: download | enter: open | j/k: move | r: refresh | left/backspace: up | esc: volumes | q: quit"
                     }
                 } else {
-                    "r: refresh | j/k: move | enter: browse | g: download | x: delete | q: quit"
+                    "r: refresh | j/k: move | enter: browse | g: download | x: delete | X: delete all | q: quit"
                 }
             }
             Screen::Logs => "q: quit | ?: help",
@@ -428,6 +428,7 @@ fn render_help() -> Paragraph<'static> {
         Line::from("    Enter    Open shell"),
         Line::from("    t        View tunnels"),
         Line::from("    x        Terminate sandbox"),
+        Line::from("    X        Terminate all sandboxes"),
         Line::from(""),
         Line::from("  Tunnels:"),
         Line::from("    r        Refresh list"),
@@ -441,6 +442,7 @@ fn render_help() -> Paragraph<'static> {
         Line::from("    Enter    Browse volume"),
         Line::from("    g        Download file"),
         Line::from("    x        Delete volume"),
+        Line::from("    X        Delete all volumes"),
         Line::from("    left/bs  Parent directory (in browser)"),
         Line::from("    Enter    Open dir/file (in browser)"),
         Line::from("    Esc      Back to volumes list (in browser)"),

@@ -1,10 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-
 use anyhow::{Context, Result, bail};
 use modal_rs::{
-    ModalClient, SandboxListOptions, VolumeDeleteOptions, VolumeDownloadOptions, VolumeFileType,
-    VolumeFromNameOptions, VolumeListFilesOptions, VolumeListOptions,
+    ModalClient, SandboxListOptions, VolumeDeleteOptions, VolumeDownloadOptions, VolumeFileType, VolumeFromNameOptions, VolumeListFilesOptions, VolumeListOptions
 };
 use path_slash::{PathBufExt, PathExt};
 use tokio::io::AsyncWriteExt;
@@ -164,6 +162,27 @@ impl Backend {
         });
     }
 
+    pub fn terminate_all_sandboxes(&self) {
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let result = terminate_all_sandboxes()
+                .await
+                .map_err(|err| err.to_string());
+            let _ = tx.send(BackendEvent::AllSandboxesTerminated(result));
+        });
+    }
+
+    pub fn delete_all_volumes(&self) {
+        let env = self.env.clone();
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let result = delete_all_volumes(env)
+                .await
+                .map_err(|err| err.to_string());
+            let _ = tx.send(BackendEvent::AllVolumesDeleted(result));
+        });
+    }
+
     pub fn copy_text(&self, text: String) {
         let tx = self.tx.clone();
         tokio::spawn(async move {
@@ -206,6 +225,16 @@ async fn terminate_sandbox(sandbox_id: &str) -> Result<()> {
     Ok(())
 }
 
+async fn terminate_all_sandboxes() -> Result<()> {
+    let mut client = ModalClient::connect().await?;
+    let list_results = client.sandboxes().list(SandboxListOptions::default()).await?;
+    for info in list_results {
+        let sb = client.sandboxes().from_id(&info.id).await?;
+        client.sandboxes().terminate(&sb).await?;
+    }
+    Ok(())
+}
+
 async fn list_volumes(env: Option<String>) -> Result<Vec<VolumeRow>> {
     let mut client = ModalClient::connect().await?;
     let environment = env_name(&mut client, env).await?;
@@ -238,6 +267,18 @@ async fn delete_volume(env: Option<String>, name: &str) -> Result<()> {
         .volumes()
         .delete(name, &environment, VolumeDeleteOptions::default())
         .await?;
+    Ok(())
+}
+
+async fn delete_all_volumes(env: Option<String>) -> Result<()> {
+    let mut client = ModalClient::connect().await?;
+    let environment = env_name(&mut client, env).await?;
+    let volumes = client.volumes().list(&environment, VolumeListOptions::default()).await?;
+    for volume in volumes {
+        if let Some(name) = volume.name() {
+            client.volumes().delete(name, &environment, VolumeDeleteOptions { allow_missing: true }).await?;
+        }
+    }
     Ok(())
 }
 

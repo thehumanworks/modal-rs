@@ -177,6 +177,8 @@ pub enum BackendEvent {
     VolumeFileDownloaded(Result<String, String>),
     VolumeDirectoryDownloaded(Result<String, String>),
     TunnelsLoaded(Result<Vec<TunnelRow>, String>),
+    AllSandboxesTerminated(Result<(), String>),
+    AllVolumesDeleted(Result<(), String>),
     TextCopied(Result<(), String>),
 }
 
@@ -224,6 +226,8 @@ pub enum AppCommand {
     CopyText {
         text: String,
     },
+    TerminateAllSandboxes,
+    DeleteAllVolumes,
 }
 
 #[derive(Debug)]
@@ -235,6 +239,8 @@ pub enum AppAction {
 pub enum ConfirmKind {
     DeleteVolume { name: String },
     TerminateSandbox { id: String, name: String },
+    TerminateAllSandboxes,
+    DeleteAllVolumes,
 }
 
 #[derive(Debug, Clone)]
@@ -448,6 +454,26 @@ impl App {
                     self.status_message = Some(err);
                 }
             },
+            BackendEvent::AllSandboxesTerminated(result) => match result {
+                Ok(()) => {
+                    self.status_message = Some("Terminated all sandboxes".to_string());
+                    self.sandboxes_loading = true;
+                    self.queue_command(AppCommand::RefreshSandboxes);
+                }
+                Err(err) => {
+                    self.status_message = Some(err);
+                }
+            },
+            BackendEvent::AllVolumesDeleted(result) => match result {
+                Ok(()) => {
+                    self.status_message = Some("Deleted all volumes".to_string());
+                    self.volumes_loading = true;
+                    self.queue_command(AppCommand::RefreshVolumes);
+                }
+                Err(err) => {
+                    self.status_message = Some(err);
+                }
+            },
             BackendEvent::VolumesLoaded(result) => {
                 self.volumes_loading = false;
                 match result {
@@ -628,6 +654,14 @@ impl App {
                     });
                 }
             }
+            KeyCode::Char('X') => {
+                if !self.sandboxes.is_empty() {
+                    self.input = Some(InputMode::Confirm {
+                        prompt: "Terminate ALL sandboxes? (y/n)".to_string(),
+                        kind: ConfirmKind::TerminateAllSandboxes,
+                    });
+                }
+            }
             _ => {}
         }
     }
@@ -696,6 +730,14 @@ impl App {
                         "Volume '{}' has no name; delete requires a named volume.",
                         display
                     ));
+                }
+            }
+            KeyCode::Char('X') => {
+                if !self.volumes.is_empty() {
+                    self.input = Some(InputMode::Confirm {
+                        prompt: "Delete ALL volumes? (y/n)".to_string(),
+                        kind: ConfirmKind::DeleteAllVolumes,
+                    });
                 }
             }
             KeyCode::Char('g') => {
@@ -972,6 +1014,12 @@ impl App {
                             }
                             ConfirmKind::TerminateSandbox { id, name } => {
                                 self.queue_command(AppCommand::TerminateSandbox { id, name });
+                            }
+                            ConfirmKind::TerminateAllSandboxes => {
+                                self.queue_command(AppCommand::TerminateAllSandboxes);
+                            }
+                            ConfirmKind::DeleteAllVolumes => {
+                                self.queue_command(AppCommand::DeleteAllVolumes);
                             }
                         }
                     }
