@@ -474,6 +474,7 @@ fn read_pubkey_file(path: &Path, label: &str) -> Result<Vec<u8>> {
 async fn fetch_pubkey_url(url: &Url) -> Result<Vec<u8>> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(SSH_PUBKEY_HTTP_TIMEOUT_SECS))
+        .no_proxy()
         .build()
         .map_err(|e| Error::Remote(format!("Failed to build HTTP client: {}", e)))?;
     let response = client.get(url.clone()).send().await.map_err(|e| {
