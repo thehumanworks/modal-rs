@@ -1,27 +1,41 @@
-use anyhow::{anyhow, Context, Result};
-use std::path::Path;
-use std::process::Command;
+use modal_rs::{ModalClient, Sandbox, SandboxExecOptions, SecretFromNameOptions};
 
-/// Creates a git archive (tar format) of the HEAD commit.
-/// This ensures we respect .gitignore and only sync tracked files.
-pub fn create_archive(path: &Path) -> Result<Vec<u8>> {
-    // Check if git repo
-    if !path.join(".git").exists() {
-        return Err(anyhow!("Current directory is not a git repository"));
-    }
+pub async fn git_clone(
+    client: &mut ModalClient,
+    sandbox: &Sandbox,
+    repo: &str,
+    branch: Option<&str>,
+    remote_path: Option<&str>,
+) -> anyhow::Result<()> {
+    let branch = branch.unwrap_or("main");
+    let remote_path = remote_path.unwrap_or("/workdir");
+    let mut filesystem = sandbox.filesystem(client).await?;
+    let github_secret = client
+        .secrets()
+        .from_name(
+            "github",
+            "main",
+            SecretFromNameOptions::default().with_required_keys(vec!["GITHUB_TOKEN".to_string()]),
+        )
+        .await?;
+    filesystem.mkdir(remote_path, true).await?;
+    sandbox
+        .exec(
+            client,
+            SandboxExecOptions::new(vec![
+                "git",
+                "clone",
+                "-b",
+                branch,
+                "--depth",
+                "1",
+                "--single-branch",
+                repo,
+            ])
+            .with_workdir(remote_path)
+            .with_secrets(vec![github_secret]),
+        )
+        .await?;
 
-    let output = Command::new("git")
-        .current_dir(path)
-        .args(&["archive", "--format=tar", "HEAD"])
-        .output()
-        .context("Failed to create git archive")?;
-
-    if !output.status.success() {
-        return Err(anyhow!(
-            "Git archive failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        ));
-    }
-
-    Ok(output.stdout)
+    Ok(())
 }

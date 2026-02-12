@@ -15,10 +15,11 @@ pub struct SandboxManager {
     client: ModalClient,
     app: App,
     project_path: PathBuf,
+    git_repo: Option<String>,
 }
 
 impl SandboxManager {
-    pub async fn new(path: &PathBuf) -> Result<Self> {
+    pub async fn new(path: PathBuf, git_repo: Option<String>) -> Result<Self> {
         println!("{}", "Initializing Modal Client...".blue());
         let mut client = ModalClient::connect().await?;
         let app = client
@@ -28,7 +29,8 @@ impl SandboxManager {
         Ok(Self {
             client,
             app,
-            project_path: path.clone(),
+            project_path: path,
+            git_repo: git_repo.clone(),
         })
     }
 
@@ -116,7 +118,12 @@ impl SandboxManager {
             (sb, true)
         };
 
-        // 2. Execution
+        // 2. Git Sync
+        if let Some(git_repo) = &self.git_repo {
+            git_sync::git_clone(&mut self.client, &sandbox, git_repo, None, None).await?;
+        }
+
+        // 3. Execution
         if let Some(args) = exec_opt {
             let cmd = args.join(" ");
             println!("{} {}", "Executing:".bold(), cmd);
