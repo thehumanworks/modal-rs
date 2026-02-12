@@ -1,0 +1,46 @@
+{
+  "sandboxes": [
+    {
+      "id": "sb-wfqW5TfP69CBme72bJEGua",
+      "image_type": "codex",
+      "created_at": "2026-02-12T01:49:06.050673Z",
+      "status": "Active"
+    },
+    {
+      "id": "sb-HCHvuyyRr92CiNdI1xbTPy",
+      "image_type": "codex",
+      "created_at": "2026-02-12T01:51:23.692597Z",
+      "status": "Active"
+    },
+    {
+      "id": "sb-4mEpuZ4Cky2JVi8zyvegVQ",
+      "image_type": "codex",
+      "created_at": "2026-02-12T01:59:44.992477Z",
+      "status": "Active"
+    },
+    {
+      "id": "sb-BviMC343R68peryNPVwa0i",
+      "image_type": "codex",
+      "created_at": "2026-02-12T02:01:41.491318Z",
+      "status": "Active"
+    },
+    {
+      "id": "sb-ar6GzbFUuPdp2YrbqnnqmT",
+      "image_type": "codex",
+      "created_at": "2026-02-12T02:04:07.432509Z",
+      "status": "Active"
+    },
+    {
+      "id": "sb-C7Pw2je1j1wZGXzX3oTjzR",
+      "image_type": "claude",
+      "created_at": "2026-02-12T02:11:38.432011Z",
+      "status": "Active"
+    },
+    {
+      "id": "sb-O0fpRC2NoLgWnmcBTmOulP",
+      "image_type": "claude",
+      "created_at": "2026-02-12T02:14:06.919268Z",
+      "status": "Active"
+    }
+  ]
+}
