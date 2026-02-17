@@ -1,5 +1,5 @@
 [package]
-name = "agent"
+name = "agents"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
@@ -7,10 +7,12 @@ repository.workspace = true
 
 [lib]
 path = "src/lib.rs"
-name = "agent"
+name = "agents"
 
 [dependencies]
 anyhow = "1.0.101"
+clap = { version = "4.5.53", features = ["derive"] }
+colored = "3.0.0"
 dir = "0.1.2"
 dirs = "6.0.0"
 modal-rs = { path = "../modal-rs" }

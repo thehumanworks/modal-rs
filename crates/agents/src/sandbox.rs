@@ -2,7 +2,8 @@ use std::{collections::HashMap, io::Write};
 
 use modal_rs::{
     App, Image, ModalClient, Sandbox, SandboxExecExitStatus, SandboxExecOutputStream,
-    SandboxExecResult, SandboxExecStream, SandboxOptions, SandboxVolumeMount, Secret, Volume,
+    SandboxExecResult, SandboxExecStream, SandboxInfo, SandboxListOptions, SandboxOptions,
+    SandboxVolumeMount, Secret, Volume,
 };
 
 pub async fn create_or_get_sandbox(
@@ -56,6 +57,49 @@ pub fn get_sandbox_options(
     }
 
     options
+}
+
+fn running_sandbox_list_options(app: &App) -> SandboxListOptions {
+    SandboxListOptions {
+        app_id: Some(app.id.clone()),
+        environment_name: Some(app.environment.clone()),
+        include_finished: false,
+        before_timestamp: None,
+        tags: Vec::new(),
+    }
+}
+
+pub async fn list_running_sandboxes(
+    client: &mut ModalClient,
+    app: &App,
+) -> anyhow::Result<Vec<SandboxInfo>> {
+    let options = running_sandbox_list_options(app);
+    let sandboxes = client.sandbox().list(options).await?;
+    Ok(sandboxes)
+}
+
+pub async fn terminate_sandbox_by_id(
+    client: &mut ModalClient,
+    sandbox_id: &str,
+) -> anyhow::Result<()> {
+    let sandbox = client.sandbox().from_id(sandbox_id).await?;
+    sandbox.terminate(client).await?;
+    Ok(())
+}
+
+pub async fn terminate_all_sandboxes(
+    client: &mut ModalClient,
+    app: &App,
+) -> anyhow::Result<Vec<String>> {
+    let sandboxes = list_running_sandboxes(client, app).await?;
+    let mut terminated_sandbox_ids = Vec::with_capacity(sandboxes.len());
+
+    for sandbox in sandboxes {
+        terminate_sandbox_by_id(client, &sandbox.id).await?;
+        terminated_sandbox_ids.push(sandbox.id);
+    }
+
+    Ok(terminated_sandbox_ids)
 }
 
 struct ExecStreamParts {
@@ -178,8 +222,11 @@ pub fn write_exec_result_to_stdio(result: &SandboxExecResult) -> anyhow::Result<
 
 #[cfg(test)]
 mod tests {
-    use super::{ExecStreamParts, drain_exec_stream_parts, write_exec_result_to_writers};
-    use modal_rs::{Error, SandboxExecExitStatus, SandboxExecResult};
+    use super::{
+        ExecStreamParts, drain_exec_stream_parts, running_sandbox_list_options,
+        write_exec_result_to_writers,
+    };
+    use modal_rs::{App, Error, SandboxExecExitStatus, SandboxExecResult};
     use tokio::sync::mpsc;
 
     #[tokio::test]
@@ -282,5 +329,17 @@ mod tests {
 
         assert_eq!(stdout, b"stdout");
         assert_eq!(stderr, b"stderr");
+    }
+
+    #[test]
+    fn running_sandbox_list_options_scopes_to_app_and_environment() {
+        let app = App::new("ap-123", "agent", "main");
+        let options = running_sandbox_list_options(&app);
+
+        assert_eq!(options.app_id.as_deref(), Some("ap-123"));
+        assert_eq!(options.environment_name.as_deref(), Some("main"));
+        assert!(!options.include_finished);
+        assert!(options.before_timestamp.is_none());
+        assert!(options.tags.is_empty());
     }
 }

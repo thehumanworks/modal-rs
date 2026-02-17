@@ -114,13 +114,18 @@ and adding follow-up tasks when necessary.
 - **Volume upload destination paths**
   - `VolumeUploadFile.path` must be a file path (for example `/auth.json`), not a directory marker (`.` or `/`), or uploads fail with errors like `path "/." is a directory`.
 - **Agent exec streaming boundary**
-  - Keep stream-draining runtime logic in `agent::sandbox` (`drain_exec_stream_to_stdio` / `drain_exec_stream_to_writers`) so `main.rs` stays orchestration-focused and both CLI/server paths can reuse the same behavior.
-  - Provide Codex-specific convenience wrappers in `agent::codex` (for example `stream_to_stdio` / `exec_to_stdio`) that delegate to sandbox output helpers.
+  - Keep stream-draining runtime logic in `agents::sandbox` (`drain_exec_stream_to_stdio` / `drain_exec_stream_to_writers`) so `main.rs` stays orchestration-focused and both CLI/server paths can reuse the same behavior.
+  - Provide Codex-specific convenience wrappers in `agents::codex` (for example `stream_to_stdio` / `exec_to_stdio`) that delegate to sandbox output helpers.
+- **Agent CLI sandbox lifecycle surface**
+  - `crates/agents/src/main.rs` now exposes `agents up`, `agents list`, `agents down`, `agents exec`, and `agents stream` through `clap`.
+  - `crates/agents/src/sandbox.rs` provides shared helpers for app-scoped sandbox listing and termination: `list_running_sandboxes`, `terminate_sandbox_by_id`, and `terminate_all_sandboxes`.
+- **Agents crate/binary naming**
+  - The CLI crate directory is `crates/agents` and the package/binary name is `agents` (for example, `cargo install --path crates/agents` installs an `agents` executable).
 
 ## Knowledge
 
 - Ratatui 0.30 notes for TUI scaffolding: `.codex/knowledge/ratatui-0.30-notes.md`
-- Agent-local skill for Rust CLI ergonomics: `crates/agent/.agents/skills/rust-cli-clap-colored` (clap + colored patterns, references, and usage guidance).
+- Agent-local skill for Rust CLI ergonomics: `crates/agents/.codex/skills/rust-cli-clap-colored` (clap + colored patterns, references, and usage guidance).
 
 ## Specs & Automation
 

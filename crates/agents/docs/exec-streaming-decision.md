@@ -2,11 +2,11 @@
 
 ## Decision
 
-Keep stream-draining runtime behavior in `crates/agent/src/sandbox.rs`.
+Keep stream-draining runtime behavior in `crates/agents/src/sandbox.rs`.
 
-- `crates/agent/src/codex.rs` remains responsible for Codex-specific command construction.
-- `crates/agent/src/sandbox.rs` owns generic exec-stream handling, including draining stdout/stderr and waiting for process exit.
-- `crates/agent/src/main.rs` stays orchestration-focused.
+- `crates/agents/src/codex.rs` remains responsible for Codex-specific command construction.
+- `crates/agents/src/sandbox.rs` owns generic exec-stream handling, including draining stdout/stderr and waiting for process exit.
+- `crates/agents/src/main.rs` stays orchestration-focused.
 
 ## Rationale
 
