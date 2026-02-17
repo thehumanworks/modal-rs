@@ -31,6 +31,12 @@ enum Commands {
         /// Use Mosh for the session
         #[arg(long)]
         mosh: bool,
+
+        #[arg(long, short)]
+        git_repo: Option<String>,
+
+        #[arg(long, short)]
+        branch: Option<String>,
     },
     /// Start or attach to a Claude sandbox
     Claude {
@@ -40,6 +46,11 @@ enum Commands {
         id: Option<String>,
         #[arg(long)]
         mosh: bool,
+        #[arg(long, short)]
+        git_repo: Option<String>,
+
+        #[arg(long, short)]
+        branch: Option<String>,
     },
     /// Open the TUI dashboard
     Tui,
@@ -49,13 +60,26 @@ enum Commands {
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     let current_dir = env::current_dir()?;
-    let mut manager = SandboxManager::new(&current_dir).await?;
 
     match cli.command {
-        Commands::Codex { exec, id, mosh } => {
+        Commands::Codex {
+            exec,
+            id,
+            mosh,
+            git_repo,
+            branch,
+        } => {
+            let mut manager = SandboxManager::new(current_dir, git_repo, branch).await?;
             manager.handle_session("codex", id, exec, mosh).await?;
         }
-        Commands::Claude { exec, id, mosh } => {
+        Commands::Claude {
+            exec,
+            id,
+            mosh,
+            git_repo,
+            branch,
+        } => {
+            let mut manager = SandboxManager::new(current_dir, git_repo, branch).await?;
             manager.handle_session("claude", id, exec, mosh).await?;
         }
         Commands::Tui => {

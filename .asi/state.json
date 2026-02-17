@@ -41,6 +41,12 @@
       "image_type": "claude",
       "created_at": "2026-02-12T02:14:06.919268Z",
       "status": "Active"
+    },
+    {
+      "id": "sb-XUFBur5qeKSHpq810L2c2i",
+      "image_type": "codex",
+      "created_at": "2026-02-12T10:40:56.342663Z",
+      "status": "Active"
     }
   ]
 }
