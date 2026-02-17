@@ -108,10 +108,19 @@ and adding follow-up tasks when necessary.
   - **Large payloads:** if the encoded `(args, kwargs)` exceeds the inline limit (`FunctionHandleMetadata.max_object_size_bytes` when set; otherwise 2MiB), upload via `BlobCreate` and pass `args_blob_id` instead of inline bytes.
   - **Output decoding:** decode based on `FunctionGetOutputsItem.data_format` (CBOR vs Pickle).
   - **Why this matters:** mismatching Modal's expected invocation/serialization path can route calls through older compatibility plumbing that may fail before user code runs, surfacing runtime errors such as `grpc.experimental` being missing.
+- **Agent image `run_commands` + Dockerfile generation**
+  - `Image::run_commands` values are rendered into Dockerfile `RUN` lines; literal newlines in Rust command strings can split instructions and cause parse errors.
+  - For shell snippets like `printf`, use escaped `\\n` sequences in Rust strings instead of literal `\n`.
+- **Volume upload destination paths**
+  - `VolumeUploadFile.path` must be a file path (for example `/auth.json`), not a directory marker (`.` or `/`), or uploads fail with errors like `path "/." is a directory`.
+- **Agent exec streaming boundary**
+  - Keep stream-draining runtime logic in `agent::sandbox` (`drain_exec_stream_to_stdio` / `drain_exec_stream_to_writers`) so `main.rs` stays orchestration-focused and both CLI/server paths can reuse the same behavior.
+  - Provide Codex-specific convenience wrappers in `agent::codex` (for example `stream_to_stdio` / `exec_to_stdio`) that delegate to sandbox output helpers.
 
 ## Knowledge
 
 - Ratatui 0.30 notes for TUI scaffolding: `.codex/knowledge/ratatui-0.30-notes.md`
+- Agent-local skill for Rust CLI ergonomics: `crates/agent/.agents/skills/rust-cli-clap-colored` (clap + colored patterns, references, and usage guidance).
 
 ## Specs & Automation
 

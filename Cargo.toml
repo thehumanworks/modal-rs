@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/modal-rs", "crates/asi"]
+members = ["crates/modal-rs", "crates/agent"]
 
 [workspace.package]
 edition = "2024"
