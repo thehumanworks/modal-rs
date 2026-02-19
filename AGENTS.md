@@ -9,7 +9,7 @@ This repository is a Rust workspace focused on the `modal-rs` SDK crate.
 - `tasks/`: parity roadmap and reference notes.
   - `tasks/ROADMAP.md` is the source of truth for SDK parity work.
   - `tasks/resources/` contains cross-SDK reference docs.
-- `adrs/`: architecture decision records.
+- `crates/modal-rs/adrs/`: architecture decision records.
 
 ## Build, test, lint
 
@@ -119,7 +119,11 @@ and adding follow-up tasks when necessary.
 - **Agent CLI sandbox lifecycle surface**
   - `crates/agents/src/main.rs` now exposes `agents up`, `agents list`, `agents down`, `agents exec`, and `agents stream` through `clap`.
   - `agents up` supports Git bootstrap inputs: `--repo`, optional `--branch` (default branch fallback), optional `--github-token` override (default: Modal secret `github` with `GITHUB_TOKEN`), and `--name` for both sandbox naming and workdir volume naming.
-  - On `agents up`, sandbox bootstrap configures git identity from local defaults, runs `gh auth setup-git` when a GitHub token is available, and clones the repo into `/workspace/<repo-name>` when `--repo` is provided.
+  - `agents up --repo` expects GitHub slug format `<owner>/<repo>` and derives clone URL (`https://github.com/<owner>/<repo>.git`) automatically.
+  - `agents up --repo` no longer hard-requires a GitHub secret for public clones; it attempts authenticated clone when `GITHUB_TOKEN` is available, otherwise falls back to unauthenticated clone paths.
+  - On `agents up`, repo bootstrap/clone runs asynchronously in the sandbox. The CLI returns immediately with clone tracking info (`run_id`, `pid`, log path, status path) while clone continues in the background.
+  - `agents down` supports opt-in workdir cleanup via `--delete-workdir-volume`; default `down` behavior remains non-destructive (terminate sandbox only).
+  - Cleanup guardrails: only default generated workdir names (`agent-<uuid>`) are candidates for auto-delete, and deletion additionally requires an app/environment-scoped ownership marker; custom/shared/unowned names are reported and skipped for manual cleanup.
   - `crates/agents/src/sandbox.rs` provides shared helpers for app-scoped sandbox listing and termination: `list_running_sandboxes`, `terminate_sandbox_by_id`, and `terminate_all_sandboxes`.
 - **Agents crate/binary naming**
   - The CLI crate directory is `crates/agents` and the package/binary name is `agents` (for example, `cargo install --path crates/agents` installs an `agents` executable).
