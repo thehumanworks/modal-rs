@@ -118,6 +118,8 @@ and adding follow-up tasks when necessary.
   - Provide Codex-specific convenience wrappers in `agents::codex` (for example `stream_to_stdio` / `exec_to_stdio`) that delegate to sandbox output helpers.
 - **Agent CLI sandbox lifecycle surface**
   - `crates/agents/src/main.rs` now exposes `agents up`, `agents list`, `agents down`, `agents exec`, and `agents stream` through `clap`.
+  - `agents up` supports Git bootstrap inputs: `--repo`, optional `--branch` (default branch fallback), optional `--github-token` override (default: Modal secret `github` with `GITHUB_TOKEN`), and `--name` for both sandbox naming and workdir volume naming.
+  - On `agents up`, sandbox bootstrap configures git identity from local defaults, runs `gh auth setup-git` when a GitHub token is available, and clones the repo into `/workspace/<repo-name>` when `--repo` is provided.
   - `crates/agents/src/sandbox.rs` provides shared helpers for app-scoped sandbox listing and termination: `list_running_sandboxes`, `terminate_sandbox_by_id`, and `terminate_all_sandboxes`.
 - **Agents crate/binary naming**
   - The CLI crate directory is `crates/agents` and the package/binary name is `agents` (for example, `cargo install --path crates/agents` installs an `agents` executable).

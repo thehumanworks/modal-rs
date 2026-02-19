@@ -32,6 +32,18 @@ async fn batch_upload(
     Ok(())
 }
 
+fn resolve_workdir_volume_name(volume_name: Option<&str>) -> anyhow::Result<String> {
+    if let Some(volume_name) = volume_name {
+        let trimmed = volume_name.trim();
+        if trimmed.is_empty() {
+            return Err(anyhow::anyhow!("--name cannot be empty"));
+        }
+        return Ok(trimmed.to_string());
+    }
+
+    Ok(format!("agent-{}", uuid::Uuid::new_v4()))
+}
+
 pub async fn get_codex_config_volume(
     client: &mut ModalClient,
     app: &App,
@@ -61,11 +73,16 @@ pub async fn get_codex_config_volume(
     Ok(codex_volume)
 }
 
-pub async fn get_workdir_volume(client: &mut ModalClient, app: &App) -> anyhow::Result<Volume> {
+pub async fn get_workdir_volume(
+    client: &mut ModalClient,
+    app: &App,
+    volume_name: Option<&str>,
+) -> anyhow::Result<Volume> {
+    let resolved_name = resolve_workdir_volume_name(volume_name)?;
     let workdir_volume = client
         .volumes()
         .from_name(
-            &format!("agent-{}", uuid::Uuid::new_v4()),
+            &resolved_name,
             &app.environment,
             VolumeFromNameOptions {
                 create_if_missing: true,
@@ -75,4 +92,28 @@ pub async fn get_workdir_volume(client: &mut ModalClient, app: &App) -> anyhow::
         .await?;
 
     Ok(workdir_volume)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_workdir_volume_name;
+
+    #[test]
+    fn resolve_workdir_volume_name_uses_explicit_name() {
+        let name = resolve_workdir_volume_name(Some("my-workdir")).unwrap();
+        assert_eq!(name, "my-workdir");
+    }
+
+    #[test]
+    fn resolve_workdir_volume_name_rejects_blank_name() {
+        let err = resolve_workdir_volume_name(Some("   ")).unwrap_err();
+        assert!(err.to_string().contains("--name cannot be empty"));
+    }
+
+    #[test]
+    fn resolve_workdir_volume_name_generates_default_name() {
+        let name = resolve_workdir_volume_name(None).unwrap();
+        assert!(name.starts_with("agent-"));
+        assert!(name.len() > "agent-".len());
+    }
 }

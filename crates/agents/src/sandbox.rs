@@ -26,6 +26,8 @@ pub fn get_sandbox_options(
     secrets: Option<Vec<Secret>>,
     codex_config_volume: &Volume,
     workdir_volume: Option<&Volume>,
+    extra_env: HashMap<String, String>,
+    sandbox_name: Option<&str>,
 ) -> SandboxOptions {
     // Create volume mounts
     let mut volumes = Vec::with_capacity(2);
@@ -37,23 +39,29 @@ pub fn get_sandbox_options(
         volumes.push(SandboxVolumeMount::new(workdir_volume.id(), "/workspace"));
     }
 
+    let mut env = HashMap::from_iter(vec![
+        ("PATH".to_string(), "/root/.local/bin:/usr/local/bin:/usr/local/sbin:/root/.cargo/bin:/usr/sbin:/usr/bin:/sbin:/bin".to_string()),
+        ("IS_SANDBOX".to_string(), "1".to_string()),
+        ("HOME".to_string(), "/root".to_string()),
+        ("GH_PROMPT_DISABLED".to_string(), "1".to_string()),
+        ("GIT_TERMINAL_PROMPT".to_string(), "0".to_string()),
+    ]);
+    env.extend(extra_env);
+
     let mut options = SandboxOptions::default()
         .with_encrypted_ports(vec![3000, 4093, 5173, 8000, 8080])
         .with_unencrypted_ports(vec![22])
         .with_timeout(86400)
         .with_idle_timeout(7200)
-        .with_env(HashMap::from_iter(vec![
-            ("PATH".to_string(), "/root/.local/bin:/usr/local/bin:/usr/local/sbin:/root/.cargo/bin:/usr/sbin:/usr/bin:/sbin:/bin".to_string()),
-            ("IS_SANDBOX".to_string(), "1".to_string()),
-            ("HOME".to_string(), "/root".to_string()),
-            ("GH_PROMPT_DISABLED".to_string(), "1".to_string()),
-            ("GIT_TERMINAL_PROMPT".to_string(), "0".to_string()),
-        ]))
+        .with_env(env)
         .with_volumes(volumes)
         .with_workdir("/workspace");
 
     if let Some(secrets) = secrets {
         options = options.with_secrets(secrets);
+    }
+    if let Some(sandbox_name) = sandbox_name {
+        options = options.with_name(sandbox_name.to_string());
     }
 
     options

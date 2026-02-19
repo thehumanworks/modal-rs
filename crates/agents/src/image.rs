@@ -37,6 +37,11 @@ const SANDBOX_PROFILE_SETUP_COMMANDS: [&str; 1] = [
     "echo 'export PATH=/root/.local/bin:/usr/local/bin:/usr/local/sbin:/root/.cargo/bin:$PATH' >> /root/.profile",
 ];
 
+const GIT_SETUP_COMMANDS: [&str; 2] = [
+    "git config --global init.defaultBranch main",
+    "git config --global --add safe.directory '*'",
+];
+
 const SSH_SETUP_COMMANDS: [&str; 7] = [
     "install -d -m 0700 /root/.ssh && install -d -m 0755 /run/sshd /etc/ssh/sshd_config.d",
     "touch /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys",
@@ -74,6 +79,7 @@ pub async fn get_or_build_image(
     image = image.run_commands(RUST_INSTALL_COMMANDS)?;
     image = image.env(ENV)?;
     image = image.run_commands(CODEX_INSTALL_COMMANDS)?;
+    image = image.run_commands(GIT_SETUP_COMMANDS)?;
     image = image.run_commands(SANDBOX_PROFILE_SETUP_COMMANDS)?;
     image = image.run_commands(SSH_SETUP_COMMANDS)?;
     image.build(client, app).await?;
