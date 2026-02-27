@@ -1,4 +1,0 @@
-interface:
-  display_name: "Rust CLI: clap + colored"
-  short_description: "Expert clap + colored patterns for Rust CLI builds."
-  default_prompt: "Use this skill to design or implement a Rust CLI using clap for argument parsing and colored for terminal styling. Prioritize idiomatic clap derive APIs, clear subcommand structure, and safe color-control behavior."
