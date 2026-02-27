@@ -127,6 +127,15 @@ and adding follow-up tasks when necessary.
   - `crates/agents/src/sandbox.rs` provides shared helpers for app-scoped sandbox listing and termination: `list_running_sandboxes`, `terminate_sandbox_by_id`, and `terminate_all_sandboxes`.
 - **Agents crate/binary naming**
   - The CLI crate directory is `crates/agents` and the package/binary name is `agents` (for example, `cargo install --path crates/agents` installs an `agents` executable).
+- **Cursor Agent CLI installation in sandbox images**
+  - Official install command is `curl -fsSL https://cursor.com/install | bash`.
+  - The installer creates `agent` and `cursor-agent` symlinks in `~/.local/bin`; keep `/root/.local/bin` on `PATH` in agent images.
+- **AGI sandbox GitHub secret policy**
+  - `crates/agi/src/sandbox.rs` always injects a GitHub secret for sandbox creation.
+  - Precedence: local `GITHUB_TOKEN` environment variable (ephemeral secret) first, fallback to named Modal secret `github` with required key `GITHUB_TOKEN`.
+- **AGI base image GitHub CLI installation**
+  - `crates/agi/src/image.rs` installs `gh` from the official `cli.github.com` apt repository in the base image build path.
+  - `nodejs` and `gh` are installed together after repository setup to keep layer rebuilds deterministic.
 
 ## Knowledge
 
