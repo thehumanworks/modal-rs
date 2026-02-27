@@ -136,6 +136,9 @@ and adding follow-up tasks when necessary.
 - **AGI base image GitHub CLI installation**
   - `crates/agi/src/image.rs` installs `gh` from the official `cli.github.com` apt repository in the base image build path.
   - `nodejs` and `gh` are installed together after repository setup to keep layer rebuilds deterministic.
+- **AGI sandbox tunnel info + default port policy**
+  - `crates/agi/src/sandbox.rs` resolves create-time port settings with defaults: encrypted `[3000, 4093, 5174, 8000, 8080]`, unencrypted `[22]`, and optional H2 ports only when explicitly provided.
+  - `crates/modal-rs/src/sandbox.rs` exposes tunnel metadata through `Sandbox::tunnels` / `SandboxService::tunnels` as a `HashMap<u32, SandboxTunnel>` keyed by container port; SSH command generation should use port `22` and the tunnel's unencrypted socket fields when present.
 
 ## Knowledge
 

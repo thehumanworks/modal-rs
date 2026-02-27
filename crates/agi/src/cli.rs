@@ -1,12 +1,15 @@
 use std::io::IsTerminal;
 
 use anyhow::{Context, anyhow};
-use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
+use clap::{ArgAction, ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use colored::Colorize;
-use modal_rs::{App, AppOptions, ModalClient};
+use modal_rs::{App, AppOptions, ModalClient, SandboxTunnel};
 
 use crate::image::{ImageService, ManagedImageKind};
-use crate::sandbox::{SandboxKind, SandboxService};
+use crate::sandbox::{SandboxKind, SandboxPortConfig, SandboxService};
+
+const SSH_PORT: u32 = 22;
+const DEFAULT_TUNNEL_TIMEOUT_SECS: f32 = 50.0;
 
 #[derive(Debug, Parser)]
 #[command(name = "agi")]
@@ -62,6 +65,7 @@ enum SandboxSubcommand {
     Create(SandboxCreateArgs),
     Terminate(SandboxTerminateArgs),
     List(SandboxListArgs),
+    TunnelInfo(SandboxTunnelInfoArgs),
 }
 
 #[derive(Debug, Args)]
@@ -70,6 +74,24 @@ struct SandboxCreateArgs {
     image: ImageKindArg,
     #[arg(long)]
     name: Option<String>,
+    #[arg(
+        long = "encrypted-port",
+        action = ArgAction::Append,
+        value_parser = clap::value_parser!(u32).range(1..=65535)
+    )]
+    encrypted_ports: Vec<u32>,
+    #[arg(
+        long = "unencrypted-port",
+        action = ArgAction::Append,
+        value_parser = clap::value_parser!(u32).range(1..=65535)
+    )]
+    unencrypted_ports: Vec<u32>,
+    #[arg(
+        long = "h2-port",
+        action = ArgAction::Append,
+        value_parser = clap::value_parser!(u32).range(1..=65535)
+    )]
+    h2_ports: Vec<u32>,
 }
 
 #[derive(Debug, Args)]
@@ -89,6 +111,14 @@ struct SandboxTerminateArgs {
 struct SandboxListArgs {
     #[arg(long)]
     include_finished: bool,
+}
+
+#[derive(Debug, Args)]
+struct SandboxTunnelInfoArgs {
+    #[arg(long)]
+    id: String,
+    #[arg(long, default_value_t = DEFAULT_TUNNEL_TIMEOUT_SECS)]
+    timeout_secs: f32,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -200,6 +230,11 @@ async fn run_sandbox_command(
         SandboxSubcommand::Create(args) => {
             let image_kind = ManagedImageKind::from(args.image);
             let sandbox_kind = SandboxKind::from(args.image);
+            let port_config = SandboxPortConfig::new(
+                non_empty_ports(args.encrypted_ports),
+                non_empty_ports(args.unencrypted_ports),
+                non_empty_ports(args.h2_ports),
+            );
 
             let image = {
                 let mut image_service = ImageService::new(client);
@@ -217,7 +252,7 @@ async fn run_sandbox_command(
             let sandbox = {
                 let mut sandbox_service = SandboxService::new(client);
                 sandbox_service
-                    .create_sandbox(app, &image, sandbox_kind, args.name.as_deref())
+                    .create_sandbox(app, &image, sandbox_kind, args.name.as_deref(), port_config)
                     .await?
             };
 
@@ -261,6 +296,14 @@ async fn run_sandbox_command(
             }
             Ok(())
         }
+        SandboxSubcommand::TunnelInfo(args) => {
+            let mut sandbox_service = SandboxService::new(client);
+            let tunnels = sandbox_service
+                .get_sandbox_tunnels(app, &args.id, args.timeout_secs)
+                .await?;
+            print_tunnel_info(&args.id, &tunnels);
+            Ok(())
+        }
     }
 }
 
@@ -270,5 +313,162 @@ fn command_requires_app_create(command: &Command) -> bool {
         Command::Sandbox(sandbox_command) => {
             matches!(sandbox_command.command, SandboxSubcommand::Create(_))
         }
+    }
+}
+
+fn non_empty_ports(ports: Vec<u32>) -> Option<Vec<u32>> {
+    if ports.is_empty() { None } else { Some(ports) }
+}
+
+fn tunnel_https_url(tunnel: &SandboxTunnel) -> String {
+    if tunnel.port == 443 {
+        format!("https://{}", tunnel.host)
+    } else {
+        format!("https://{}:{}", tunnel.host, tunnel.port)
+    }
+}
+
+fn tunnel_ssh_command(tunnel: &SandboxTunnel) -> Option<String> {
+    match (&tunnel.unencrypted_host, tunnel.unencrypted_port) {
+        (Some(host), Some(port)) => Some(format!("ssh -p {port} root@{host}")),
+        _ => None,
+    }
+}
+
+fn print_tunnel_info(sandbox_id: &str, tunnels: &std::collections::HashMap<u32, SandboxTunnel>) {
+    println!("{} {}", "sandbox".cyan().bold(), sandbox_id.green());
+
+    if let Some(tunnel) = tunnels.get(&SSH_PORT) {
+        match tunnel_ssh_command(tunnel) {
+            Some(command) => println!("{} {command}", "ssh".cyan().bold()),
+            None => println!(
+                "{} {}",
+                "ssh".cyan().bold(),
+                "container port 22 is not exposed as unencrypted TCP".yellow()
+            ),
+        }
+    } else {
+        println!(
+            "{} {}",
+            "ssh".cyan().bold(),
+            "container port 22 is not exposed".yellow()
+        );
+    }
+
+    if tunnels.is_empty() {
+        println!("{}", "no tunnels found".yellow());
+        return;
+    }
+
+    println!("{}", "tunnels".cyan().bold());
+    println!("container_port\thttps_url\ttls_socket\tunencrypted_socket");
+
+    let mut ordered: Vec<&SandboxTunnel> = tunnels.values().collect();
+    ordered.sort_by_key(|tunnel| tunnel.container_port);
+
+    for tunnel in ordered {
+        let tls_socket = format!("{}:{}", tunnel.host, tunnel.port);
+        let unencrypted_socket = match (&tunnel.unencrypted_host, tunnel.unencrypted_port) {
+            (Some(host), Some(port)) => format!("{host}:{port}"),
+            _ => "-".to_string(),
+        };
+
+        println!(
+            "{}\t{}\t{}\t{}",
+            tunnel.container_port,
+            tunnel_https_url(tunnel),
+            tls_socket,
+            unencrypted_socket
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Cli, Command, SandboxSubcommand, non_empty_ports, tunnel_ssh_command};
+    use clap::Parser;
+    use modal_rs::SandboxTunnel;
+
+    #[test]
+    fn sandbox_create_accepts_repeatable_port_flags() {
+        let cli = Cli::parse_from([
+            "agi",
+            "sandbox",
+            "create",
+            "--encrypted-port",
+            "9000",
+            "--encrypted-port",
+            "9001",
+            "--unencrypted-port",
+            "2022",
+            "--h2-port",
+            "8443",
+            "--h2-port",
+            "9443",
+        ]);
+
+        let Command::Sandbox(command) = cli.command else {
+            panic!("expected sandbox command");
+        };
+        let SandboxSubcommand::Create(args) = command.command else {
+            panic!("expected sandbox create command");
+        };
+
+        assert_eq!(args.encrypted_ports, vec![9000, 9001]);
+        assert_eq!(args.unencrypted_ports, vec![2022]);
+        assert_eq!(args.h2_ports, vec![8443, 9443]);
+    }
+
+    #[test]
+    fn sandbox_create_uses_defaults_when_port_flags_absent() {
+        let cli = Cli::parse_from(["agi", "sandbox", "create"]);
+
+        let Command::Sandbox(command) = cli.command else {
+            panic!("expected sandbox command");
+        };
+        let SandboxSubcommand::Create(args) = command.command else {
+            panic!("expected sandbox create command");
+        };
+
+        assert!(args.encrypted_ports.is_empty());
+        assert!(args.unencrypted_ports.is_empty());
+        assert!(args.h2_ports.is_empty());
+        assert_eq!(non_empty_ports(args.encrypted_ports), None);
+        assert_eq!(non_empty_ports(args.unencrypted_ports), None);
+        assert_eq!(non_empty_ports(args.h2_ports), None);
+    }
+
+    #[test]
+    fn sandbox_create_rejects_out_of_range_ports() {
+        let result = Cli::try_parse_from(["agi", "sandbox", "create", "--encrypted-port", "0"]);
+        assert!(result.is_err());
+
+        let result =
+            Cli::try_parse_from(["agi", "sandbox", "create", "--unencrypted-port", "70000"]);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn tunnel_ssh_command_requires_unencrypted_socket() {
+        let tunnel = SandboxTunnel {
+            container_port: 22,
+            host: "tls.modal.test".to_string(),
+            port: 443,
+            unencrypted_host: Some("tcp.modal.test".to_string()),
+            unencrypted_port: Some(20022),
+        };
+        assert_eq!(
+            tunnel_ssh_command(&tunnel).as_deref(),
+            Some("ssh -p 20022 root@tcp.modal.test")
+        );
+
+        let encrypted_only = SandboxTunnel {
+            container_port: 22,
+            host: "tls.modal.test".to_string(),
+            port: 443,
+            unencrypted_host: None,
+            unencrypted_port: None,
+        };
+        assert!(tunnel_ssh_command(&encrypted_only).is_none());
     }
 }
