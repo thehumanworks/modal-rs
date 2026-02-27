@@ -22,6 +22,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "agi"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "colored",
+ "dir",
+ "dirs",
+ "modal-rs",
+ "serde",
+ "serde-pickle",
+ "serde_json",
+ "shlex",
+ "tokio",
+ "toml",
+ "tonic",
+ "uuid",
+]
+
+[[package]]
 name = "ahash"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
