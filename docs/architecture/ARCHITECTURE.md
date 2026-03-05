@@ -1,0 +1,45 @@
+# modal-rs Architecture Map
+
+## Purpose
+
+`modal-rs` provides ergonomic Rust abstractions over Modal's gRPC APIs while preserving an escape
+hatch to underlying protocol messages where needed.
+
+This architecture map is scoped to the published SDK crate and intentionally excludes `crates/agi`.
+
+## Workspace map
+
+```text
+modal-rs/
+├── crates/modal-rs/
+│   ├── src/
+│   │   ├── client.rs              # connection, auth/config, service namespaces
+│   │   ├── app.rs                 # app lifecycle + logs
+│   │   ├── function.rs            # function lookup/invoke/spawn
+│   │   ├── image.rs               # image builder abstractions
+│   │   ├── sandbox.rs             # sandbox lifecycle + exec + tunnels
+│   │   ├── volume.rs              # volume upload/download/listing helpers
+│   │   ├── dict.rs                # dict APIs + serialization interop
+│   │   ├── secret.rs              # secret lifecycle
+│   │   ├── environment.rs         # environment APIs
+│   │   ├── output.rs              # optional output streaming gate
+│   │   ├── api.proto              # control-plane proto source
+│   │   └── task_command_router.proto
+│   └── adrs/
+└── docs/
+```
+
+## Layering model
+
+1. **Protocol layer**: `api.proto`, `task_command_router.proto`, generated tonic/prost types.
+2. **Transport/client layer**: gRPC channel setup, config resolution, request metadata.
+3. **Service layer**: type-specific APIs (apps, functions, sandboxes, volumes, etc.).
+4. **Ergonomic layer**: high-level structs/options and typed helper utilities.
+5. **Examples/docs layer**: usage patterns and operational guidance.
+
+## Invariants
+
+- Prefer typed option structs with `Default` for additive API evolution.
+- Keep protobuf definitions in `src/*.proto`; do not hand-edit generated output.
+- Keep serialization parity for Dict/function payloads explicit (CBOR/Pickle handling).
+- Maintain deterministic offline unit tests for SDK behavior.

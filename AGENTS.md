@@ -6,9 +6,13 @@ This repository is a Rust workspace focused on the `modal-rs` SDK crate.
 
 - `Cargo.toml`: workspace manifest (`edition = "2024"`).
 - `crates/modal-rs/`: main SDK crate.
-- `tasks/`: parity roadmap and reference notes.
-  - `tasks/ROADMAP.md` is the source of truth for SDK parity work.
-  - `tasks/resources/` contains cross-SDK reference docs.
+- `docs/`: repository knowledge system of record.
+  - `docs/architecture/ARCHITECTURE.md`: top-level architecture map.
+  - `docs/design-docs/`: design decisions and operating beliefs.
+  - `docs/product-specs/`: parity and product behavior specifications.
+  - `docs/references/`: cross-SDK and external references.
+  - `docs/exec-plans/`: active/completed execution plans and tech debt tracking.
+  - `docs/quality/QUALITY_SCORE.md`: quality baseline and drift tracking.
 - `crates/modal-rs/adrs/`: architecture decision records.
 
 ## Build, test, lint
@@ -31,7 +35,7 @@ For each task, follow this sequence unless the request explicitly says otherwise
 3) Research/confirm behavior against docs or repo specs as needed.
 4) Write tests and code (prefer tests first when feasible).
 5) Run `cargo fmt --all`, `cargo clippy -p modal-rs -- -D warnings`, `cargo test -p modal-rs`, and `cargo build -p modal-rs --release`.
-6) Update docs/roadmaps/AGENTS.md when behavior or expectations change.
+6) Update `docs/` indexes/specs/plans and AGENTS guidance when behavior or expectations change.
 
 ## Worktrees
 
@@ -52,7 +56,8 @@ occurred, evaluate whether new information should be persisted.** Check:
 If none of the above apply, no update is needed. Prefer concise, factual bullet points over
 verbose prose.
 
-Note: protobuf compilation typically requires `protoc` available on `PATH`.
+Note: protobuf compilation is handled by `protoc-bin-vendored` in `crates/modal-rs/build.rs`,
+so a system `protoc` on `PATH` is not required for standard builds.
 
 ## Security & configuration
 
@@ -97,8 +102,8 @@ active = true
 
 ## Roadmap tracking
 
-Update `tasks/ROADMAP.md` as features are implemented, including marking tasks as `[x]` / `[~]`
-and adding follow-up tasks when necessary.
+Track parity and follow-up work in `docs/product-specs/` and `docs/exec-plans/tech-debt-tracker.md`
+with explicit status markers.
 
 ## modal-rs notes
 
@@ -113,46 +118,13 @@ and adding follow-up tasks when necessary.
   - For shell snippets like `printf`, use escaped `\\n` sequences in Rust strings instead of literal `\n`.
 - **Volume upload destination paths**
   - `VolumeUploadFile.path` must be a file path (for example `/auth.json`), not a directory marker (`.` or `/`), or uploads fail with errors like `path "/." is a directory`.
-- **Agent exec streaming boundary**
-  - Keep stream-draining runtime logic in `agents::sandbox` (`drain_exec_stream_to_stdio` / `drain_exec_stream_to_writers`) so `main.rs` stays orchestration-focused and both CLI/server paths can reuse the same behavior.
-  - Provide Codex-specific convenience wrappers in `agents::codex` (for example `stream_to_stdio` / `exec_to_stdio`) that delegate to sandbox output helpers.
-- **Agent CLI sandbox lifecycle surface**
-  - `crates/agents/src/main.rs` now exposes `agents up`, `agents list`, `agents down`, `agents exec`, and `agents stream` through `clap`.
-  - `agents up` supports Git bootstrap inputs: `--repo`, optional `--branch` (default branch fallback), optional `--github-token` override (default: Modal secret `github` with `GITHUB_TOKEN`), and `--name` for both sandbox naming and workdir volume naming.
-  - `agents up --repo` expects GitHub slug format `<owner>/<repo>` and derives clone URL (`https://github.com/<owner>/<repo>.git`) automatically.
-  - `agents up --repo` no longer hard-requires a GitHub secret for public clones; it attempts authenticated clone when `GITHUB_TOKEN` is available, otherwise falls back to unauthenticated clone paths.
-  - On `agents up`, repo bootstrap/clone runs asynchronously in the sandbox. The CLI returns immediately with clone tracking info (`run_id`, `pid`, log path, status path) while clone continues in the background.
-  - `agents down` supports opt-in workdir cleanup via `--delete-workdir-volume`; default `down` behavior remains non-destructive (terminate sandbox only).
-  - Cleanup guardrails: only default generated workdir names (`agent-<uuid>`) are candidates for auto-delete, and deletion additionally requires an app/environment-scoped ownership marker; custom/shared/unowned names are reported and skipped for manual cleanup.
-  - `crates/agents/src/sandbox.rs` provides shared helpers for app-scoped sandbox listing and termination: `list_running_sandboxes`, `terminate_sandbox_by_id`, and `terminate_all_sandboxes`.
-- **Agents crate/binary naming**
-  - The CLI crate directory is `crates/agents` and the package/binary name is `agents` (for example, `cargo install --path crates/agents` installs an `agents` executable).
-- **Cursor Agent CLI installation in sandbox images**
-  - Official install command is `curl -fsSL https://cursor.com/install | bash`.
-  - The installer creates `agent` and `cursor-agent` symlinks in `~/.local/bin`; keep `/root/.local/bin` on `PATH` in agent images.
-- **AGI sandbox GitHub secret policy**
-  - `crates/agi/src/sandbox.rs` always injects a GitHub secret for sandbox creation.
-  - Precedence: local `GITHUB_TOKEN` environment variable (ephemeral secret) first, fallback to named Modal secret `github` with required key `GITHUB_TOKEN`.
-- **AGI base image GitHub CLI installation**
-  - `crates/agi/src/image.rs` installs `gh` from the official `cli.github.com` apt repository in the base image build path.
-  - `nodejs` and `gh` are installed together after repository setup to keep layer rebuilds deterministic.
-- **AGI sandbox tunnel info + default port policy**
-  - `crates/agi/src/sandbox.rs` resolves create-time port settings with defaults: encrypted `[3000, 4093, 5174, 8000, 8080]`, unencrypted `[22]`, and optional H2 ports only when explicitly provided.
+- **Sandbox tunnel metadata**
   - `crates/modal-rs/src/sandbox.rs` exposes tunnel metadata through `Sandbox::tunnels` / `SandboxService::tunnels` as a `HashMap<u32, SandboxTunnel>` keyed by container port; SSH command generation should use port `22` and the tunnel's unencrypted socket fields when present.
-- **AGI `agi shell` exec behavior**
-  - `crates/agi/src/cli.rs` adds `agi shell <id>` with `--cmd` (parsed via `shlex`) and `--pty` (default `true`).
-  - `crates/agi/src/shell.rs` runs sandbox exec through `Sandbox::exec_stream`; interactive mode defaults to `/bin/bash`, enables Unix raw-terminal input when local stdin is a TTY, and uses latency-first PTY stdin flushing (immediate per-read chunk) while keeping non-PTY batching for throughput.
-  - `crates/agi/src/shell.rs` uses per-chunk output flushing for PTY sessions (prompt responsiveness) and end-of-stream flushing for non-PTY sessions (better non-interactive throughput).
-  - `crates/modal-rs/src/sandbox.rs` raises exec stream channel capacity (`mpsc`) to reduce backpressure during high-frequency PTY/non-PTY output.
-  - Long-running `exec_stream` waits can hit ~60s task-command-router transport EOFs; `crates/modal-rs/src/sandbox.rs` now enables channel keepalives and retries `task_exec_wait` only for transient transport disconnect status codes/messages.
-  - `agi shell --cmd ...` is treated as non-interactive: stdin is closed immediately after exec start.
-  - `crates/agi/tests/shell_integration_benchmark.rs` provides an ignored live benchmark; run with `AGI_INTEGRATION_BENCH_SANDBOX_ID=<sb-id> cargo test -p agi integration_benchmark_non_interactive_shell -- --ignored --nocapture`.
 
 ## Knowledge
 
 - Ratatui 0.30 notes for TUI scaffolding: `.codex/knowledge/ratatui-0.30-notes.md`
-- Agent-local skill for Rust CLI ergonomics: `crates/agents/.codex/skills/rust-cli-clap-colored` (clap + colored patterns, references, and usage guidance).
 
 ## Specs & Automation
 
-- SDK parity references and specs live under `tasks/` and `tasks/resources/`.
+- SDK parity references and specs live under `docs/product-specs/` and `docs/references/`.

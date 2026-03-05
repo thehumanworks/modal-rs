@@ -1,0 +1,35 @@
+# modal-rs Public Surface Snapshot (0.1.0)
+
+This snapshot reflects the exported SDK surface from `crates/modal-rs/src/lib.rs` at the time of
+the `0.1.0` publish.
+
+## Service domains
+
+- Apps: `App`, `AppService`, log streaming (`AppLogs*` types)
+- Functions: `Function`, `FunctionService`, invocation (`FunctionCall`)
+- Images: `Image`, `ImageService`, Dockerfile command options
+- Sandboxes: `Sandbox`, `SandboxService`, exec/log/tunnel APIs
+- Volumes: `Volume`, `VolumeService`, upload/download/copy/list APIs
+- Secrets: `Secret`, `SecretService`
+- Dicts: `Dict`, `DictService`
+- Environments: `EnvironmentService`
+
+## Cross-cutting SDK APIs
+
+- Client/session: `ModalClient`, `AppOptions`
+- Output gate: `enable_output`, `enable_output_with`, `output_enabled`
+- Error model: `Error`, `Result`
+- Serialization helpers:
+  - CBOR in `cbor`
+  - Pickle in `pickle` (including protocol-specific behavior for Dict/function payloads)
+
+## Behavior notes with explicit parity constraints
+
+- Function calls prefer CBOR when supported by metadata and fall back to Pickle.
+- Large function payloads move through blob upload (`BlobCreate`) when inline limits are exceeded.
+- Dict key encoding uses Pickle protocol 4 for Python compatibility.
+- Sandbox exec streams through Task Command Router (`TaskExecStart`/`TaskExecStdioRead`/`TaskExecWait`).
+
+## Out of scope
+
+- `crates/agi` behavior and CLI APIs are intentionally out of scope for this spec set.
