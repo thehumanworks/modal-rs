@@ -19,6 +19,7 @@ clap = { version = "4.5.60", features = ["derive"] }
 colored = "3.1.1"
 dir = "0.1.2"
 dirs = "6.0.0"
+libc = "0.2.177"
 modal-rs = { path = "../modal-rs" }
 serde = { workspace = true, features = ["derive"] }
 serde-pickle = "1.2.0"

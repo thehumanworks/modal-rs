@@ -139,6 +139,14 @@ and adding follow-up tasks when necessary.
 - **AGI sandbox tunnel info + default port policy**
   - `crates/agi/src/sandbox.rs` resolves create-time port settings with defaults: encrypted `[3000, 4093, 5174, 8000, 8080]`, unencrypted `[22]`, and optional H2 ports only when explicitly provided.
   - `crates/modal-rs/src/sandbox.rs` exposes tunnel metadata through `Sandbox::tunnels` / `SandboxService::tunnels` as a `HashMap<u32, SandboxTunnel>` keyed by container port; SSH command generation should use port `22` and the tunnel's unencrypted socket fields when present.
+- **AGI `agi shell` exec behavior**
+  - `crates/agi/src/cli.rs` adds `agi shell <id>` with `--cmd` (parsed via `shlex`) and `--pty` (default `true`).
+  - `crates/agi/src/shell.rs` runs sandbox exec through `Sandbox::exec_stream`; interactive mode defaults to `/bin/bash`, enables Unix raw-terminal input when local stdin is a TTY, and uses latency-first PTY stdin flushing (immediate per-read chunk) while keeping non-PTY batching for throughput.
+  - `crates/agi/src/shell.rs` uses per-chunk output flushing for PTY sessions (prompt responsiveness) and end-of-stream flushing for non-PTY sessions (better non-interactive throughput).
+  - `crates/modal-rs/src/sandbox.rs` raises exec stream channel capacity (`mpsc`) to reduce backpressure during high-frequency PTY/non-PTY output.
+  - Long-running `exec_stream` waits can hit ~60s task-command-router transport EOFs; `crates/modal-rs/src/sandbox.rs` now enables channel keepalives and retries `task_exec_wait` only for transient transport disconnect status codes/messages.
+  - `agi shell --cmd ...` is treated as non-interactive: stdin is closed immediately after exec start.
+  - `crates/agi/tests/shell_integration_benchmark.rs` provides an ignored live benchmark; run with `AGI_INTEGRATION_BENCH_SANDBOX_ID=<sb-id> cargo test -p agi integration_benchmark_non_interactive_shell -- --ignored --nocapture`.
 
 ## Knowledge
 

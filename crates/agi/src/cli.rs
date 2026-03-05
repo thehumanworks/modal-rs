@@ -7,6 +7,7 @@ use modal_rs::{App, AppOptions, ModalClient, SandboxTunnel};
 
 use crate::image::{ImageService, ManagedImageKind};
 use crate::sandbox::{SandboxKind, SandboxPortConfig, SandboxService};
+use crate::shell::{ShellRequest, parse_shell_command, run_shell};
 
 const SSH_PORT: u32 = 22;
 const DEFAULT_TUNNEL_TIMEOUT_SECS: f32 = 50.0;
@@ -28,6 +29,7 @@ pub struct Cli {
 enum Command {
     Image(ImageCommand),
     Sandbox(SandboxCommand),
+    Shell(ShellArgs),
 }
 
 #[derive(Debug, Args)]
@@ -121,6 +123,31 @@ struct SandboxTunnelInfoArgs {
     timeout_secs: f32,
 }
 
+#[derive(Debug, Args)]
+struct ShellArgs {
+    #[arg(help = "Sandbox ID to attach to")]
+    id: String,
+    #[arg(
+        short = 'c',
+        long = "cmd",
+        help = "Command string to execute (parsed with shell-like quoting)"
+    )]
+    cmd: Option<String>,
+    #[arg(
+        long,
+        action = ArgAction::Set,
+        default_value_t = true,
+        help = "Run the command with a PTY (default true; use `--pty false` to disable)"
+    )]
+    pty: bool,
+    #[arg(
+        long,
+        default_value_t = DEFAULT_TUNNEL_TIMEOUT_SECS,
+        help = "Seconds to wait for sandbox task readiness before starting exec"
+    )]
+    task_wait_timeout_secs: f32,
+}
+
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum ImageKindArg {
     Base,
@@ -178,6 +205,7 @@ pub async fn run() -> anyhow::Result<()> {
         Command::Sandbox(sandbox_command) => {
             run_sandbox_command(&mut client, &app, sandbox_command).await
         }
+        Command::Shell(shell_args) => run_shell_command(&mut client, &app, shell_args).await,
     }
 }
 
@@ -307,12 +335,33 @@ async fn run_sandbox_command(
     }
 }
 
+async fn run_shell_command(
+    client: &mut ModalClient,
+    app: &App,
+    shell_args: ShellArgs,
+) -> anyhow::Result<()> {
+    let (command, cmd_provided) = parse_shell_command(shell_args.cmd.as_deref())?;
+    run_shell(
+        client,
+        app,
+        ShellRequest {
+            sandbox_id: shell_args.id,
+            command,
+            cmd_provided,
+            pty: shell_args.pty,
+            task_wait_timeout_secs: shell_args.task_wait_timeout_secs,
+        },
+    )
+    .await
+}
+
 fn command_requires_app_create(command: &Command) -> bool {
     match command {
         Command::Image(image_command) => matches!(image_command.command, ImageSubcommand::Build(_)),
         Command::Sandbox(sandbox_command) => {
             matches!(sandbox_command.command, SandboxSubcommand::Create(_))
         }
+        Command::Shell(_) => false,
     }
 }
 
@@ -470,5 +519,37 @@ mod tests {
             unencrypted_port: None,
         };
         assert!(tunnel_ssh_command(&encrypted_only).is_none());
+    }
+
+    #[test]
+    fn shell_defaults_to_pty_enabled() {
+        let cli = Cli::parse_from(["agi", "shell", "sb-123"]);
+        let Command::Shell(args) = cli.command else {
+            panic!("expected shell command");
+        };
+
+        assert_eq!(args.id, "sb-123");
+        assert!(args.pty);
+        assert!(args.cmd.is_none());
+    }
+
+    #[test]
+    fn shell_accepts_cmd_and_pty_toggle() {
+        let cli = Cli::parse_from([
+            "agi",
+            "shell",
+            "sb-123",
+            "--cmd",
+            "python -V",
+            "--pty",
+            "false",
+        ]);
+        let Command::Shell(args) = cli.command else {
+            panic!("expected shell command");
+        };
+
+        assert_eq!(args.id, "sb-123");
+        assert_eq!(args.cmd.as_deref(), Some("python -V"));
+        assert!(!args.pty);
     }
 }

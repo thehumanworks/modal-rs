@@ -45,6 +45,8 @@ const DEFAULT_SSH_MAX_BACKOFF_SECONDS: f32 = 4.0;
 const SSH_PORT: u32 = 22;
 const SSH_PUBKEY_MAX_BYTES: usize = 1024 * 1024;
 const SSH_PUBKEY_HTTP_TIMEOUT_SECS: u64 = 10;
+const EXEC_STREAM_CHANNEL_CAPACITY: usize = 256;
+const EXEC_WAIT_RETRY_DELAY: Duration = Duration::from_millis(250);
 
 /// Options for creating a sandbox.
 #[derive(Debug, Clone)]
@@ -2069,7 +2071,7 @@ async fn sandbox_exec_stream_inner(
     let collect_stdout = matches!(stdout_config, TaskExecStdoutConfig::Pipe);
     let collect_stderr = matches!(stderr_config, TaskExecStderrConfig::Pipe);
 
-    let (stdout_tx, stdout_rx) = mpsc::channel(16);
+    let (stdout_tx, stdout_rx) = mpsc::channel(EXEC_STREAM_CHANNEL_CAPACITY);
     if collect_stdout {
         spawn_exec_output_forwarder(
             command_router.clone(),
@@ -2080,7 +2082,7 @@ async fn sandbox_exec_stream_inner(
         );
     }
 
-    let (stderr_tx, stderr_rx) = mpsc::channel(16);
+    let (stderr_tx, stderr_rx) = mpsc::channel(EXEC_STREAM_CHANNEL_CAPACITY);
     if collect_stderr {
         spawn_exec_output_forwarder(
             command_router.clone(),
@@ -2102,26 +2104,38 @@ async fn sandbox_exec_stream_inner(
     let wait_task_id = task_id.clone();
     let wait_exec_id = exec_id.clone();
     let wait = tokio::spawn(async move {
-        let status = wait_client
-            .task_exec_wait(TaskExecWaitRequest {
-                task_id: wait_task_id,
-                exec_id: wait_exec_id,
-            })
-            .await?
-            .into_inner()
-            .exit_status
-            .ok_or_else(|| Error::Remote("exec exited without status".to_string()))?;
+        loop {
+            let response = wait_client
+                .task_exec_wait(TaskExecWaitRequest {
+                    task_id: wait_task_id.clone(),
+                    exec_id: wait_exec_id.clone(),
+                })
+                .await;
 
-        let exit_status = match status {
-            crate::task_command_router::task_exec_wait_response::ExitStatus::Code(code) => {
-                SandboxExecExitStatus::Code(code)
-            }
-            crate::task_command_router::task_exec_wait_response::ExitStatus::Signal(signal) => {
-                SandboxExecExitStatus::Signal(signal)
-            }
-        };
+            match response {
+                Ok(response) => {
+                    let status = response
+                        .into_inner()
+                        .exit_status
+                        .ok_or_else(|| Error::Remote("exec exited without status".to_string()))?;
 
-        Ok(exit_status)
+                    let exit_status = match status {
+                        crate::task_command_router::task_exec_wait_response::ExitStatus::Code(
+                            code,
+                        ) => SandboxExecExitStatus::Code(code),
+                        crate::task_command_router::task_exec_wait_response::ExitStatus::Signal(
+                            signal,
+                        ) => SandboxExecExitStatus::Signal(signal),
+                    };
+
+                    return Ok(exit_status);
+                }
+                Err(status) if is_retryable_exec_wait_transport_error(&status) => {
+                    sleep(EXEC_WAIT_RETRY_DELAY).await;
+                }
+                Err(status) => return Err(status.into()),
+            }
+        }
     });
 
     let stdin_exec_id = exec_id.clone();
@@ -2174,6 +2188,10 @@ async fn task_command_router_client(
     let normalized = normalize_command_router_url(url, insecure);
     let mut endpoint = Channel::from_shared(normalized.clone())
         .map_err(|err| Error::Invalid(format!("invalid task command router url: {}", err)))?;
+    endpoint = endpoint
+        .http2_keep_alive_interval(Duration::from_secs(20))
+        .keep_alive_timeout(Duration::from_secs(10))
+        .keep_alive_while_idle(true);
     if normalized.starts_with("https://") {
         endpoint = endpoint.tls_config(ClientTlsConfig::new().with_native_roots())?;
     }
@@ -2307,6 +2325,25 @@ fn map_poll_response(response: TaskExecPollResponse) -> Option<SandboxExecExitSt
     })
 }
 
+fn is_retryable_exec_wait_transport_error(status: &Status) -> bool {
+    let code = status.code();
+    if !matches!(
+        code,
+        tonic::Code::Unknown
+            | tonic::Code::Unavailable
+            | tonic::Code::Cancelled
+            | tonic::Code::DeadlineExceeded
+    ) {
+        return false;
+    }
+
+    let message = status.message().to_ascii_lowercase();
+    message.contains("transport error")
+        || message.contains("connection error")
+        || message.contains("unexpected eof")
+        || message.contains("stream closed")
+}
+
 fn format_task_result(result: &crate::api::GenericResult) -> String {
     let mut details = format!("{:?}", result.status());
     if !result.exception.is_empty() {
@@ -2406,8 +2443,9 @@ fn map_wait_result(result: GenericResult) -> Result<SandboxWaitResult> {
 mod tests {
     use super::{
         SandboxLogFileDescriptor, SandboxOptions, SandboxPtyInfo, SandboxPtyType,
-        SandboxSshOptions, SandboxVolumeMount, build_sshd_start_script, map_poll_response,
-        map_wait_result, normalize_command_router_url,
+        SandboxSshOptions, SandboxVolumeMount, build_sshd_start_script,
+        is_retryable_exec_wait_transport_error, map_poll_response, map_wait_result,
+        normalize_command_router_url,
     };
     use crate::api::VolumeFsVersion;
     use crate::api::pty_info::PtyType;
@@ -2420,6 +2458,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+    use tonic::{Code, Status};
 
     #[test]
     fn normalize_command_router_url_defaults_to_https() {
@@ -2655,6 +2694,24 @@ mod tests {
         };
         let err = map_wait_result(result).unwrap_err();
         assert!(matches!(err, Error::SandboxTimeout(_)));
+    }
+
+    #[test]
+    fn retryable_exec_wait_transport_errors_are_classified() {
+        let status = Status::new(
+            Code::Unknown,
+            "transport error: connection error: unexpected EOF",
+        );
+        assert!(is_retryable_exec_wait_transport_error(&status));
+    }
+
+    #[test]
+    fn non_transport_exec_wait_errors_are_not_retryable() {
+        let status = Status::new(Code::InvalidArgument, "bad request");
+        assert!(!is_retryable_exec_wait_transport_error(&status));
+
+        let status = Status::new(Code::Unknown, "remote error: exec not found");
+        assert!(!is_retryable_exec_wait_transport_error(&status));
     }
 }
 
