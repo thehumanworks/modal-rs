@@ -19,6 +19,8 @@ use crate::function::FunctionService;
 use crate::image::ImageService;
 use crate::mount::MountService;
 use crate::network_file_system::NetworkFileSystemService;
+use crate::proxy::ProxyService;
+use crate::queue::QueueService;
 use crate::secret::SecretService;
 use crate::tunnel::TunnelService;
 use crate::utils::config::{ModalConfig, read_modal_config};
@@ -258,6 +260,26 @@ impl ModalClient {
     /// Access dict operations via a namespaced service (alias of `dicts`).
     pub fn dict(&mut self) -> DictService<'_> {
         DictService::new(self)
+    }
+
+    /// Access queue operations via a namespaced service.
+    pub fn queues(&mut self) -> QueueService<'_> {
+        QueueService::new(self)
+    }
+
+    /// Access queue operations via a namespaced service (alias of `queues`).
+    pub fn queue(&mut self) -> QueueService<'_> {
+        QueueService::new(self)
+    }
+
+    /// Access proxy lookup operations via a namespaced service.
+    pub fn proxies(&mut self) -> ProxyService<'_> {
+        ProxyService::new(self)
+    }
+
+    /// Access proxy lookup operations via a namespaced service (alias of `proxies`).
+    pub fn proxy(&mut self) -> ProxyService<'_> {
+        ProxyService::new(self)
     }
 
     /// Access function operations via a namespaced service.

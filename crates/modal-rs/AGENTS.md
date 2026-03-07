@@ -76,6 +76,9 @@ crates/modal-rs/
   - `src/authoring.rs` owns stable, data-only authoring metadata (`Schedule`, `Retries`, `SchedulerPlacement`) for future builder APIs.
   - Keep deprecated scheduler-placement proto fields out of the stable Rust surface even if upstream Python still exposes them experimentally.
   - Retry delays serialize through millisecond protobuf fields, so validation must reject sub-millisecond `Duration` values instead of truncating them silently.
+- Queues and proxies:
+  - `src/queue.rs` owns typed queue lifecycle/data APIs, including heartbeat-managed ephemeral queues, queue-local pickle serialization, and partition validation.
+  - `src/proxy.rs` owns typed proxy lookup/listing; proxy provisioning and IP administration RPCs intentionally remain unwrapped for now to match public SDK product scope.
 - Explicit tunnel lifecycle:
   - `TunnelStart` / `TunnelStop` are wrapped in `src/tunnel.rs`, not `src/sandbox.rs`, because the proto RPCs are global and do not take a sandbox identifier.
 - Advanced sandbox lifecycle:

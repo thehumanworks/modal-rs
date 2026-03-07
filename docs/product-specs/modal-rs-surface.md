@@ -1,7 +1,7 @@
-# modal-rs Public Surface Snapshot (0.1.1)
+# modal-rs Public Surface Snapshot
 
-This snapshot reflects the exported SDK surface from `crates/modal-rs/src/lib.rs` at the time of
-the `0.1.1` publish.
+This snapshot reflects the exported SDK surface from `crates/modal-rs/src/lib.rs` in the current
+working tree.
 
 This is a curated surface map, not a mechanically generated symbol dump. When exact re-export
 coverage matters, `crates/modal-rs/src/lib.rs` is authoritative.
@@ -25,6 +25,8 @@ coverage matters, `crates/modal-rs/src/lib.rs` is authoritative.
 - Volumes: `Volume`, `VolumeService`, lifecycle/upload/download/copy/list APIs, `VolumeCommitResult`
 - Secrets: `Secret`, `SecretService`
 - Dicts: `Dict`, `DictService`
+- Queues: `Queue`, `QueueService`, typed create/from-name/delete/list helpers plus put/get/clear/len/iterate operations
+- Proxies: `Proxy`, `ProxyService`, typed lookup/list helpers and proxy-IP status metadata
 - Environments: `EnvironmentService`, `EnvironmentInfo`, `EnvironmentMetadataInfo`, `EnvironmentUpdateOptions`
 - Workspaces: `WorkspaceService`, `WorkspaceLookupInfo`, `WorkspaceBillingReportOptions`, `WorkspaceBillingReportEntry`
 - Cloud bucket mounts: `CloudBucketMount`, `CloudBucketMountMetadataTtl`
@@ -65,6 +67,9 @@ coverage matters, `crates/modal-rs/src/lib.rs` is authoritative.
 - Volume lifecycle management now includes commit, reload, and rename helpers on `VolumeService`; commit returns typed `VolumeCommitResult { skip_reload }`, while rename returns an updated `Volume` handle.
 - `SharedVolume*` remains the protobuf name, but the public Rust object is `NetworkFileSystem` to match current Modal product naming.
 - Dict key encoding uses Pickle protocol 4 for Python compatibility.
+- Queue values use pickle serialization for parity with current Modal queue clients; partition keys remain UTF-8 strings limited to 1-64 bytes, and queue partition TTL defaults to 24 hours unless overridden.
+- Queue support includes named queues plus ephemeral queues with heartbeat-backed lifecycle management and explicit `close_ephemeral`.
+- Proxy support intentionally stops at lookup/list even though the proto exposes create/delete/IP administration RPCs; current upstream Go and Python SDKs likewise keep proxy provisioning out of code paths.
 - Sandbox exec streams through Task Command Router (`TaskExecStart`/`TaskExecStdioRead`/`TaskExecWait`).
 - Sandbox lifecycle now includes typed connect-token creation, tag get/set, resource-usage lookup, checkpoint snapshot create/get/poll/wait/restore, filesystem image snapshots, and task-router-backed directory mount/snapshot helpers. Checkpoint snapshot/restore requires `SandboxOptions::with_enable_snapshot(true)` at sandbox creation; filesystem image snapshots do not.
 - `SandboxInfo` now preserves control-plane tags, regions, and requested resource metadata instead of dropping them during list mapping.
@@ -75,4 +80,5 @@ coverage matters, `crates/modal-rs/src/lib.rs` is authoritative.
 
 - A Rust equivalent of Python's decorator-based app authoring (`App.function`, ASGI/WSGI/FastAPI/web endpoint helpers, batching decorators) remains out of scope until the crate has a coherent function-definition and packaging story.
 - Raw `MapAwait` / `MapCheckInputs` / `MapStartOrContinue` orchestration RPCs remain unwrapped until the SDK grows a higher-level async-map surface.
+- Proxy create/delete/IP attach-remove RPCs remain intentionally unwrapped pending product-policy alignment with the public Modal SDKs.
 - `crates/agi` behavior and CLI APIs are intentionally out of scope for this spec set.

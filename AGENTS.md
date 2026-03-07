@@ -144,6 +144,12 @@ with explicit status markers.
   - `crates/modal-rs/src/app.rs` now wraps control-plane app lifecycle RPCs with typed helpers for list, deploy, publish, deployment history, layout, object/tag reads and writes, stop, and rollback.
   - `AppService::get_objects` should default `only_class_function = true` to match newer Modal clients and avoid placeholder method functions in object listings.
   - `crates/modal-rs/src/environment.rs` now supports create, get-or-create, update, list, and delete; generated `EnvironmentUpdateRequest` string wrapper fields map to `Option<String>` in Rust, not `prost_types::StringValue`.
+- **Official CLI parity gaps**
+  - The official Python CLI's `deploy`, `serve`, `run`, and function-spec-based `shell` commands import local Python modules/apps and rely on Python-side app/function definition, local entrypoint discovery, and hot-reload/runtime helpers. `crates/modal-rs/src/app.rs` exposes deploy/publish RPCs, but the crate still does not have a Rust-native authoring/packaging layer for those workflows.
+  - Queue RPCs are now wrapped in `crates/modal-rs/src/queue.rs`, but higher-level CLI flows such as `modal launch` and other queue-backed orchestration helpers still depend on Python-side authoring/runtime layers that the Rust SDK does not yet expose.
+  - Container/task management used by the official `modal container` commands (`TaskList`, `ContainerExec`, `ContainerStop`) is still proto-only in `crates/modal-rs/src/api.proto`; the public Rust surface exposes sandbox/task-router exec helpers, not first-class container/task list/exec/stop APIs.
+  - `crates/modal-rs/src/sandbox.rs` `SandboxOptions` currently expose timeouts, env, secrets, ports, workdir, volume mounts, and checkpoint-snapshot opt-in, but not the CPU/memory/GPU/cloud/region resource-selection knobs surfaced by official `modal shell` / `modal launch`.
+  - `crates/modal-rs/src/image.rs` supports registry images, `apt_install`, `run_commands`, `env`, `workdir`, and Docker exec-form entrypoints/commands, but it does not yet expose Python-style helpers such as `pip_install` or local-directory embedding that the official `modal launch` programs use.
 - **Classes and advanced function control**
   - `crates/modal-rs/src/cls.rs` wraps `ClassGet` plus `FunctionBindParams` so deployed classes can be looked up as `Cls` handles and instantiated into `ClsInstance` method `Function`s.
   - Class parameter binding currently supports `PARAM_SERIALIZATION_FORMAT_PROTO` with string/int/bool/bytes values and rejects the legacy pickle-serialized path.
@@ -152,6 +158,10 @@ with explicit status markers.
   - `crates/modal-rs/src/authoring.rs` is the stable home for proto-backed authoring metadata (`Schedule`, `Cron`, `Period`, `Retries`, `SchedulerPlacement`) before any future Rust-native function/app builder exists.
   - Keep `SchedulerPlacement` limited to stable proto fields (`regions`, `nonpreemptible`); do not expose deprecated placement fields just because Python's experimental helper still accepts them.
   - `Retries` uses `std::time::Duration` publicly, but current validation should preserve the Python client's observed product bounds (`backoff_coefficient` `1.0..=10.0`, `initial_delay` up to `60s`, `max_delay` `1s..=60s`) and reject sub-millisecond delays because `FunctionRetryPolicy` only stores whole milliseconds.
+- **Queue and proxy surface**
+  - `crates/modal-rs/src/queue.rs` wraps `QueueGetOrCreate`, `QueueDelete`, `QueuePut`, `QueueGet`, `QueueLen`, `QueueClear`, `QueueList`, and `QueueNextItems` with typed `Queue` / `QueueService` APIs, including heartbeat-managed ephemeral queues.
+  - Queue partition keys are UTF-8 byte strings limited to 1-64 bytes; the default partition is encoded as empty bytes and per-partition TTL defaults to 24 hours unless overridden in `QueuePutOptions`.
+  - `crates/modal-rs/src/proxy.rs` currently exposes proxy lookup and listing only; keep `ProxyCreate`, `ProxyDelete`, `ProxyAddIp`, and `ProxyRemoveIp` unwrapped until Modal’s public product policy expands beyond the current Go/Python SDK surface.
 - **Crates.io release automation**
   - `.github/workflows/publish-modal-rs.yml` publishes `modal-rs` automatically when a push to `main` changes `crates/modal-rs/Cargo.toml`'s version and that version is not already on crates.io.
   - The workflow depends on the repository secret `CARGO_REGISTRY_TOKEN`.
