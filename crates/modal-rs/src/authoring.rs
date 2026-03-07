@@ -542,7 +542,7 @@ fn optional_trimmed_optional(value: Option<&str>) -> Option<String> {
 }
 
 fn validate_millisecond_precision(label: &str, duration: Duration) -> Result<()> {
-    if duration.subsec_nanos() % 1_000_000 != 0 {
+    if !duration.subsec_nanos().is_multiple_of(1_000_000) {
         return Err(Error::Invalid(format!(
             "{label} must use whole-millisecond precision"
         )));
