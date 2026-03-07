@@ -1,0 +1,895 @@
+pub mod auth_config;
+pub mod shell;
+
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context, Result, anyhow};
+use futures_util::StreamExt;
+use modal_rs::app::AppListOptions;
+use modal_rs::{
+    App, AppLogsOptions, AppOptions, AppStopSource, Image, ModalClient, QueueClearOptions,
+    QueueCreateOptions, QueueDeleteOptions, QueueGetOptions, QueueIterateOptions, QueueLenOptions,
+    QueueListOptions, QueuePutOptions, SandboxInfo, SandboxListOptions, SandboxLogsOptions,
+    SandboxOptions, SecretDeleteOptions, SecretInfo, SecretListOptions, VolumeCopyOptions,
+    VolumeDownloadOptions, VolumeFileEntry, VolumeListFilesOptions, VolumeListOptions,
+    VolumeRemoveOptions, VolumeUploadFile, VolumeUploadOptions,
+};
+use serde::Serialize;
+use serde_json::Value;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AppSummary {
+    pub id: String,
+    pub name: String,
+    pub environment: String,
+    pub description: Option<String>,
+    pub state: String,
+    pub created_at: Option<f64>,
+    pub stopped_at: Option<f64>,
+    pub running_tasks: i32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AppHistoryEntry {
+    pub app_id: String,
+    pub version: u32,
+    pub deployed_at: Option<f64>,
+    pub deployed_by: Option<String>,
+    pub tag: Option<String>,
+    pub rollback_version: Option<u32>,
+    pub rollback_allowed: bool,
+    pub client_version: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LogEntry {
+    pub message: String,
+    pub timestamp: f64,
+    pub file_descriptor: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LogBatch {
+    pub entries: Vec<LogEntry>,
+    pub next_cursor: Option<String>,
+    pub eof: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SandboxSummary {
+    pub id: String,
+    pub name: Option<String>,
+    pub app_id: Option<String>,
+    pub created_at: f64,
+    pub task_id: Option<String>,
+    pub tags: Vec<(String, String)>,
+    pub regions: Vec<String>,
+    pub image_id: Option<String>,
+    pub timeout_secs: Option<u32>,
+    pub idle_timeout_secs: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TunnelSummary {
+    pub container_port: u32,
+    pub host: String,
+    pub port: u32,
+    pub unencrypted_host: Option<String>,
+    pub unencrypted_port: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct QueueSummary {
+    pub id: String,
+    pub name: Option<String>,
+    pub environment: String,
+    pub created_at: Option<f64>,
+    pub created_by: Option<String>,
+    pub num_partitions: i32,
+    pub total_size: i32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct VolumeSummary {
+    pub id: String,
+    pub name: Option<String>,
+    pub environment: Option<String>,
+    pub version: Option<String>,
+    pub read_only: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SecretSummary {
+    pub id: String,
+    pub name: Option<String>,
+    pub created_at: Option<f64>,
+    pub created_by: Option<String>,
+    pub last_used_at: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct EnvironmentSummary {
+    pub id: String,
+    pub name: String,
+    pub webhook_suffix: Option<String>,
+    pub created_at: Option<f64>,
+    pub is_default: bool,
+    pub is_managed: bool,
+    pub max_concurrent_tasks: Option<i32>,
+    pub max_concurrent_gpus: Option<i32>,
+    pub current_concurrent_tasks: i32,
+    pub current_concurrent_gpus: i32,
+}
+
+#[derive(Debug, Clone)]
+pub struct SandboxCreateInput {
+    pub app_name: String,
+    pub image_id: String,
+    pub name: Option<String>,
+    pub encrypted_ports: Vec<u32>,
+    pub unencrypted_ports: Vec<u32>,
+    pub h2_ports: Vec<u32>,
+}
+
+pub async fn list_apps(client: &mut ModalClient, environment: &str) -> Result<Vec<AppSummary>> {
+    let apps = client
+        .apps()
+        .list(environment, AppListOptions::default())
+        .await?;
+    Ok(apps
+        .into_iter()
+        .map(|app| AppSummary {
+            id: app.id,
+            name: app.name,
+            environment: app.environment,
+            description: app.description,
+            state: format!("{:?}", app.state),
+            created_at: app.created_at,
+            stopped_at: app.stopped_at,
+            running_tasks: app.running_tasks,
+        })
+        .collect())
+}
+
+pub async fn app_history(
+    client: &mut ModalClient,
+    environment: &str,
+    app_identifier: &str,
+) -> Result<Vec<AppHistoryEntry>> {
+    let app = resolve_app(client, environment, app_identifier).await?;
+    let history = client.apps().deployment_history(&app).await?;
+    Ok(history
+        .into_iter()
+        .map(|entry| AppHistoryEntry {
+            app_id: entry.app_id,
+            version: entry.version,
+            deployed_at: entry.deployed_at,
+            deployed_by: entry.deployed_by,
+            tag: entry.tag,
+            rollback_version: entry.rollback_version,
+            rollback_allowed: entry.rollback_allowed,
+            client_version: entry.client_version,
+        })
+        .collect())
+}
+
+pub async fn app_stop(
+    client: &mut ModalClient,
+    environment: &str,
+    app_identifier: &str,
+) -> Result<()> {
+    let app = resolve_app(client, environment, app_identifier).await?;
+    client.apps().stop(&app, AppStopSource::Cli).await?;
+    Ok(())
+}
+
+pub async fn app_logs_batch(
+    client: &mut ModalClient,
+    environment: &str,
+    app_identifier: &str,
+    cursor: Option<String>,
+) -> Result<LogBatch> {
+    let app = resolve_app(client, environment, app_identifier).await?;
+    let options = AppLogsOptions {
+        last_entry_id: cursor,
+        ..Default::default()
+    };
+    let mut stream = client.apps().logs(&app, options).await?;
+    let Some(batch) = stream.next_batch().await? else {
+        return Ok(LogBatch {
+            entries: Vec::new(),
+            next_cursor: None,
+            eof: true,
+        });
+    };
+    Ok(LogBatch {
+        entries: batch
+            .entries
+            .into_iter()
+            .map(|entry| LogEntry {
+                message: entry.message,
+                timestamp: entry.timestamp,
+                file_descriptor: format!("{:?}", entry.file_descriptor),
+            })
+            .collect(),
+        next_cursor: batch.entry_id,
+        eof: batch.eof,
+    })
+}
+
+pub async fn list_sandboxes(
+    client: &mut ModalClient,
+    environment: &str,
+    include_finished: bool,
+) -> Result<Vec<SandboxSummary>> {
+    let sandboxes = client
+        .sandbox()
+        .list(SandboxListOptions {
+            app_id: None,
+            environment_name: Some(environment.to_string()),
+            include_finished,
+            before_timestamp: None,
+            tags: Vec::new(),
+        })
+        .await?;
+    Ok(sandboxes.into_iter().map(map_sandbox_info).collect())
+}
+
+pub async fn create_sandbox(
+    client: &mut ModalClient,
+    environment: &str,
+    input: SandboxCreateInput,
+) -> Result<String> {
+    let app = client
+        .apps()
+        .from_name(
+            &input.app_name,
+            environment,
+            AppOptions::create_if_missing(),
+        )
+        .await?;
+    let image = Image::from_id(input.image_id);
+    let mut options = SandboxOptions::default();
+    if let Some(name) = input.name {
+        options = options.with_name(name);
+    }
+    if !input.encrypted_ports.is_empty() {
+        options = options.with_encrypted_ports(input.encrypted_ports);
+    }
+    if !input.unencrypted_ports.is_empty() {
+        options = options.with_unencrypted_ports(input.unencrypted_ports);
+    }
+    if !input.h2_ports.is_empty() {
+        options = options.with_h2_ports(input.h2_ports);
+    }
+    let sandbox = client.sandbox().create(&app, &image, options).await?;
+    Ok(sandbox.id().to_string())
+}
+
+pub async fn terminate_sandbox(client: &mut ModalClient, sandbox_id: &str) -> Result<()> {
+    let sandbox = client.sandbox().from_id(sandbox_id).await?;
+    sandbox.terminate(client).await?;
+    Ok(())
+}
+
+pub async fn sandbox_tunnels(
+    client: &mut ModalClient,
+    sandbox_id: &str,
+    timeout_secs: f32,
+) -> Result<Vec<TunnelSummary>> {
+    let sandbox = client.sandbox().from_id(sandbox_id).await?;
+    let mut tunnels = sandbox
+        .tunnels(client, timeout_secs)
+        .await?
+        .into_values()
+        .collect::<Vec<_>>();
+    tunnels.sort_by_key(|tunnel| tunnel.container_port);
+    Ok(tunnels
+        .into_iter()
+        .map(|tunnel| TunnelSummary {
+            container_port: tunnel.container_port,
+            host: tunnel.host,
+            port: tunnel.port,
+            unencrypted_host: tunnel.unencrypted_host,
+            unencrypted_port: tunnel.unencrypted_port,
+        })
+        .collect())
+}
+
+pub async fn sandbox_logs_batch(
+    client: &mut ModalClient,
+    sandbox_id: &str,
+    cursor: Option<String>,
+) -> Result<LogBatch> {
+    let sandbox = client.sandbox().from_id(sandbox_id).await?;
+    let options = SandboxLogsOptions {
+        last_entry_id: cursor,
+        ..Default::default()
+    };
+    let mut stream = client.sandbox().logs(&sandbox, options).await?;
+    let Some(batch) = stream.next_batch().await? else {
+        return Ok(LogBatch {
+            entries: Vec::new(),
+            next_cursor: None,
+            eof: true,
+        });
+    };
+    Ok(LogBatch {
+        entries: batch
+            .entries
+            .into_iter()
+            .map(|entry| LogEntry {
+                message: entry.message,
+                timestamp: entry.timestamp,
+                file_descriptor: format!("{:?}", entry.file_descriptor),
+            })
+            .collect(),
+        next_cursor: batch.entry_id,
+        eof: batch.eof,
+    })
+}
+
+pub async fn list_queues(client: &mut ModalClient, environment: &str) -> Result<Vec<QueueSummary>> {
+    let queues = client
+        .queue()
+        .list(environment, QueueListOptions::default())
+        .await?;
+    Ok(queues
+        .into_iter()
+        .map(|queue| QueueSummary {
+            id: queue.id,
+            name: queue.name,
+            environment: queue.environment,
+            created_at: queue.created_at,
+            created_by: queue.created_by,
+            num_partitions: queue.num_partitions,
+            total_size: queue.total_size,
+        })
+        .collect())
+}
+
+pub async fn create_queue(
+    client: &mut ModalClient,
+    environment: &str,
+    name: &str,
+) -> Result<String> {
+    let queue = client
+        .queue()
+        .create(name, environment, QueueCreateOptions::default())
+        .await?;
+    Ok(queue.id().to_string())
+}
+
+pub async fn delete_queue(client: &mut ModalClient, environment: &str, name: &str) -> Result<()> {
+    client
+        .queue()
+        .delete(name, environment, QueueDeleteOptions::default())
+        .await?;
+    Ok(())
+}
+
+pub async fn clear_queue(
+    client: &mut ModalClient,
+    environment: &str,
+    name: &str,
+    partition: Option<&str>,
+    all: bool,
+) -> Result<()> {
+    let mut queue = client
+        .queue()
+        .from_name(name, environment, Default::default())
+        .await?;
+    let options = match (all, partition) {
+        (true, _) => QueueClearOptions::all_partitions(),
+        (false, Some(partition)) => QueueClearOptions::default().with_partition(partition),
+        (false, None) => QueueClearOptions::default(),
+    };
+    queue.clear(options).await?;
+    Ok(())
+}
+
+pub async fn queue_peek(
+    client: &mut ModalClient,
+    environment: &str,
+    name: &str,
+    n: usize,
+    partition: Option<&str>,
+) -> Result<Vec<Value>> {
+    let queue = client
+        .queue()
+        .from_name(name, environment, Default::default())
+        .await?;
+    let mut stream = queue.iterate::<Value>(
+        partition
+            .map(|partition| QueueIterateOptions::default().with_partition(partition))
+            .unwrap_or_default(),
+    )?;
+    let mut items = Vec::new();
+    while let Some(item) = stream.next().await {
+        items.push(item?);
+        if items.len() >= n {
+            break;
+        }
+    }
+    Ok(items)
+}
+
+pub async fn queue_len(
+    client: &mut ModalClient,
+    environment: &str,
+    name: &str,
+    partition: Option<&str>,
+    total: bool,
+) -> Result<u64> {
+    let mut queue = client
+        .queue()
+        .from_name(name, environment, Default::default())
+        .await?;
+    let options = match (total, partition) {
+        (true, _) => QueueLenOptions::total(),
+        (false, Some(partition)) => QueueLenOptions::default().with_partition(partition),
+        (false, None) => QueueLenOptions::default(),
+    };
+    queue.len(options).await.map_err(Into::into)
+}
+
+pub async fn queue_get(
+    client: &mut ModalClient,
+    environment: &str,
+    name: &str,
+    partition: Option<&str>,
+    block: bool,
+    timeout_secs: Option<f64>,
+) -> Result<Option<Value>> {
+    let mut queue = client
+        .queue()
+        .from_name(name, environment, Default::default())
+        .await?;
+    let mut options = if block {
+        QueueGetOptions::blocking()
+    } else {
+        QueueGetOptions::non_blocking()
+    };
+    if let Some(partition) = partition {
+        options = options.with_partition(partition);
+    }
+    if let Some(timeout_secs) = timeout_secs {
+        options = options.with_timeout(Duration::from_secs_f64(timeout_secs));
+    }
+    queue.get(options).await.map_err(Into::into)
+}
+
+pub async fn queue_put(
+    client: &mut ModalClient,
+    environment: &str,
+    name: &str,
+    value: &Value,
+    partition: Option<&str>,
+) -> Result<()> {
+    let mut queue = client
+        .queue()
+        .from_name(
+            name,
+            environment,
+            modal_rs::QueueFromNameOptions::create_if_missing(),
+        )
+        .await?;
+    let mut options = QueuePutOptions::default();
+    if let Some(partition) = partition {
+        options = options.with_partition(partition);
+    }
+    queue.put(value, options).await?;
+    Ok(())
+}
+
+pub async fn list_volumes(
+    client: &mut ModalClient,
+    environment: &str,
+) -> Result<Vec<VolumeSummary>> {
+    let volumes = client
+        .volume()
+        .list(environment, VolumeListOptions::default())
+        .await?;
+    Ok(volumes
+        .into_iter()
+        .map(|volume| VolumeSummary {
+            id: volume.id().to_string(),
+            name: volume.name().map(ToOwned::to_owned),
+            environment: volume.environment().map(ToOwned::to_owned),
+            version: volume.version().map(|value| format!("{:?}", value)),
+            read_only: volume.is_read_only(),
+        })
+        .collect())
+}
+
+pub async fn volume_ls(
+    client: &mut ModalClient,
+    environment: &str,
+    volume_name: &str,
+    path: &str,
+    recursive: bool,
+) -> Result<Vec<VolumeFileEntry>> {
+    let volume = client
+        .volume()
+        .from_name(volume_name, environment, Default::default())
+        .await?;
+    client
+        .volume()
+        .list_files(
+            volume.id(),
+            path,
+            VolumeListFilesOptions::default().with_recursive(recursive),
+        )
+        .await
+        .map_err(Into::into)
+}
+
+pub async fn volume_get(
+    client: &mut ModalClient,
+    environment: &str,
+    volume_name: &str,
+    remote_path: &str,
+    local_destination: &Path,
+    overwrite: bool,
+) -> Result<()> {
+    let volume = client
+        .volume()
+        .from_name(volume_name, environment, Default::default())
+        .await?;
+    let entries = client
+        .volume()
+        .list_files(
+            volume.id(),
+            remote_path,
+            VolumeListFilesOptions::default().with_recursive(true),
+        )
+        .await
+        .unwrap_or_default();
+
+    if entries.is_empty() || (entries.len() == 1 && !entries[0].file_type.is_dir()) {
+        let bytes = client
+            .volume()
+            .get_file(&volume, remote_path, VolumeDownloadOptions::default())
+            .await?;
+        write_local_output(local_destination, &bytes, overwrite)?;
+        return Ok(());
+    }
+
+    for entry in entries
+        .into_iter()
+        .filter(|entry| !entry.file_type.is_dir())
+    {
+        let relative = entry
+            .path
+            .trim_start_matches('/')
+            .strip_prefix(remote_path.trim_start_matches('/'))
+            .unwrap_or(entry.path.trim_start_matches('/'));
+        let target = local_destination.join(relative.trim_start_matches('/'));
+        let bytes = client
+            .volume()
+            .get_file(&volume, &entry.path, VolumeDownloadOptions::default())
+            .await?;
+        write_local_output(&target, &bytes, overwrite)?;
+    }
+    Ok(())
+}
+
+pub async fn volume_put(
+    client: &mut ModalClient,
+    environment: &str,
+    volume_name: &str,
+    local_path: &Path,
+    remote_path: &str,
+    overwrite: bool,
+) -> Result<()> {
+    let volume = client
+        .volume()
+        .from_name(volume_name, environment, Default::default())
+        .await?;
+    let files = collect_upload_files(local_path, remote_path)?;
+    client
+        .volume()
+        .upload(
+            &volume,
+            files,
+            VolumeUploadOptions::default().with_overwrite(overwrite),
+        )
+        .await?;
+    Ok(())
+}
+
+pub async fn volume_rm(
+    client: &mut ModalClient,
+    environment: &str,
+    volume_name: &str,
+    path: &str,
+    recursive: bool,
+) -> Result<()> {
+    let volume = client
+        .volume()
+        .from_name(volume_name, environment, Default::default())
+        .await?;
+    let options = if recursive {
+        VolumeRemoveOptions::recursive()
+    } else {
+        VolumeRemoveOptions::default()
+    };
+    client.volume().remove(&volume, path, options).await?;
+    Ok(())
+}
+
+pub async fn volume_cp(
+    client: &mut ModalClient,
+    environment: &str,
+    volume_name: &str,
+    src_paths: Vec<String>,
+    dst_path: String,
+    recursive: bool,
+) -> Result<()> {
+    let volume = client
+        .volume()
+        .from_name(volume_name, environment, Default::default())
+        .await?;
+    let options = if recursive {
+        VolumeCopyOptions::recursive()
+    } else {
+        VolumeCopyOptions::default()
+    };
+    client
+        .volume()
+        .copy(&volume, src_paths, dst_path, options)
+        .await?;
+    Ok(())
+}
+
+pub async fn list_secrets(
+    client: &mut ModalClient,
+    environment: &str,
+) -> Result<Vec<SecretSummary>> {
+    let secrets = client
+        .secret()
+        .list(environment, SecretListOptions::default())
+        .await?;
+    Ok(secrets.into_iter().map(map_secret).collect())
+}
+
+pub async fn create_secret(
+    client: &mut ModalClient,
+    environment: &str,
+    name: &str,
+    items: HashMap<String, String>,
+) -> Result<String> {
+    let secret = client.secret().upsert(name, items, environment).await?;
+    Ok(secret.id().to_string())
+}
+
+pub async fn delete_secret(client: &mut ModalClient, environment: &str, name: &str) -> Result<()> {
+    client
+        .secret()
+        .delete(name, environment, SecretDeleteOptions::default())
+        .await?;
+    Ok(())
+}
+
+pub async fn list_environments(client: &mut ModalClient) -> Result<Vec<EnvironmentSummary>> {
+    let environments = client.environments().list().await?;
+    Ok(environments
+        .into_iter()
+        .map(|environment| EnvironmentSummary {
+            id: environment.id,
+            name: environment.name,
+            webhook_suffix: environment.webhook_suffix,
+            created_at: environment.created_at,
+            is_default: environment.is_default,
+            is_managed: environment.is_managed,
+            max_concurrent_tasks: environment.max_concurrent_tasks,
+            max_concurrent_gpus: environment.max_concurrent_gpus,
+            current_concurrent_tasks: environment.current_concurrent_tasks,
+            current_concurrent_gpus: environment.current_concurrent_gpus,
+        })
+        .collect())
+}
+
+pub async fn create_environment(client: &mut ModalClient, name: &str) -> Result<()> {
+    client.environments().create(name).await?;
+    Ok(())
+}
+
+pub async fn update_environment(
+    client: &mut ModalClient,
+    current_name: &str,
+    new_name: Option<&str>,
+    webhook_suffix: Option<&str>,
+) -> Result<EnvironmentSummary> {
+    let mut options = modal_rs::EnvironmentUpdateOptions::default();
+    if let Some(new_name) = new_name {
+        options = options.with_name(new_name.to_string());
+    }
+    if let Some(webhook_suffix) = webhook_suffix {
+        options = options.with_webhook_suffix(webhook_suffix.to_string());
+    }
+    let environment = client.environments().update(current_name, options).await?;
+    Ok(EnvironmentSummary {
+        id: environment.id,
+        name: environment.name,
+        webhook_suffix: environment.webhook_suffix,
+        created_at: environment.created_at,
+        is_default: environment.is_default,
+        is_managed: environment.is_managed,
+        max_concurrent_tasks: environment.max_concurrent_tasks,
+        max_concurrent_gpus: environment.max_concurrent_gpus,
+        current_concurrent_tasks: environment.current_concurrent_tasks,
+        current_concurrent_gpus: environment.current_concurrent_gpus,
+    })
+}
+
+pub async fn delete_environment(client: &mut ModalClient, name: &str) -> Result<()> {
+    client.environments().delete(name).await?;
+    Ok(())
+}
+
+fn map_secret(secret: SecretInfo) -> SecretSummary {
+    SecretSummary {
+        id: secret.id,
+        name: secret.name,
+        created_at: secret.created_at,
+        created_by: secret.created_by,
+        last_used_at: secret.last_used_at,
+    }
+}
+
+fn map_sandbox_info(info: SandboxInfo) -> SandboxSummary {
+    SandboxSummary {
+        id: info.id,
+        name: info.name,
+        app_id: info.app_id,
+        created_at: info.created_at,
+        task_id: info.task_info.map(|task| task.id),
+        tags: info
+            .tags
+            .into_iter()
+            .map(|tag| (tag.name, tag.value))
+            .collect(),
+        regions: info.regions,
+        image_id: info.image_id,
+        timeout_secs: info.timeout_secs,
+        idle_timeout_secs: info.idle_timeout_secs,
+    }
+}
+
+async fn resolve_app(
+    client: &mut ModalClient,
+    environment: &str,
+    app_identifier: &str,
+) -> Result<App> {
+    if app_identifier.starts_with("ap-") {
+        let apps = client
+            .apps()
+            .list(environment, AppListOptions::default())
+            .await?;
+        let app = apps
+            .into_iter()
+            .find(|app| app.id == app_identifier)
+            .ok_or_else(|| {
+                anyhow!(
+                    "app '{}' was not found in '{}'",
+                    app_identifier,
+                    environment
+                )
+            })?;
+        return Ok(app.app());
+    }
+
+    client
+        .apps()
+        .from_name(app_identifier, environment, AppOptions::default())
+        .await
+        .map_err(Into::into)
+}
+
+fn collect_upload_files(local_path: &Path, remote_path: &str) -> Result<Vec<VolumeUploadFile>> {
+    if local_path.is_file() {
+        let bytes = fs::read(local_path)
+            .with_context(|| format!("failed to read {}", local_path.display()))?;
+        let target = remote_target_for_file(local_path, remote_path);
+        return Ok(vec![VolumeUploadFile::new(target, bytes)]);
+    }
+
+    let mut files = Vec::new();
+    for path in walk_files(local_path)? {
+        let bytes =
+            fs::read(&path).with_context(|| format!("failed to read {}", path.display()))?;
+        let relative = path
+            .strip_prefix(local_path)
+            .with_context(|| format!("failed to relativize {}", path.display()))?;
+        let target = join_remote(remote_path, &relative.to_string_lossy().replace('\\', "/"));
+        files.push(VolumeUploadFile::new(target, bytes));
+    }
+    Ok(files)
+}
+
+fn walk_files(root: &Path) -> Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(path) = stack.pop() {
+        for entry in
+            fs::read_dir(&path).with_context(|| format!("failed to read {}", path.display()))?
+        {
+            let entry = entry?;
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.is_file() {
+                files.push(path);
+            }
+        }
+    }
+    Ok(files)
+}
+
+fn remote_target_for_file(local_path: &Path, remote_path: &str) -> String {
+    if remote_path.ends_with('/') || remote_path == "/" {
+        let name = local_path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("upload.bin");
+        join_remote(remote_path, name)
+    } else {
+        remote_path.to_string()
+    }
+}
+
+fn join_remote(base: &str, suffix: &str) -> String {
+    let base = if base.is_empty() { "/" } else { base };
+    let base = base.trim_end_matches('/');
+    if suffix.is_empty() {
+        return if base.is_empty() {
+            "/".to_string()
+        } else {
+            base.to_string()
+        };
+    }
+    if base.is_empty() {
+        format!("/{}", suffix.trim_start_matches('/'))
+    } else {
+        format!("{}/{}", base, suffix.trim_start_matches('/'))
+    }
+}
+
+fn write_local_output(path: &Path, bytes: &[u8], overwrite: bool) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("failed to create {}", parent.display()))?;
+    }
+    if path.exists() && !overwrite {
+        return Err(anyhow!("{} already exists (use --force)", path.display()));
+    }
+    fs::write(path, bytes).with_context(|| format!("failed to write {}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{join_remote, remote_target_for_file};
+    use std::path::Path;
+
+    #[test]
+    fn join_remote_handles_root_and_suffixes() {
+        assert_eq!(join_remote("/", "foo.txt"), "/foo.txt");
+        assert_eq!(join_remote("/data/", "foo.txt"), "/data/foo.txt");
+        assert_eq!(
+            join_remote("/data", "nested/bar.txt"),
+            "/data/nested/bar.txt"
+        );
+    }
+
+    #[test]
+    fn remote_target_uses_directory_semantics_for_trailing_slash() {
+        let path = Path::new("/tmp/example.txt");
+        assert_eq!(remote_target_for_file(path, "/"), "/example.txt");
+        assert_eq!(remote_target_for_file(path, "/dump/"), "/dump/example.txt");
+        assert_eq!(remote_target_for_file(path, "/exact.txt"), "/exact.txt");
+    }
+}

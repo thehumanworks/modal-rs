@@ -1,0 +1,1095 @@
+use std::collections::HashMap;
+use std::io::{self, IsTerminal, Write};
+use std::path::PathBuf;
+
+use anyhow::{Result, anyhow};
+use clap::{ArgAction, ArgGroup, Args, Parser, Subcommand};
+use colored::Colorize;
+use serde_json::Value;
+
+use crate::context::{self, ColorMode};
+use crate::ops;
+use crate::ops::auth_config;
+use crate::ops::shell::{ShellRequest, parse_shell_command, run_shell};
+use crate::tui;
+
+const DEFAULT_TASK_WAIT_TIMEOUT_SECS: f32 = 50.0;
+
+#[derive(Debug, Parser)]
+#[command(name = "modalrs")]
+#[command(about = "Operator-focused Modal CLI and TUI for modal-rs", long_about = None)]
+#[command(version)]
+pub struct Cli {
+    #[command(flatten)]
+    global: GlobalArgs,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Clone, Args)]
+struct GlobalArgs {
+    #[arg(long, global = true)]
+    profile: Option<String>,
+    #[arg(long, global = true)]
+    environment: Option<String>,
+    #[arg(long, global = true, value_enum, default_value_t = ColorMode::Auto)]
+    color: ColorMode,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    App(AppCommand),
+    Sandbox(SandboxCommand),
+    Queue(QueueCommand),
+    Volume(VolumeCommand),
+    Secret(SecretCommand),
+    Environment(EnvironmentCommand),
+    Profile(ProfileCommand),
+    Config(ConfigCommand),
+    Token(TokenCommand),
+    Tui,
+}
+
+#[derive(Debug, Args)]
+struct AppCommand {
+    #[command(subcommand)]
+    command: AppSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum AppSubcommand {
+    List(JsonArgs),
+    Logs(AppLogsArgs),
+    History(AppHistoryArgs),
+    Stop(AppStopArgs),
+}
+
+#[derive(Debug, Args)]
+struct JsonArgs {
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Debug, Args)]
+struct AppLogsArgs {
+    app: String,
+    #[arg(long, action = ArgAction::Set, default_value_t = true)]
+    follow: bool,
+}
+
+#[derive(Debug, Args)]
+struct AppHistoryArgs {
+    app: String,
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Debug, Args)]
+struct AppStopArgs {
+    app: String,
+}
+
+#[derive(Debug, Args)]
+struct SandboxCommand {
+    #[command(subcommand)]
+    command: SandboxSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum SandboxSubcommand {
+    List(SandboxListArgs),
+    Create(SandboxCreateArgs),
+    Terminate(NameArgs),
+    Tunnels(SandboxTunnelsArgs),
+    Shell(SandboxShellArgs),
+}
+
+#[derive(Debug, Args)]
+struct SandboxListArgs {
+    #[arg(long)]
+    include_finished: bool,
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Debug, Args)]
+struct SandboxCreateArgs {
+    #[arg(long)]
+    app: String,
+    #[arg(long)]
+    image_id: String,
+    #[arg(long)]
+    name: Option<String>,
+    #[arg(
+        long = "encrypted-port",
+        action = ArgAction::Append,
+        value_parser = clap::value_parser!(u32).range(1..=65535)
+    )]
+    encrypted_ports: Vec<u32>,
+    #[arg(
+        long = "unencrypted-port",
+        action = ArgAction::Append,
+        value_parser = clap::value_parser!(u32).range(1..=65535)
+    )]
+    unencrypted_ports: Vec<u32>,
+    #[arg(
+        long = "h2-port",
+        action = ArgAction::Append,
+        value_parser = clap::value_parser!(u32).range(1..=65535)
+    )]
+    h2_ports: Vec<u32>,
+}
+
+#[derive(Debug, Args)]
+struct SandboxTunnelsArgs {
+    id: String,
+    #[arg(long, default_value_t = DEFAULT_TASK_WAIT_TIMEOUT_SECS)]
+    timeout_secs: f32,
+}
+
+#[derive(Debug, Args)]
+struct SandboxShellArgs {
+    id: String,
+    #[arg(short = 'c', long = "cmd")]
+    cmd: Option<String>,
+    #[arg(long, action = ArgAction::Set, default_value_t = true)]
+    pty: bool,
+    #[arg(long, default_value_t = DEFAULT_TASK_WAIT_TIMEOUT_SECS)]
+    task_wait_timeout_secs: f32,
+}
+
+#[derive(Debug, Args)]
+struct QueueCommand {
+    #[command(subcommand)]
+    command: QueueSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum QueueSubcommand {
+    List(JsonArgs),
+    Create(NameArgs),
+    Delete(NameArgs),
+    Clear(QueueClearArgs),
+    Peek(QueuePeekArgs),
+    Len(QueueLenArgs),
+    Get(QueueGetArgs),
+    Put(QueuePutArgs),
+}
+
+#[derive(Debug, Args)]
+struct NameArgs {
+    name: String,
+}
+
+#[derive(Debug, Args)]
+struct QueueClearArgs {
+    name: String,
+    #[arg(long)]
+    partition: Option<String>,
+    #[arg(long)]
+    all: bool,
+}
+
+#[derive(Debug, Args)]
+struct QueuePeekArgs {
+    name: String,
+    n: Option<usize>,
+    #[arg(long)]
+    partition: Option<String>,
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Debug, Args)]
+struct QueueLenArgs {
+    name: String,
+    #[arg(long)]
+    partition: Option<String>,
+    #[arg(long)]
+    total: bool,
+}
+
+#[derive(Debug, Args)]
+struct QueueGetArgs {
+    name: String,
+    #[arg(long)]
+    partition: Option<String>,
+    #[arg(long)]
+    blocking: bool,
+    #[arg(long)]
+    timeout_secs: Option<f64>,
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Debug, Args)]
+struct QueuePutArgs {
+    name: String,
+    value: String,
+    #[arg(long)]
+    partition: Option<String>,
+}
+
+#[derive(Debug, Args)]
+struct VolumeCommand {
+    #[command(subcommand)]
+    command: VolumeSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum VolumeSubcommand {
+    List(JsonArgs),
+    Ls(VolumeLsArgs),
+    Get(VolumeGetArgs),
+    Put(VolumePutArgs),
+    Rm(VolumeRmArgs),
+    Cp(VolumeCpArgs),
+}
+
+#[derive(Debug, Args)]
+struct VolumeLsArgs {
+    name: String,
+    path: Option<String>,
+    #[arg(long)]
+    recursive: bool,
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Debug, Args)]
+struct VolumeGetArgs {
+    name: String,
+    remote_path: String,
+    local_destination: PathBuf,
+    #[arg(long)]
+    force: bool,
+}
+
+#[derive(Debug, Args)]
+struct VolumePutArgs {
+    name: String,
+    local_path: PathBuf,
+    remote_path: String,
+    #[arg(long)]
+    force: bool,
+}
+
+#[derive(Debug, Args)]
+struct VolumeRmArgs {
+    name: String,
+    remote_path: String,
+    #[arg(long)]
+    recursive: bool,
+}
+
+#[derive(Debug, Args)]
+struct VolumeCpArgs {
+    name: String,
+    #[arg(required = true, num_args = 2..)]
+    paths: Vec<String>,
+    #[arg(long)]
+    recursive: bool,
+}
+
+#[derive(Debug, Args)]
+struct SecretCommand {
+    #[command(subcommand)]
+    command: SecretSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum SecretSubcommand {
+    List(JsonArgs),
+    Create(SecretCreateArgs),
+    Delete(NameArgs),
+}
+
+#[derive(Debug, Args)]
+struct SecretCreateArgs {
+    name: String,
+    #[arg(required = true)]
+    keyvalues: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+struct EnvironmentCommand {
+    #[command(subcommand)]
+    command: EnvironmentSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum EnvironmentSubcommand {
+    List(JsonArgs),
+    Create(NameArgs),
+    Update(EnvironmentUpdateArgs),
+    Delete(NameArgs),
+}
+
+#[derive(Debug, Args)]
+#[command(group(ArgGroup::new("changes").required(true).args(["name", "webhook_suffix"])))]
+struct EnvironmentUpdateArgs {
+    current_name: String,
+    #[arg(long)]
+    name: Option<String>,
+    #[arg(long)]
+    webhook_suffix: Option<String>,
+}
+
+#[derive(Debug, Args)]
+struct ProfileCommand {
+    #[command(subcommand)]
+    command: ProfileSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum ProfileSubcommand {
+    Current,
+    List(JsonArgs),
+    Activate(ProfileActivateArgs),
+}
+
+#[derive(Debug, Args)]
+struct ProfileActivateArgs {
+    profile: String,
+}
+
+#[derive(Debug, Args)]
+struct ConfigCommand {
+    #[command(subcommand)]
+    command: ConfigSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum ConfigSubcommand {
+    Show(ConfigShowArgs),
+    SetEnvironment(NameArgs),
+}
+
+#[derive(Debug, Args)]
+struct ConfigShowArgs {
+    #[arg(long, default_value_t = true)]
+    redact: bool,
+}
+
+#[derive(Debug, Args)]
+struct TokenCommand {
+    #[command(subcommand)]
+    command: TokenSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum TokenSubcommand {
+    Info,
+    Set(TokenSetArgs),
+    New(TokenNewArgs),
+}
+
+#[derive(Debug, Args)]
+struct TokenSetArgs {
+    #[arg(long)]
+    token_id: Option<String>,
+    #[arg(long)]
+    token_secret: Option<String>,
+    #[arg(long)]
+    profile: Option<String>,
+    #[arg(long, default_value_t = true)]
+    activate: bool,
+    #[arg(long, default_value_t = true)]
+    verify: bool,
+}
+
+#[derive(Debug, Args)]
+struct TokenNewArgs {
+    #[arg(long)]
+    profile: Option<String>,
+    #[arg(long, default_value_t = true)]
+    activate: bool,
+    #[arg(long, default_value_t = true)]
+    verify: bool,
+    #[arg(long)]
+    source: Option<String>,
+}
+
+pub async fn run() -> Result<()> {
+    let cli = Cli::parse();
+    configure_color(cli.global.color);
+
+    match cli.command {
+        Command::App(command) => run_app_command(&cli.global, command).await,
+        Command::Sandbox(command) => run_sandbox_command(&cli.global, command).await,
+        Command::Queue(command) => run_queue_command(&cli.global, command).await,
+        Command::Volume(command) => run_volume_command(&cli.global, command).await,
+        Command::Secret(command) => run_secret_command(&cli.global, command).await,
+        Command::Environment(command) => run_environment_command(&cli.global, command).await,
+        Command::Profile(command) => run_profile_command(command).await,
+        Command::Config(command) => run_config_command(&cli.global, command).await,
+        Command::Token(command) => run_token_command(command).await,
+        Command::Tui => tui::run(cli.global.profile.clone(), cli.global.environment.clone()).await,
+    }
+}
+
+async fn run_app_command(global: &GlobalArgs, command: AppCommand) -> Result<()> {
+    let (mut client, runtime) =
+        context::connect(global.profile.as_deref(), global.environment.as_deref()).await?;
+    match command.command {
+        AppSubcommand::List(args) => {
+            let apps = ops::list_apps(&mut client, &runtime.environment).await?;
+            if args.json {
+                print_json(&apps)?;
+            } else {
+                print_rows(
+                    &["Name", "State", "Running", "Description"],
+                    apps.iter()
+                        .map(|app| {
+                            vec![
+                                app.name.clone(),
+                                style_state(&app.state).to_string(),
+                                app.running_tasks.to_string(),
+                                app.description.clone().unwrap_or_default(),
+                            ]
+                        })
+                        .collect(),
+                );
+            }
+        }
+        AppSubcommand::Logs(args) => {
+            let mut cursor = None;
+            loop {
+                let batch = ops::app_logs_batch(
+                    &mut client,
+                    &runtime.environment,
+                    &args.app,
+                    cursor.clone(),
+                )
+                .await?;
+                for entry in batch.entries {
+                    println!("{}", entry.message);
+                }
+                if batch.eof || !args.follow {
+                    break;
+                }
+                cursor = batch.next_cursor;
+            }
+        }
+        AppSubcommand::History(args) => {
+            let history = ops::app_history(&mut client, &runtime.environment, &args.app).await?;
+            if args.json {
+                print_json(&history)?;
+            } else {
+                print_rows(
+                    &["Version", "Tag", "Deployed By", "Rollback"],
+                    history
+                        .iter()
+                        .map(|item| {
+                            vec![
+                                item.version.to_string(),
+                                item.tag.clone().unwrap_or_default(),
+                                item.deployed_by.clone().unwrap_or_default(),
+                                item.rollback_allowed.to_string(),
+                            ]
+                        })
+                        .collect(),
+                );
+            }
+        }
+        AppSubcommand::Stop(args) => {
+            ops::app_stop(&mut client, &runtime.environment, &args.app).await?;
+            println!("{} {}", "stopped".yellow().bold(), args.app);
+        }
+    }
+    Ok(())
+}
+
+async fn run_sandbox_command(global: &GlobalArgs, command: SandboxCommand) -> Result<()> {
+    let (mut client, runtime) =
+        context::connect(global.profile.as_deref(), global.environment.as_deref()).await?;
+    match command.command {
+        SandboxSubcommand::List(args) => {
+            let sandboxes =
+                ops::list_sandboxes(&mut client, &runtime.environment, args.include_finished)
+                    .await?;
+            if args.json {
+                print_json(&sandboxes)?;
+            } else {
+                print_rows(
+                    &["ID", "Name", "Task", "Image"],
+                    sandboxes
+                        .iter()
+                        .map(|sandbox| {
+                            vec![
+                                sandbox.id.clone(),
+                                sandbox.name.clone().unwrap_or_default(),
+                                sandbox.task_id.clone().unwrap_or_default(),
+                                sandbox.image_id.clone().unwrap_or_default(),
+                            ]
+                        })
+                        .collect(),
+                );
+            }
+        }
+        SandboxSubcommand::Create(args) => {
+            let sandbox_id = ops::create_sandbox(
+                &mut client,
+                &runtime.environment,
+                ops::SandboxCreateInput {
+                    app_name: args.app,
+                    image_id: args.image_id,
+                    name: args.name,
+                    encrypted_ports: args.encrypted_ports,
+                    unencrypted_ports: args.unencrypted_ports,
+                    h2_ports: args.h2_ports,
+                },
+            )
+            .await?;
+            println!("{} {}", "created".green().bold(), sandbox_id);
+        }
+        SandboxSubcommand::Terminate(args) => {
+            ops::terminate_sandbox(&mut client, &args.name).await?;
+            println!("{} {}", "terminated".yellow().bold(), args.name);
+        }
+        SandboxSubcommand::Tunnels(args) => {
+            let tunnels = ops::sandbox_tunnels(&mut client, &args.id, args.timeout_secs).await?;
+            print_rows(
+                &["Port", "Socket"],
+                tunnels
+                    .iter()
+                    .map(|tunnel| {
+                        let host = tunnel
+                            .unencrypted_host
+                            .clone()
+                            .unwrap_or_else(|| tunnel.host.clone());
+                        let port = tunnel.unencrypted_port.unwrap_or(tunnel.port);
+                        vec![tunnel.container_port.to_string(), format!("{host}:{port}")]
+                    })
+                    .collect(),
+            );
+        }
+        SandboxSubcommand::Shell(args) => {
+            let (command, cmd_provided) = parse_shell_command(args.cmd.as_deref())?;
+            run_shell(
+                &mut client,
+                ShellRequest {
+                    sandbox_id: args.id,
+                    command,
+                    cmd_provided,
+                    pty: args.pty,
+                    task_wait_timeout_secs: args.task_wait_timeout_secs,
+                },
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+async fn run_queue_command(global: &GlobalArgs, command: QueueCommand) -> Result<()> {
+    let (mut client, runtime) =
+        context::connect(global.profile.as_deref(), global.environment.as_deref()).await?;
+    match command.command {
+        QueueSubcommand::List(args) => {
+            let queues = ops::list_queues(&mut client, &runtime.environment).await?;
+            if args.json {
+                print_json(&queues)?;
+            } else {
+                print_rows(
+                    &["Name", "Partitions", "Total", "Created By"],
+                    queues
+                        .iter()
+                        .map(|queue| {
+                            vec![
+                                queue.name.clone().unwrap_or_else(|| queue.id.clone()),
+                                queue.num_partitions.to_string(),
+                                queue.total_size.to_string(),
+                                queue.created_by.clone().unwrap_or_default(),
+                            ]
+                        })
+                        .collect(),
+                );
+            }
+        }
+        QueueSubcommand::Create(args) => {
+            let queue_id = ops::create_queue(&mut client, &runtime.environment, &args.name).await?;
+            println!("{} {}", "created".green().bold(), queue_id);
+        }
+        QueueSubcommand::Delete(args) => {
+            ops::delete_queue(&mut client, &runtime.environment, &args.name).await?;
+            println!("{} {}", "deleted".yellow().bold(), args.name);
+        }
+        QueueSubcommand::Clear(args) => {
+            ops::clear_queue(
+                &mut client,
+                &runtime.environment,
+                &args.name,
+                args.partition.as_deref(),
+                args.all,
+            )
+            .await?;
+            println!("{} {}", "cleared".yellow().bold(), args.name);
+        }
+        QueueSubcommand::Peek(args) => {
+            let items = ops::queue_peek(
+                &mut client,
+                &runtime.environment,
+                &args.name,
+                args.n.unwrap_or(1),
+                args.partition.as_deref(),
+            )
+            .await?;
+            if args.json {
+                print_json(&items)?;
+            } else {
+                for item in items {
+                    println!("{}", serde_json::to_string_pretty(&item)?);
+                }
+            }
+        }
+        QueueSubcommand::Len(args) => {
+            let len = ops::queue_len(
+                &mut client,
+                &runtime.environment,
+                &args.name,
+                args.partition.as_deref(),
+                args.total,
+            )
+            .await?;
+            println!("{len}");
+        }
+        QueueSubcommand::Get(args) => {
+            let item = ops::queue_get(
+                &mut client,
+                &runtime.environment,
+                &args.name,
+                args.partition.as_deref(),
+                args.blocking,
+                args.timeout_secs,
+            )
+            .await?;
+            match item {
+                Some(item) if args.json => print_json(&item)?,
+                Some(item) => println!("{}", serde_json::to_string_pretty(&item)?),
+                None => println!("{}", "null".dimmed()),
+            }
+        }
+        QueueSubcommand::Put(args) => {
+            let value: Value = serde_json::from_str(&args.value)
+                .map_err(|err| anyhow!("queue payload must be valid JSON: {err}"))?;
+            ops::queue_put(
+                &mut client,
+                &runtime.environment,
+                &args.name,
+                &value,
+                args.partition.as_deref(),
+            )
+            .await?;
+            println!("{} {}", "enqueued".green().bold(), args.name);
+        }
+    }
+    Ok(())
+}
+
+async fn run_volume_command(global: &GlobalArgs, command: VolumeCommand) -> Result<()> {
+    let (mut client, runtime) =
+        context::connect(global.profile.as_deref(), global.environment.as_deref()).await?;
+    match command.command {
+        VolumeSubcommand::List(args) => {
+            let volumes = ops::list_volumes(&mut client, &runtime.environment).await?;
+            if args.json {
+                print_json(&volumes)?;
+            } else {
+                print_rows(
+                    &["Name", "ID", "Version"],
+                    volumes
+                        .iter()
+                        .map(|volume| {
+                            vec![
+                                volume.name.clone().unwrap_or_default(),
+                                volume.id.clone(),
+                                volume.version.clone().unwrap_or_default(),
+                            ]
+                        })
+                        .collect(),
+                );
+            }
+        }
+        VolumeSubcommand::Ls(args) => {
+            let entries = ops::volume_ls(
+                &mut client,
+                &runtime.environment,
+                &args.name,
+                args.path.as_deref().unwrap_or("/"),
+                args.recursive,
+            )
+            .await?;
+            if args.json {
+                print_json(
+                    &entries
+                        .iter()
+                        .map(|entry| {
+                            serde_json::json!({
+                                "path": entry.path,
+                                "file_type": format!("{:?}", entry.file_type),
+                                "mtime": entry.mtime,
+                                "size": entry.size,
+                            })
+                        })
+                        .collect::<Vec<_>>(),
+                )?;
+            } else {
+                print_rows(
+                    &["Path", "Type", "Size"],
+                    entries
+                        .iter()
+                        .map(|entry| {
+                            vec![
+                                entry.path.clone(),
+                                format!("{:?}", entry.file_type),
+                                entry.size.to_string(),
+                            ]
+                        })
+                        .collect(),
+                );
+            }
+        }
+        VolumeSubcommand::Get(args) => {
+            ops::volume_get(
+                &mut client,
+                &runtime.environment,
+                &args.name,
+                &args.remote_path,
+                &args.local_destination,
+                args.force,
+            )
+            .await?;
+            println!(
+                "{} {}",
+                "downloaded".green().bold(),
+                args.local_destination.display()
+            );
+        }
+        VolumeSubcommand::Put(args) => {
+            ops::volume_put(
+                &mut client,
+                &runtime.environment,
+                &args.name,
+                &args.local_path,
+                &args.remote_path,
+                args.force,
+            )
+            .await?;
+            println!(
+                "{} {}",
+                "uploaded".green().bold(),
+                args.local_path.display()
+            );
+        }
+        VolumeSubcommand::Rm(args) => {
+            ops::volume_rm(
+                &mut client,
+                &runtime.environment,
+                &args.name,
+                &args.remote_path,
+                args.recursive,
+            )
+            .await?;
+            println!("{} {}", "removed".yellow().bold(), args.remote_path);
+        }
+        VolumeSubcommand::Cp(args) => {
+            let (dst, src) = args.paths.split_last().ok_or_else(|| {
+                anyhow!("volume cp requires at least one source and one destination")
+            })?;
+            ops::volume_cp(
+                &mut client,
+                &runtime.environment,
+                &args.name,
+                src.to_vec(),
+                dst.clone(),
+                args.recursive,
+            )
+            .await?;
+            println!("{} {}", "copied".green().bold(), args.name);
+        }
+    }
+    Ok(())
+}
+
+async fn run_secret_command(global: &GlobalArgs, command: SecretCommand) -> Result<()> {
+    let (mut client, runtime) =
+        context::connect(global.profile.as_deref(), global.environment.as_deref()).await?;
+    match command.command {
+        SecretSubcommand::List(args) => {
+            let secrets = ops::list_secrets(&mut client, &runtime.environment).await?;
+            if args.json {
+                print_json(&secrets)?;
+            } else {
+                print_rows(
+                    &["Name", "ID", "Created By"],
+                    secrets
+                        .iter()
+                        .map(|secret| {
+                            vec![
+                                secret.name.clone().unwrap_or_default(),
+                                secret.id.clone(),
+                                secret.created_by.clone().unwrap_or_default(),
+                            ]
+                        })
+                        .collect(),
+                );
+            }
+        }
+        SecretSubcommand::Create(args) => {
+            let values = parse_key_values(&args.keyvalues)?;
+            let secret_id =
+                ops::create_secret(&mut client, &runtime.environment, &args.name, values).await?;
+            println!("{} {}", "created".green().bold(), secret_id);
+        }
+        SecretSubcommand::Delete(args) => {
+            ops::delete_secret(&mut client, &runtime.environment, &args.name).await?;
+            println!("{} {}", "deleted".yellow().bold(), args.name);
+        }
+    }
+    Ok(())
+}
+
+async fn run_environment_command(global: &GlobalArgs, command: EnvironmentCommand) -> Result<()> {
+    let (mut client, _runtime) =
+        context::connect(global.profile.as_deref(), global.environment.as_deref()).await?;
+    match command.command {
+        EnvironmentSubcommand::List(args) => {
+            let environments = ops::list_environments(&mut client).await?;
+            if args.json {
+                print_json(&environments)?;
+            } else {
+                print_rows(
+                    &["Name", "Default", "Managed", "Webhook"],
+                    environments
+                        .iter()
+                        .map(|env| {
+                            vec![
+                                env.name.clone(),
+                                env.is_default.to_string(),
+                                env.is_managed.to_string(),
+                                env.webhook_suffix.clone().unwrap_or_default(),
+                            ]
+                        })
+                        .collect(),
+                );
+            }
+        }
+        EnvironmentSubcommand::Create(args) => {
+            ops::create_environment(&mut client, &args.name).await?;
+            println!("{} {}", "created".green().bold(), args.name);
+        }
+        EnvironmentSubcommand::Update(args) => {
+            let env = ops::update_environment(
+                &mut client,
+                &args.current_name,
+                args.name.as_deref(),
+                args.webhook_suffix.as_deref(),
+            )
+            .await?;
+            println!("{} {}", "updated".green().bold(), env.name);
+        }
+        EnvironmentSubcommand::Delete(args) => {
+            ops::delete_environment(&mut client, &args.name).await?;
+            println!("{} {}", "deleted".yellow().bold(), args.name);
+        }
+    }
+    Ok(())
+}
+
+async fn run_profile_command(command: ProfileCommand) -> Result<()> {
+    match command.command {
+        ProfileSubcommand::Current => println!("{}", auth_config::profile_current()?),
+        ProfileSubcommand::Activate(args) => {
+            auth_config::profile_activate(&args.profile)?;
+            println!("{} {}", "active profile:".green().bold(), args.profile);
+        }
+        ProfileSubcommand::List(args) => {
+            let profiles = auth_config::profile_list().await?;
+            if args.json {
+                print_json(&profiles)?;
+            } else {
+                print_rows(
+                    &["Profile", "Workspace", "Active"],
+                    profiles
+                        .iter()
+                        .map(|profile| {
+                            vec![
+                                profile.name.clone(),
+                                profile.workspace.clone(),
+                                profile.active.to_string(),
+                            ]
+                        })
+                        .collect(),
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn run_config_command(global: &GlobalArgs, command: ConfigCommand) -> Result<()> {
+    match command.command {
+        ConfigSubcommand::Show(args) => {
+            let value = auth_config::config_show(global.profile.as_deref(), args.redact)?;
+            print_json(&value)?;
+        }
+        ConfigSubcommand::SetEnvironment(args) => {
+            auth_config::config_set_environment(&args.name)?;
+            println!("{} {}", "default environment:".green().bold(), args.name);
+        }
+    }
+    Ok(())
+}
+
+async fn run_token_command(command: TokenCommand) -> Result<()> {
+    match command.command {
+        TokenSubcommand::Info => {
+            let info = auth_config::token_info(None).await?;
+            print_json(&info)?;
+        }
+        TokenSubcommand::Set(args) => {
+            let token_id = args.token_id.unwrap_or(prompt("Token ID: ")?);
+            let token_secret = args.token_secret.unwrap_or(prompt("Token secret: ")?);
+            let result = auth_config::token_set(
+                &token_id,
+                &token_secret,
+                args.profile.as_deref(),
+                args.activate,
+                args.verify,
+            )
+            .await?;
+            print_json(&result)?;
+        }
+        TokenSubcommand::New(args) => {
+            let (flow, result) = auth_config::token_new(
+                args.profile.as_deref(),
+                args.activate,
+                args.verify,
+                args.source.as_deref(),
+            )
+            .await?;
+            println!("{} {}", "Open:".cyan().bold(), flow.web_url);
+            if !flow.code.is_empty() {
+                println!("{} {}", "Code:".cyan().bold(), flow.code);
+            }
+            print_json(&result)?;
+        }
+    }
+    Ok(())
+}
+
+fn configure_color(mode: ColorMode) {
+    let enable = match mode {
+        ColorMode::Always => true,
+        ColorMode::Never => false,
+        ColorMode::Auto => io::stdout().is_terminal(),
+    };
+    colored::control::set_override(enable);
+}
+
+fn print_rows(headers: &[&str], rows: Vec<Vec<String>>) {
+    let mut widths = headers
+        .iter()
+        .map(|header| header.len())
+        .collect::<Vec<_>>();
+    for row in &rows {
+        for (index, cell) in row.iter().enumerate() {
+            if let Some(width) = widths.get_mut(index) {
+                *width = (*width).max(cell.len());
+            }
+        }
+    }
+
+    let header_line = headers
+        .iter()
+        .enumerate()
+        .map(|(index, header)| format!("{:<width$}", header.cyan().bold(), width = widths[index]))
+        .collect::<Vec<_>>()
+        .join("  ");
+    println!("{header_line}");
+    for row in rows {
+        let line = row
+            .iter()
+            .enumerate()
+            .map(|(index, cell)| format!("{:<width$}", cell, width = widths[index]))
+            .collect::<Vec<_>>()
+            .join("  ");
+        println!("{line}");
+    }
+}
+
+fn style_state(state: &str) -> colored::ColoredString {
+    match state {
+        "Deployed" | "deployed" => state.green(),
+        "Stopped" | "stopped" => state.yellow(),
+        "Detached" | "detached" => state.cyan(),
+        "Disabled" | "disabled" => state.red(),
+        _ => state.normal(),
+    }
+}
+
+fn print_json(value: &impl serde::Serialize) -> Result<()> {
+    println!("{}", serde_json::to_string_pretty(value)?);
+    Ok(())
+}
+
+fn prompt(label: &str) -> Result<String> {
+    print!("{label}");
+    io::stdout().flush()?;
+    let mut line = String::new();
+    io::stdin().read_line(&mut line)?;
+    let value = line.trim().to_string();
+    if value.is_empty() {
+        return Err(anyhow!("input cannot be empty"));
+    }
+    Ok(value)
+}
+
+fn parse_key_values(items: &[String]) -> Result<HashMap<String, String>> {
+    let mut values = HashMap::new();
+    for item in items {
+        let Some((key, value)) = item.split_once('=') else {
+            return Err(anyhow!("expected KEY=VALUE, got '{}'", item));
+        };
+        if key.trim().is_empty() {
+            return Err(anyhow!("secret keys cannot be empty"));
+        }
+        values.insert(key.to_string(), value.to_string());
+    }
+    Ok(values)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Cli, Command, QueueSubcommand, SandboxSubcommand};
+    use clap::Parser;
+
+    #[test]
+    fn parses_sandbox_create() {
+        let cli = Cli::parse_from([
+            "modalrs",
+            "--environment",
+            "dev",
+            "sandbox",
+            "create",
+            "--app",
+            "demo",
+            "--image-id",
+            "im-123",
+        ]);
+        let Command::Sandbox(command) = cli.command else {
+            panic!("expected sandbox command");
+        };
+        assert!(matches!(command.command, SandboxSubcommand::Create(_)));
+    }
+
+    #[test]
+    fn parses_queue_put() {
+        let cli = Cli::parse_from(["modalrs", "queue", "put", "jobs", r#"{"ok":true}"#]);
+        let Command::Queue(command) = cli.command else {
+            panic!("expected queue command");
+        };
+        assert!(matches!(command.command, QueueSubcommand::Put(_)));
+    }
+}

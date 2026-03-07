@@ -1,0 +1,4 @@
+interface:
+  display_name: "Modalrs Colored Output"
+  short_description: "Colored output rules for modalrs"
+  default_prompt: "Use $modalrs-colored-output to implement or refine modalrs CLI styling."

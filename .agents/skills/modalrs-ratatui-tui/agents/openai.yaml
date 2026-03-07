@@ -1,0 +1,4 @@
+interface:
+  display_name: "Modalrs Ratatui TUI"
+  short_description: "Ratatui patterns for modalrs TUI"
+  default_prompt: "Use $modalrs-ratatui-tui to build or test the modalrs TUI."

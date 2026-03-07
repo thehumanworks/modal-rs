@@ -1,0 +1,4 @@
+interface:
+  display_name: "Modalrs Crossterm Events"
+  short_description: "Crossterm event loop guidance"
+  default_prompt: "Use $modalrs-crossterm-events to implement modalrs terminal lifecycle and input handling."

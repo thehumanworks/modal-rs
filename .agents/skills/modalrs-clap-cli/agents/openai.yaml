@@ -1,0 +1,4 @@
+interface:
+  display_name: "Modalrs Clap CLI"
+  short_description: "Clap patterns for modalrs CLI"
+  default_prompt: "Use $modalrs-clap-cli to implement or refactor modalrs clap command parsing."
