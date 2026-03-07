@@ -1,0 +1,10 @@
+{
+  "private": true,
+  "scripts": {
+    "docs:dev": "docmd dev -z",
+    "docs:build": "docmd build"
+  },
+  "devDependencies": {
+    "@docmd/core": "^0.5.0"
+  }
+}
