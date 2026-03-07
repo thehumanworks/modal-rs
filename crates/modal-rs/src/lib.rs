@@ -160,10 +160,10 @@ pub use secret::{
 };
 pub use tunnel::{TunnelEndpoint, TunnelProtocol, TunnelService, TunnelStartOptions};
 pub use volume::{
-    Volume, VolumeCopyOptions, VolumeCreateOptions, VolumeDeleteOptions, VolumeDownloadOptions,
-    VolumeDownloadStream, VolumeFileEntry, VolumeFileType, VolumeFromNameOptions,
-    VolumeListFilesOptions, VolumeListOptions, VolumeRemoveOptions, VolumeService,
-    VolumeUploadFile, VolumeUploadOptions,
+    Volume, VolumeCommitResult, VolumeCopyOptions, VolumeCreateOptions, VolumeDeleteOptions,
+    VolumeDownloadOptions, VolumeDownloadStream, VolumeFileEntry, VolumeFileType,
+    VolumeFromNameOptions, VolumeListFilesOptions, VolumeListOptions, VolumeRemoveOptions,
+    VolumeService, VolumeUploadFile, VolumeUploadOptions,
 };
 pub use workspace::{
     WorkspaceBillingReportEntry, WorkspaceBillingReportOptions, WorkspaceLookupInfo,

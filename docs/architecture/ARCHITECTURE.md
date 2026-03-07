@@ -27,7 +27,7 @@ modal-rs/
 │   │   ├── network_file_system.rs # shared-volume APIs under product-facing naming
 │   │   ├── sandbox.rs             # sandbox lifecycle + exec + tunnels
 │   │   ├── tunnel.rs              # explicit tunnel start/stop APIs
-│   │   ├── volume.rs              # volume upload/download/listing helpers
+│   │   ├── volume.rs              # volume lifecycle, upload/download, and listing helpers
 │   │   ├── dict.rs                # dict APIs + serialization interop
 │   │   ├── secret.rs              # secret lifecycle
 │   │   ├── environment.rs         # environment APIs
