@@ -1,7 +1,7 @@
-# modal-rs Public Surface Snapshot (0.1.0)
+# modal-rs Public Surface Snapshot (0.1.1)
 
 This snapshot reflects the exported SDK surface from `crates/modal-rs/src/lib.rs` at the time of
-the `0.1.0` publish.
+the `0.1.1` publish.
 
 ## Service domains
 

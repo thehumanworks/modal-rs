@@ -4,7 +4,7 @@ This directory tracks expected `modal-rs` SDK behavior and parity targets.
 
 ## Published baseline
 
-- `modal-rs` is published on crates.io as `0.1.0`.
+- `modal-rs` is published on crates.io as `0.1.1`.
 - Current public API surface snapshot: `modal-rs-surface.md`.
 
 ## Focus areas

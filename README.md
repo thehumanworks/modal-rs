@@ -26,3 +26,15 @@ cargo clippy -p modal-rs -- -D warnings
 cargo test -p modal-rs
 cargo build -p modal-rs --release
 ```
+
+## Release automation
+
+`modal-rs` publishes to crates.io from GitHub Actions when a push to `main` changes the version in
+`crates/modal-rs/Cargo.toml`.
+
+- Workflow: `.github/workflows/publish-modal-rs.yml`
+- Helper: `scripts/modal-rs-version.sh`
+- Required repository secret: `CARGO_REGISTRY_TOKEN`
+
+If the version is unchanged, or that version is already on crates.io, the workflow exits without
+publishing.

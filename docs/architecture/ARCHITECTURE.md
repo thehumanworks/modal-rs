@@ -11,6 +11,8 @@ This architecture map is scoped to the published SDK crate and intentionally exc
 
 ```text
 modal-rs/
+├── .github/workflows/
+│   └── publish-modal-rs.yml   # crates.io publish automation on version bumps to main
 ├── crates/modal-rs/
 │   ├── src/
 │   │   ├── client.rs              # connection, auth/config, service namespaces
