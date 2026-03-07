@@ -16,7 +16,7 @@ After this work is complete, `crates/modal-rs` will cover the missing Modal SDK 
 - [ ] Complete `docs/exec-plans/todo/queues-and-proxies.md`.
 - [x] (2026-03-07 16:23Z) Completed `docs/exec-plans/completed/classes-and-function-control-plane.md`.
 - [x] (2026-03-07 17:44Z) Completed `docs/exec-plans/completed/images-mounts-and-shared-storage.md`.
-- [ ] Complete `docs/exec-plans/todo/sandbox-snapshots-and-connectivity.md`.
+- [x] (2026-03-07 17:57Z) Completed `docs/exec-plans/completed/sandbox-snapshots-and-connectivity.md`.
 - [ ] Complete `docs/exec-plans/todo/volume-lifecycle-extras.md`.
 - [x] (2026-03-07 14:06Z) Completed `docs/exec-plans/completed/auth-domains-workspace-and-tunnels.md`.
 - [ ] Complete `docs/exec-plans/todo/python-app-authoring-surface.md`.
@@ -45,7 +45,7 @@ After this work is complete, `crates/modal-rs` will cover the missing Modal SDK 
 
 ## Outcomes & Retrospective
 
-Initial state: the parity audit is complete and this tracker names the implementation streams. Current state: app/environment lifecycle, auth/domain/workspace/tunnels, classes/function control, and images/mounts/shared storage are complete with green crate quality gates; the remaining work is queues/proxies, sandbox snapshots/connectivity, volume extras, and Python app authoring. Completion means each child plan is either executed to green quality gates or explicitly closed with a documented product-scope decision.
+Initial state: the parity audit is complete and this tracker names the implementation streams. Current state: app/environment lifecycle, auth/domain/workspace/tunnels, classes/function control, images/mounts/shared storage, and sandbox snapshots/connectivity are complete with green crate quality gates; the remaining work is queues/proxies, volume extras, and Python app authoring. Completion means each child plan is either executed to green quality gates or explicitly closed with a documented product-scope decision.
 
 ## Context and Orientation
 

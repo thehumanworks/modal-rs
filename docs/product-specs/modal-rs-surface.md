@@ -13,7 +13,7 @@ the `0.1.1` publish.
 - Images: `Image`, `ImageService`, Dockerfile command options, authenticated registry constructors
 - Mounts: `Mount`, `MountService`, `MountUploadFile`
 - Network file systems: `NetworkFileSystem`, `NetworkFileSystemService`, file/listing helpers
-- Sandboxes: `Sandbox`, `SandboxService`, exec/log/tunnel APIs
+- Sandboxes: `Sandbox`, `SandboxSnapshot`, `SandboxService`, exec/log/tunnel APIs, connect-token helpers, tag/resource-usage helpers, snapshot/restore helpers, directory/image snapshot helpers
 - Tunnels: `TunnelService`, `TunnelStartOptions`, `TunnelEndpoint`
 - Volumes: `Volume`, `VolumeService`, upload/download/copy/list APIs
 - Secrets: `Secret`, `SecretService`
@@ -49,6 +49,8 @@ the `0.1.1` publish.
 - `SharedVolume*` remains the protobuf name, but the public Rust object is `NetworkFileSystem` to match current Modal product naming.
 - Dict key encoding uses Pickle protocol 4 for Python compatibility.
 - Sandbox exec streams through Task Command Router (`TaskExecStart`/`TaskExecStdioRead`/`TaskExecWait`).
+- Sandbox lifecycle now includes typed connect-token creation, tag get/set, resource-usage lookup, checkpoint snapshot create/get/poll/wait/restore, filesystem image snapshots, and task-router-backed directory mount/snapshot helpers.
+- `SandboxInfo` now preserves control-plane tags, regions, and requested resource metadata instead of dropping them during list mapping.
 - Explicit `TunnelStart`/`TunnelStop` live under a dedicated `TunnelService` because the proto RPCs are global and do not accept a sandbox ID; sandbox-scoped tunnel listing and SSH helpers remain in `SandboxService`.
 - Workspace utilities now include workspace name lookup plus collected billing-report streaming.
 

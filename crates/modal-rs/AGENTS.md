@@ -74,6 +74,9 @@ crates/modal-rs/
   - `src/function.rs` owns user-facing function stats, scheduling updates, and call-graph helpers; raw `Map*` orchestration RPCs are intentionally not wrapped yet.
 - Explicit tunnel lifecycle:
   - `TunnelStart` / `TunnelStop` are wrapped in `src/tunnel.rs`, not `src/sandbox.rs`, because the proto RPCs are global and do not take a sandbox identifier.
+- Advanced sandbox lifecycle:
+  - `src/sandbox.rs` owns typed connect-token creation, tag/resource-usage helpers, checkpoint snapshot get/poll/wait/restore flows, and task-router-backed directory mount/snapshot helpers.
+  - `SandboxRestoreRequest` name handling is tri-state; preserve the difference between unspecified, explicit no-name, and explicit string overrides.
 - Image and shared storage:
   - `src/image.rs` includes explicit private-registry constructors for static credentials, AWS ECR, and GCP Artifact Registry.
   - `src/cloud_bucket_mount.rs` is a typed config wrapper, not a service namespace.

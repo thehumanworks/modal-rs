@@ -5,10 +5,13 @@
 use crate::api::pty_info::PtyType;
 use crate::api::sandbox::OpenPortsOneof;
 use crate::api::{
-    FileDescriptor, GenericResult, PortSpec, PortSpecs, PtyInfo, Sandbox as SandboxProto,
-    SandboxCreateRequest, SandboxGetFromNameRequest, SandboxGetLogsRequest,
-    SandboxGetTaskIdRequest, SandboxGetTunnelsRequest, SandboxListRequest,
-    SandboxTag as SandboxTagProto, SandboxTerminateRequest, SandboxWaitRequest,
+    FileDescriptor, GenericResult, PortSpec, PortSpecs, PtyInfo, ResourceInfo,
+    Sandbox as SandboxProto, SandboxCreateConnectTokenRequest, SandboxCreateRequest,
+    SandboxGetFromNameRequest, SandboxGetLogsRequest, SandboxGetResourceUsageRequest,
+    SandboxGetTaskIdRequest, SandboxGetTunnelsRequest, SandboxListRequest, SandboxRestoreRequest,
+    SandboxSnapshotFsRequest, SandboxSnapshotGetRequest, SandboxSnapshotRequest,
+    SandboxSnapshotWaitRequest, SandboxTag as SandboxTagProto, SandboxTagsGetRequest,
+    SandboxTagsSetRequest, SandboxTerminateRequest, SandboxWaitRequest,
     TaskGetCommandRouterAccessRequest, TaskLogsBatch, TunnelType,
 };
 use crate::app::App;
@@ -21,7 +24,8 @@ use crate::task_command_router::task_command_router_client::TaskCommandRouterCli
 use crate::task_command_router::{
     TaskExecPollRequest, TaskExecPollResponse, TaskExecStartRequest, TaskExecStderrConfig,
     TaskExecStdinWriteRequest, TaskExecStdioFileDescriptor, TaskExecStdioReadRequest,
-    TaskExecStdoutConfig, TaskExecWaitRequest,
+    TaskExecStdoutConfig, TaskExecWaitRequest, TaskMountDirectoryRequest,
+    TaskSnapshotDirectoryRequest,
 };
 use crate::volume::Volume;
 use reqwest::Url;
@@ -235,6 +239,122 @@ impl SandboxTunnel {
             (Some(host), Some(port)) => (host.clone(), port),
             _ => (self.host.clone(), self.port),
         }
+    }
+}
+
+/// Options for creating sandbox connect credentials.
+#[derive(Debug, Clone, Default)]
+pub struct SandboxConnectTokenOptions {
+    /// Optional metadata that Modal will forward in proxy headers when connecting to the sandbox.
+    pub user_metadata: Option<String>,
+}
+
+impl SandboxConnectTokenOptions {
+    /// Attach user metadata to the created connect token.
+    pub fn with_user_metadata(mut self, user_metadata: impl Into<String>) -> Self {
+        self.user_metadata = Some(user_metadata.into());
+        self
+    }
+}
+
+/// URL and bearer token for connecting to a sandbox over HTTP.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandboxConnectCredentials {
+    pub url: String,
+    pub token: String,
+}
+
+/// Aggregated resource usage counters for a sandbox.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandboxResourceUsage {
+    pub cpu_core_nanosecs: u64,
+    pub mem_gib_nanosecs: u64,
+    pub gpu_nanosecs: u64,
+    pub gpu_type: Option<String>,
+}
+
+/// Provisioned sandbox resource quantity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandboxResourceValue {
+    pub value: u32,
+    pub is_default: bool,
+}
+
+/// Provisioned resources attached to a sandbox listing entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandboxResourceInfo {
+    pub memory_mb: Option<SandboxResourceValue>,
+    pub milli_cpu: Option<SandboxResourceValue>,
+    pub gpu_type: Option<String>,
+    pub memory_mb_max: Option<u32>,
+    pub ephemeral_disk_mb: Option<u32>,
+    pub milli_cpu_max: Option<u32>,
+}
+
+/// Naming behavior when restoring a sandbox snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum SandboxRestoreNameOverride {
+    /// Preserve server-side default restore behavior.
+    #[default]
+    Unspecified,
+    /// Restore without a sandbox name.
+    None,
+    /// Restore with an explicit sandbox name.
+    Name(String),
+}
+
+/// Options for restoring a sandbox snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SandboxRestoreOptions {
+    pub name_override: SandboxRestoreNameOverride,
+}
+
+impl SandboxRestoreOptions {
+    /// Restore with an explicit sandbox name.
+    pub fn with_name(mut self, name: impl Into<String>) -> Self {
+        self.name_override = SandboxRestoreNameOverride::Name(name.into());
+        self
+    }
+
+    /// Restore without a sandbox name.
+    pub fn without_name(mut self) -> Self {
+        self.name_override = SandboxRestoreNameOverride::None;
+        self
+    }
+}
+
+/// Snapshot wait status derived from `GenericResult`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SandboxSnapshotStatus {
+    Unspecified,
+    Success,
+    Failure,
+    Terminated,
+    Timeout,
+    InitFailure,
+    InternalFailure,
+    IdleTimeout,
+}
+
+impl SandboxSnapshotStatus {
+    /// Returns true if the snapshot completed successfully.
+    pub fn is_success(self) -> bool {
+        matches!(self, SandboxSnapshotStatus::Success)
+    }
+}
+
+/// Result of waiting for or polling a sandbox snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandboxSnapshotWaitResult {
+    pub status: SandboxSnapshotStatus,
+    pub exception: Option<String>,
+    pub exit_code: Option<i32>,
+}
+
+impl SandboxSnapshotWaitResult {
+    /// Returns true if the snapshot completed successfully.
+    pub fn is_success(&self) -> bool {
+        self.status.is_success()
     }
 }
 
@@ -1077,13 +1197,21 @@ impl<'a> SandboxLogsFollower<'a> {
 }
 
 /// Sandbox tag for filtering list requests.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxTag {
     pub name: String,
     pub value: String,
 }
 
 impl SandboxTag {
+    /// Create a sandbox tag pair.
+    pub fn new(name: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            value: value.into(),
+        }
+    }
+
     fn to_proto(&self) -> SandboxTagProto {
         SandboxTagProto {
             tag_name: self.name.clone(),
@@ -1110,6 +1238,9 @@ pub struct SandboxInfo {
     pub created_at: f64,
     pub task_info: Option<SandboxTaskInfo>,
     pub app_id: Option<String>,
+    pub tags: Vec<SandboxTag>,
+    pub resource_info: Option<SandboxResourceInfo>,
+    pub regions: Vec<String>,
     pub image_id: Option<String>,
     pub timeout_secs: Option<u32>,
     pub idle_timeout_secs: Option<u32>,
@@ -1129,6 +1260,12 @@ pub struct SandboxWaitResult {
     pub exit_code: i32,
     pub status: String,
     pub exception: Option<String>,
+}
+
+/// Represents a saved sandbox snapshot that can be waited on or restored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandboxSnapshot {
+    id: String,
 }
 
 /// Represents a running Modal sandbox.
@@ -1189,6 +1326,59 @@ impl Sandbox {
     /// Terminate this sandbox.
     pub async fn terminate(&self, client: &mut ModalClient) -> Result<()> {
         terminate_sandbox_inner(client, self).await
+    }
+
+    /// Create connect credentials for routing HTTP requests into this sandbox.
+    pub async fn create_connect_token(
+        &self,
+        client: &mut ModalClient,
+        options: SandboxConnectTokenOptions,
+    ) -> Result<SandboxConnectCredentials> {
+        sandbox_create_connect_token_inner(client, self, options).await
+    }
+
+    /// Fetch aggregated resource-usage counters for this sandbox.
+    pub async fn resource_usage(&self, client: &mut ModalClient) -> Result<SandboxResourceUsage> {
+        sandbox_resource_usage_inner(client, self).await
+    }
+
+    /// Fetch current tags for this sandbox.
+    pub async fn get_tags(&self, client: &mut ModalClient) -> Result<Vec<SandboxTag>> {
+        sandbox_tags_get_inner(client, self).await
+    }
+
+    /// Replace the current tags for this sandbox.
+    pub async fn set_tags(&self, client: &mut ModalClient, tags: Vec<SandboxTag>) -> Result<()> {
+        sandbox_tags_set_inner(client, self, tags).await
+    }
+
+    /// Create a checkpoint-style snapshot of this sandbox.
+    pub async fn snapshot(&self, client: &mut ModalClient) -> Result<SandboxSnapshot> {
+        sandbox_snapshot_inner(client, self).await
+    }
+
+    /// Take a filesystem snapshot of this sandbox and return the resulting image.
+    pub async fn snapshot_filesystem(
+        &self,
+        client: &mut ModalClient,
+        timeout_secs: f32,
+    ) -> Result<Image> {
+        sandbox_snapshot_filesystem_inner(client, self, timeout_secs).await
+    }
+
+    /// Mount an image at a directory inside the running sandbox. Pass `None` to mount an empty directory.
+    pub async fn mount_directory(
+        &self,
+        client: &mut ModalClient,
+        path: &str,
+        image: Option<&Image>,
+    ) -> Result<()> {
+        sandbox_mount_directory_inner(client, self, path, image).await
+    }
+
+    /// Snapshot a directory inside the running sandbox into a new image.
+    pub async fn snapshot_directory(&self, client: &mut ModalClient, path: &str) -> Result<Image> {
+        sandbox_snapshot_directory_inner(client, self, path).await
     }
 
     /// Execute a command inside this sandbox and stream stdout/stderr.
@@ -1259,7 +1449,56 @@ impl Sandbox {
         sandbox_wait_inner(client, self, timeout_secs).await
     }
 
+    /// Poll the sandbox without waiting. Returns `None` while it is still running.
+    pub async fn poll(&self, client: &mut ModalClient) -> Result<Option<SandboxWaitResult>> {
+        sandbox_poll_inner(client, self).await
+    }
+
     /// Get the sandbox ID.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+}
+
+impl SandboxSnapshot {
+    pub(crate) fn new(id: impl Into<String>) -> Self {
+        Self { id: id.into() }
+    }
+
+    /// Resolve an existing sandbox snapshot by ID.
+    pub async fn from_id(client: &mut ModalClient, snapshot_id: &str) -> Result<Self> {
+        sandbox_snapshot_from_id_inner(client, snapshot_id).await
+    }
+
+    /// Wait for the snapshot to finish processing.
+    pub async fn wait(
+        &self,
+        client: &mut ModalClient,
+        timeout_secs: Option<f32>,
+    ) -> Result<SandboxSnapshotWaitResult> {
+        sandbox_snapshot_wait_inner(client, self, timeout_secs.unwrap_or_default(), false)
+            .await?
+            .ok_or_else(|| Error::SandboxTimeout("sandbox snapshot wait timed out".to_string()))
+    }
+
+    /// Poll the snapshot without waiting. Returns `None` while it is still processing.
+    pub async fn poll(
+        &self,
+        client: &mut ModalClient,
+    ) -> Result<Option<SandboxSnapshotWaitResult>> {
+        sandbox_snapshot_wait_inner(client, self, 0.0, true).await
+    }
+
+    /// Restore a sandbox from this snapshot.
+    pub async fn restore(
+        &self,
+        client: &mut ModalClient,
+        options: SandboxRestoreOptions,
+    ) -> Result<Sandbox> {
+        sandbox_restore_inner(client, self, options).await
+    }
+
+    /// Get the snapshot ID.
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -1288,6 +1527,90 @@ impl<'a> SandboxService<'a> {
     /// Terminate a running sandbox.
     pub async fn terminate(&mut self, sandbox: &Sandbox) -> Result<()> {
         terminate_sandbox_inner(self.client, sandbox).await
+    }
+
+    /// Create connect credentials for routing HTTP requests into a sandbox.
+    pub async fn create_connect_token(
+        &mut self,
+        sandbox: &Sandbox,
+        options: SandboxConnectTokenOptions,
+    ) -> Result<SandboxConnectCredentials> {
+        sandbox_create_connect_token_inner(self.client, sandbox, options).await
+    }
+
+    /// Fetch aggregated resource-usage counters for a sandbox.
+    pub async fn resource_usage(&mut self, sandbox: &Sandbox) -> Result<SandboxResourceUsage> {
+        sandbox_resource_usage_inner(self.client, sandbox).await
+    }
+
+    /// Fetch current tags for a sandbox.
+    pub async fn get_tags(&mut self, sandbox: &Sandbox) -> Result<Vec<SandboxTag>> {
+        sandbox_tags_get_inner(self.client, sandbox).await
+    }
+
+    /// Replace the current tags for a sandbox.
+    pub async fn set_tags(&mut self, sandbox: &Sandbox, tags: Vec<SandboxTag>) -> Result<()> {
+        sandbox_tags_set_inner(self.client, sandbox, tags).await
+    }
+
+    /// Create a checkpoint-style snapshot of a sandbox.
+    pub async fn snapshot(&mut self, sandbox: &Sandbox) -> Result<SandboxSnapshot> {
+        sandbox_snapshot_inner(self.client, sandbox).await
+    }
+
+    /// Resolve an existing sandbox snapshot by ID.
+    pub async fn snapshot_from_id(&mut self, snapshot_id: &str) -> Result<SandboxSnapshot> {
+        sandbox_snapshot_from_id_inner(self.client, snapshot_id).await
+    }
+
+    /// Wait for a sandbox snapshot to finish processing.
+    pub async fn wait_snapshot(
+        &mut self,
+        snapshot: &SandboxSnapshot,
+        timeout_secs: Option<f32>,
+    ) -> Result<SandboxSnapshotWaitResult> {
+        snapshot.wait(self.client, timeout_secs).await
+    }
+
+    /// Poll a sandbox snapshot without waiting.
+    pub async fn poll_snapshot(
+        &mut self,
+        snapshot: &SandboxSnapshot,
+    ) -> Result<Option<SandboxSnapshotWaitResult>> {
+        snapshot.poll(self.client).await
+    }
+
+    /// Restore a sandbox from a snapshot.
+    pub async fn restore_snapshot(
+        &mut self,
+        snapshot: &SandboxSnapshot,
+        options: SandboxRestoreOptions,
+    ) -> Result<Sandbox> {
+        sandbox_restore_inner(self.client, snapshot, options).await
+    }
+
+    /// Take a filesystem snapshot of a sandbox and return the resulting image.
+    pub async fn snapshot_filesystem(
+        &mut self,
+        sandbox: &Sandbox,
+        timeout_secs: f32,
+    ) -> Result<Image> {
+        sandbox_snapshot_filesystem_inner(self.client, sandbox, timeout_secs).await
+    }
+
+    /// Mount an image at a directory inside the running sandbox. Pass `None` to mount an empty directory.
+    pub async fn mount_directory(
+        &mut self,
+        sandbox: &Sandbox,
+        path: &str,
+        image: Option<&Image>,
+    ) -> Result<()> {
+        sandbox_mount_directory_inner(self.client, sandbox, path, image).await
+    }
+
+    /// Snapshot a directory inside the running sandbox into a new image.
+    pub async fn snapshot_directory(&mut self, sandbox: &Sandbox, path: &str) -> Result<Image> {
+        sandbox_snapshot_directory_inner(self.client, sandbox, path).await
     }
 
     /// Get a running sandbox by ID.
@@ -1371,6 +1694,11 @@ impl<'a> SandboxService<'a> {
         timeout_secs: Option<f32>,
     ) -> Result<SandboxWaitResult> {
         sandbox_wait_inner(self.client, sandbox, timeout_secs).await
+    }
+
+    /// Poll a sandbox without waiting. Returns `None` while it is still running.
+    pub async fn poll(&mut self, sandbox: &Sandbox) -> Result<Option<SandboxWaitResult>> {
+        sandbox_poll_inner(self.client, sandbox).await
     }
 
     /// Stream sandbox logs.
@@ -1511,6 +1839,233 @@ async fn sandbox_from_id_inner(client: &mut ModalClient, sandbox_id: &str) -> Re
         .await?;
 
     Ok(Sandbox::new(sandbox_id))
+}
+
+async fn sandbox_create_connect_token_inner(
+    client: &mut ModalClient,
+    sandbox: &Sandbox,
+    options: SandboxConnectTokenOptions,
+) -> Result<SandboxConnectCredentials> {
+    let response = client
+        .inner_mut()
+        .sandbox_create_connect_token(SandboxCreateConnectTokenRequest {
+            sandbox_id: sandbox.id().to_string(),
+            user_metadata: options.user_metadata.unwrap_or_default(),
+        })
+        .await?
+        .into_inner();
+
+    Ok(SandboxConnectCredentials {
+        url: response.url,
+        token: response.token,
+    })
+}
+
+async fn sandbox_resource_usage_inner(
+    client: &mut ModalClient,
+    sandbox: &Sandbox,
+) -> Result<SandboxResourceUsage> {
+    let response = client
+        .inner_mut()
+        .sandbox_get_resource_usage(SandboxGetResourceUsageRequest {
+            sandbox_id: sandbox.id().to_string(),
+        })
+        .await?
+        .into_inner();
+
+    Ok(SandboxResourceUsage {
+        cpu_core_nanosecs: response.cpu_core_nanosecs,
+        mem_gib_nanosecs: response.mem_gib_nanosecs,
+        gpu_nanosecs: response.gpu_nanosecs,
+        gpu_type: response.gpu_type.filter(|value| !value.is_empty()),
+    })
+}
+
+async fn sandbox_tags_get_inner(
+    client: &mut ModalClient,
+    sandbox: &Sandbox,
+) -> Result<Vec<SandboxTag>> {
+    let response = client
+        .inner_mut()
+        .sandbox_tags_get(SandboxTagsGetRequest {
+            sandbox_id: sandbox.id().to_string(),
+        })
+        .await?
+        .into_inner();
+
+    Ok(response
+        .tags
+        .into_iter()
+        .map(sandbox_tag_from_proto)
+        .collect())
+}
+
+async fn sandbox_tags_set_inner(
+    client: &mut ModalClient,
+    sandbox: &Sandbox,
+    tags: Vec<SandboxTag>,
+) -> Result<()> {
+    let request = sandbox_tags_set_request(client.environment(), sandbox, &tags);
+    client.inner_mut().sandbox_tags_set(request).await?;
+    Ok(())
+}
+
+async fn sandbox_snapshot_inner(
+    client: &mut ModalClient,
+    sandbox: &Sandbox,
+) -> Result<SandboxSnapshot> {
+    let response = client
+        .inner_mut()
+        .sandbox_snapshot(SandboxSnapshotRequest {
+            sandbox_id: sandbox.id().to_string(),
+        })
+        .await?
+        .into_inner();
+
+    if response.snapshot_id.is_empty() {
+        return Err(Error::Remote(
+            "sandbox snapshot response missing snapshot id".to_string(),
+        ));
+    }
+
+    Ok(SandboxSnapshot::new(response.snapshot_id))
+}
+
+async fn sandbox_snapshot_from_id_inner(
+    client: &mut ModalClient,
+    snapshot_id: &str,
+) -> Result<SandboxSnapshot> {
+    let response = client
+        .inner_mut()
+        .sandbox_snapshot_get(SandboxSnapshotGetRequest {
+            snapshot_id: snapshot_id.to_string(),
+        })
+        .await?
+        .into_inner();
+
+    if response.snapshot_id.is_empty() {
+        return Err(Error::Remote(
+            "sandbox snapshot lookup response missing snapshot id".to_string(),
+        ));
+    }
+
+    Ok(SandboxSnapshot::new(response.snapshot_id))
+}
+
+async fn sandbox_snapshot_wait_inner(
+    client: &mut ModalClient,
+    snapshot: &SandboxSnapshot,
+    timeout_secs: f32,
+    allow_pending: bool,
+) -> Result<Option<SandboxSnapshotWaitResult>> {
+    let response = client
+        .inner_mut()
+        .sandbox_snapshot_wait(SandboxSnapshotWaitRequest {
+            snapshot_id: snapshot.id().to_string(),
+            timeout: timeout_secs,
+        })
+        .await?
+        .into_inner();
+
+    let result = response
+        .result
+        .ok_or_else(|| Error::Remote("sandbox snapshot wait result missing".to_string()))?;
+    map_snapshot_wait_result(result, allow_pending)
+}
+
+async fn sandbox_restore_inner(
+    client: &mut ModalClient,
+    snapshot: &SandboxSnapshot,
+    options: SandboxRestoreOptions,
+) -> Result<Sandbox> {
+    let response = client
+        .inner_mut()
+        .sandbox_restore(sandbox_restore_request(snapshot, options))
+        .await?
+        .into_inner();
+
+    if response.sandbox_id.is_empty() {
+        return Err(Error::Remote(
+            "sandbox restore response missing sandbox id".to_string(),
+        ));
+    }
+
+    Ok(Sandbox::new(response.sandbox_id))
+}
+
+async fn sandbox_snapshot_filesystem_inner(
+    client: &mut ModalClient,
+    sandbox: &Sandbox,
+    timeout_secs: f32,
+) -> Result<Image> {
+    let response = client
+        .inner_mut()
+        .sandbox_snapshot_fs(SandboxSnapshotFsRequest {
+            sandbox_id: sandbox.id().to_string(),
+            timeout: timeout_secs,
+        })
+        .await?
+        .into_inner();
+
+    let result = response
+        .result
+        .ok_or_else(|| Error::Remote("sandbox filesystem snapshot result missing".to_string()))?;
+    ensure_generic_success(&result, "sandbox filesystem snapshot failed")?;
+
+    if response.image_id.is_empty() {
+        return Err(Error::Remote(
+            "sandbox filesystem snapshot response missing image id".to_string(),
+        ));
+    }
+
+    Ok(Image::from_id(response.image_id))
+}
+
+async fn sandbox_mount_directory_inner(
+    client: &mut ModalClient,
+    sandbox: &Sandbox,
+    path: &str,
+    image: Option<&Image>,
+) -> Result<()> {
+    let path = validated_task_directory_path(path)?;
+    let (task_id, mut command_router) = sandbox_command_router_client(client, sandbox).await?;
+    let image_id = match image {
+        Some(image) => image.id()?.to_string(),
+        None => String::new(),
+    };
+
+    command_router
+        .task_mount_directory(TaskMountDirectoryRequest {
+            task_id,
+            path: path.as_bytes().to_vec(),
+            image_id,
+        })
+        .await?;
+    Ok(())
+}
+
+async fn sandbox_snapshot_directory_inner(
+    client: &mut ModalClient,
+    sandbox: &Sandbox,
+    path: &str,
+) -> Result<Image> {
+    let path = validated_task_directory_path(path)?;
+    let (task_id, mut command_router) = sandbox_command_router_client(client, sandbox).await?;
+    let response = command_router
+        .task_snapshot_directory(TaskSnapshotDirectoryRequest {
+            task_id,
+            path: path.as_bytes().to_vec(),
+        })
+        .await?
+        .into_inner();
+
+    if response.image_id.is_empty() {
+        return Err(Error::Remote(
+            "sandbox snapshot directory response missing image id".to_string(),
+        ));
+    }
+
+    Ok(Image::from_id(response.image_id))
 }
 
 async fn sandbox_tunnels_inner(
@@ -1739,6 +2294,16 @@ async fn sandbox_list_inner(
             } else {
                 Some(sandbox.app_id)
             },
+            tags: sandbox
+                .tags
+                .into_iter()
+                .map(sandbox_tag_from_proto)
+                .collect(),
+            resource_info: sandbox
+                .resource_info
+                .as_ref()
+                .map(sandbox_resource_info_from_proto),
+            regions: sandbox.regions,
             image_id: if sandbox.image_id.is_empty() {
                 None
             } else {
@@ -1752,6 +2317,40 @@ async fn sandbox_list_inner(
             idle_timeout_secs: sandbox.idle_timeout_secs,
         })
         .collect())
+}
+
+async fn sandbox_poll_inner(
+    client: &mut ModalClient,
+    sandbox: &Sandbox,
+) -> Result<Option<SandboxWaitResult>> {
+    let response = client
+        .inner_mut()
+        .sandbox_wait(SandboxWaitRequest {
+            sandbox_id: sandbox.id().to_string(),
+            timeout: 0.0,
+        })
+        .await?
+        .into_inner();
+
+    let Some(result) = response.result else {
+        return Ok(None);
+    };
+
+    if matches!(
+        result.status(),
+        crate::api::generic_result::GenericStatus::Unspecified
+    ) {
+        return Ok(None);
+    }
+
+    if matches!(
+        result.status(),
+        crate::api::generic_result::GenericStatus::Timeout
+    ) {
+        return Ok(None);
+    }
+
+    map_wait_result(result).map(Some)
 }
 
 async fn sandbox_wait_inner(
@@ -2439,17 +3038,172 @@ fn map_wait_result(result: GenericResult) -> Result<SandboxWaitResult> {
     })
 }
 
+fn sandbox_tag_from_proto(tag: SandboxTagProto) -> SandboxTag {
+    SandboxTag::new(tag.tag_name, tag.tag_value)
+}
+
+fn sandbox_resource_info_from_proto(resource_info: &ResourceInfo) -> SandboxResourceInfo {
+    SandboxResourceInfo {
+        memory_mb: resource_info
+            .memory_mb
+            .as_ref()
+            .map(|value| SandboxResourceValue {
+                value: value.value,
+                is_default: value.is_default,
+            }),
+        milli_cpu: resource_info
+            .milli_cpu
+            .as_ref()
+            .map(|value| SandboxResourceValue {
+                value: value.value,
+                is_default: value.is_default,
+            }),
+        gpu_type: (!resource_info.gpu_type.is_empty()).then(|| resource_info.gpu_type.clone()),
+        memory_mb_max: (resource_info.memory_mb_max != 0).then_some(resource_info.memory_mb_max),
+        ephemeral_disk_mb: (resource_info.ephemeral_disk_mb != 0)
+            .then_some(resource_info.ephemeral_disk_mb),
+        milli_cpu_max: (resource_info.milli_cpu_max != 0).then_some(resource_info.milli_cpu_max),
+    }
+}
+
+fn sandbox_tags_set_request(
+    environment_name: Option<&str>,
+    sandbox: &Sandbox,
+    tags: &[SandboxTag],
+) -> SandboxTagsSetRequest {
+    SandboxTagsSetRequest {
+        environment_name: environment_name.unwrap_or_default().to_string(),
+        sandbox_id: sandbox.id().to_string(),
+        tags: tags.iter().map(SandboxTag::to_proto).collect(),
+    }
+}
+
+fn sandbox_restore_request(
+    snapshot: &SandboxSnapshot,
+    options: SandboxRestoreOptions,
+) -> SandboxRestoreRequest {
+    let (sandbox_name_override, sandbox_name_override_type) = match options.name_override {
+        SandboxRestoreNameOverride::Unspecified => (
+            String::new(),
+            crate::api::sandbox_restore_request::SandboxNameOverrideType::Unspecified as i32,
+        ),
+        SandboxRestoreNameOverride::None => (
+            String::new(),
+            crate::api::sandbox_restore_request::SandboxNameOverrideType::None as i32,
+        ),
+        SandboxRestoreNameOverride::Name(name) => (
+            name,
+            crate::api::sandbox_restore_request::SandboxNameOverrideType::String as i32,
+        ),
+    };
+
+    SandboxRestoreRequest {
+        snapshot_id: snapshot.id().to_string(),
+        sandbox_name_override,
+        sandbox_name_override_type,
+    }
+}
+
+fn map_snapshot_status(status: crate::api::generic_result::GenericStatus) -> SandboxSnapshotStatus {
+    match status {
+        crate::api::generic_result::GenericStatus::Unspecified => {
+            SandboxSnapshotStatus::Unspecified
+        }
+        crate::api::generic_result::GenericStatus::Success => SandboxSnapshotStatus::Success,
+        crate::api::generic_result::GenericStatus::Failure => SandboxSnapshotStatus::Failure,
+        crate::api::generic_result::GenericStatus::Terminated => SandboxSnapshotStatus::Terminated,
+        crate::api::generic_result::GenericStatus::Timeout => SandboxSnapshotStatus::Timeout,
+        crate::api::generic_result::GenericStatus::InitFailure => {
+            SandboxSnapshotStatus::InitFailure
+        }
+        crate::api::generic_result::GenericStatus::InternalFailure => {
+            SandboxSnapshotStatus::InternalFailure
+        }
+        crate::api::generic_result::GenericStatus::IdleTimeout => {
+            SandboxSnapshotStatus::IdleTimeout
+        }
+    }
+}
+
+fn map_snapshot_wait_result(
+    result: GenericResult,
+    allow_pending: bool,
+) -> Result<Option<SandboxSnapshotWaitResult>> {
+    let status = result.status();
+    if allow_pending && matches!(status, crate::api::generic_result::GenericStatus::Timeout) {
+        return Ok(None);
+    }
+
+    let exception = if result.exception.is_empty() {
+        None
+    } else {
+        Some(result.exception)
+    };
+
+    Ok(Some(SandboxSnapshotWaitResult {
+        status: map_snapshot_status(status),
+        exception,
+        exit_code: (result.exitcode != 0).then_some(result.exitcode),
+    }))
+}
+
+async fn sandbox_command_router_client(
+    client: &mut ModalClient,
+    sandbox: &Sandbox,
+) -> Result<(
+    String,
+    TaskCommandRouterClient<InterceptedService<Channel, TaskCommandRouterAuthInterceptor>>,
+)> {
+    let task_id = sandbox_task_id(client, sandbox, DEFAULT_SANDBOX_TASK_ID_TIMEOUT_SECS).await?;
+    let access = client
+        .inner_mut()
+        .task_get_command_router_access(TaskGetCommandRouterAccessRequest {
+            task_id: task_id.clone(),
+        })
+        .await?
+        .into_inner();
+
+    if access.jwt.is_empty() || access.url.is_empty() {
+        return Err(Error::Remote(
+            "task command router access missing jwt or url".to_string(),
+        ));
+    }
+
+    let command_router = task_command_router_client(
+        &access.url,
+        &access.jwt,
+        client.task_command_router_insecure(),
+    )
+    .await?;
+
+    Ok((task_id, command_router))
+}
+
+fn validated_task_directory_path(path: &str) -> Result<&str> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err(Error::Invalid(
+            "sandbox directory path cannot be empty".to_string(),
+        ));
+    }
+    Ok(trimmed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        SandboxLogFileDescriptor, SandboxOptions, SandboxPtyInfo, SandboxPtyType,
-        SandboxSshOptions, SandboxVolumeMount, build_sshd_start_script,
-        is_retryable_exec_wait_transport_error, map_poll_response, map_wait_result,
-        normalize_command_router_url,
+        Sandbox, SandboxLogFileDescriptor, SandboxOptions, SandboxPtyInfo, SandboxPtyType,
+        SandboxRestoreNameOverride, SandboxRestoreOptions, SandboxSnapshot, SandboxSnapshotStatus,
+        SandboxSshOptions, SandboxTag, SandboxVolumeMount, build_sshd_start_script,
+        is_retryable_exec_wait_transport_error, map_poll_response, map_snapshot_wait_result,
+        map_wait_result, normalize_command_router_url, sandbox_resource_info_from_proto,
+        sandbox_restore_request, sandbox_tags_set_request, validated_task_directory_path,
     };
     use crate::api::VolumeFsVersion;
     use crate::api::pty_info::PtyType;
-    use crate::api::{GenericResult, generic_result::GenericStatus};
+    use crate::api::{
+        GenericResult, ResourceInfo, SandboxTagsSetRequest, generic_result::GenericStatus,
+    };
     use crate::error::Error;
     use crate::task_command_router::TaskExecPollResponse;
     use crate::volume::Volume;
@@ -2712,6 +3466,135 @@ mod tests {
 
         let status = Status::new(Code::Unknown, "remote error: exec not found");
         assert!(!is_retryable_exec_wait_transport_error(&status));
+    }
+
+    #[test]
+    fn sandbox_tags_set_request_uses_environment_and_tags() {
+        let sandbox = Sandbox::new("sb-123");
+        let request: SandboxTagsSetRequest = sandbox_tags_set_request(
+            Some("prod"),
+            &sandbox,
+            &[
+                SandboxTag::new("team", "sdk"),
+                SandboxTag::new("tier", "test"),
+            ],
+        );
+
+        assert_eq!(request.environment_name, "prod");
+        assert_eq!(request.sandbox_id, "sb-123");
+        assert_eq!(request.tags.len(), 2);
+        assert_eq!(request.tags[0].tag_name, "team");
+        assert_eq!(request.tags[0].tag_value, "sdk");
+    }
+
+    #[test]
+    fn sandbox_restore_request_preserves_name_override_states() {
+        let snapshot = SandboxSnapshot::new("sn-123");
+
+        let unspecified = sandbox_restore_request(&snapshot, SandboxRestoreOptions::default());
+        assert_eq!(
+            unspecified.sandbox_name_override_type,
+            crate::api::sandbox_restore_request::SandboxNameOverrideType::Unspecified as i32
+        );
+        assert!(unspecified.sandbox_name_override.is_empty());
+
+        let none =
+            sandbox_restore_request(&snapshot, SandboxRestoreOptions::default().without_name());
+        assert_eq!(
+            none.sandbox_name_override_type,
+            crate::api::sandbox_restore_request::SandboxNameOverrideType::None as i32
+        );
+        assert!(none.sandbox_name_override.is_empty());
+
+        let named = sandbox_restore_request(
+            &snapshot,
+            SandboxRestoreOptions {
+                name_override: SandboxRestoreNameOverride::Name("restored".to_string()),
+            },
+        );
+        assert_eq!(
+            named.sandbox_name_override_type,
+            crate::api::sandbox_restore_request::SandboxNameOverrideType::String as i32
+        );
+        assert_eq!(named.sandbox_name_override, "restored");
+    }
+
+    #[test]
+    fn snapshot_wait_result_treats_timeout_as_pending_when_requested() {
+        let result = GenericResult {
+            status: GenericStatus::Timeout as i32,
+            ..Default::default()
+        };
+
+        assert!(
+            map_snapshot_wait_result(result, true)
+                .expect("map result")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn snapshot_wait_result_maps_failure_status() {
+        let result = GenericResult {
+            status: GenericStatus::Failure as i32,
+            exception: "boom".to_string(),
+            exitcode: 17,
+            ..Default::default()
+        };
+
+        let mapped = map_snapshot_wait_result(result, false)
+            .expect("map result")
+            .expect("terminal result");
+        assert_eq!(mapped.status, SandboxSnapshotStatus::Failure);
+        assert_eq!(mapped.exception.as_deref(), Some("boom"));
+        assert_eq!(mapped.exit_code, Some(17));
+        assert!(!mapped.is_success());
+    }
+
+    #[test]
+    fn sandbox_resource_info_mapping_preserves_optional_values() {
+        let resource_info = ResourceInfo {
+            memory_mb: Some(crate::api::resource_info::ResourceValue {
+                value: 4096,
+                is_default: true,
+            }),
+            milli_cpu: Some(crate::api::resource_info::ResourceValue {
+                value: 1500,
+                is_default: false,
+            }),
+            gpu_type: "A100".to_string(),
+            memory_mb_max: 8192,
+            ephemeral_disk_mb: 10240,
+            milli_cpu_max: 2000,
+        };
+
+        let mapped = sandbox_resource_info_from_proto(&resource_info);
+        assert_eq!(
+            mapped.memory_mb.as_ref().map(|value| value.value),
+            Some(4096)
+        );
+        assert_eq!(
+            mapped.memory_mb.as_ref().map(|value| value.is_default),
+            Some(true)
+        );
+        assert_eq!(
+            mapped.milli_cpu.as_ref().map(|value| value.value),
+            Some(1500)
+        );
+        assert_eq!(mapped.gpu_type.as_deref(), Some("A100"));
+        assert_eq!(mapped.memory_mb_max, Some(8192));
+        assert_eq!(mapped.ephemeral_disk_mb, Some(10240));
+        assert_eq!(mapped.milli_cpu_max, Some(2000));
+    }
+
+    #[test]
+    fn validated_task_directory_path_rejects_blank_paths() {
+        let err = validated_task_directory_path("   ").expect_err("blank path should error");
+        assert!(matches!(err, Error::Invalid(_)));
+        assert_eq!(
+            validated_task_directory_path(" /workspace ").expect("valid path"),
+            "/workspace"
+        );
     }
 }
 
