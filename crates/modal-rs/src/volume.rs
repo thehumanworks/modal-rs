@@ -3,9 +3,10 @@
 //! Volumes provide persistent storage that can be mounted into sandboxes.
 
 use crate::api::{
-    ListPagination, ObjectCreationType, VolumeCopyFiles2Request, VolumeDeleteRequest,
-    VolumeFsVersion, VolumeGetOrCreateRequest, VolumeListFiles2Request, VolumeListRequest,
-    VolumePutFiles2Request, VolumeRemoveFile2Request, VolumeRemoveFileRequest,
+    ListPagination, ObjectCreationType, VolumeCommitRequest, VolumeCopyFiles2Request,
+    VolumeDeleteRequest, VolumeFsVersion, VolumeGetOrCreateRequest, VolumeListFiles2Request,
+    VolumeListRequest, VolumePutFiles2Request, VolumeReloadRequest, VolumeRemoveFile2Request,
+    VolumeRemoveFileRequest, VolumeRenameRequest,
 };
 use crate::client::ModalClient;
 use crate::error::{Error, Result};
@@ -507,6 +508,21 @@ impl VolumeFileEntry {
             file_type,
             mtime: entry.mtime,
             size: entry.size,
+        }
+    }
+}
+
+/// Result metadata returned by a volume commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VolumeCommitResult {
+    /// Whether callers can skip an explicit reload after the commit.
+    pub skip_reload: bool,
+}
+
+impl VolumeCommitResult {
+    fn from_proto(response: crate::api::VolumeCommitResponse) -> Self {
+        Self {
+            skip_reload: response.skip_reload,
         }
     }
 }
@@ -1089,6 +1105,38 @@ impl<'a> VolumeService<'a> {
 
         Ok(())
     }
+
+    /// Commit pending changes for a mounted volume.
+    pub async fn commit(&mut self, volume: &Volume) -> Result<VolumeCommitResult> {
+        let response = self
+            .client
+            .inner_mut()
+            .volume_commit(build_volume_commit_request(volume)?)
+            .await?
+            .into_inner();
+
+        Ok(VolumeCommitResult::from_proto(response))
+    }
+
+    /// Reload mounted state for a volume after a commit.
+    pub async fn reload(&mut self, volume: &Volume) -> Result<()> {
+        self.client
+            .inner_mut()
+            .volume_reload(build_volume_reload_request(volume)?)
+            .await?;
+
+        Ok(())
+    }
+
+    /// Rename a volume and return an updated local handle.
+    pub async fn rename(&mut self, volume: &Volume, name: &str) -> Result<Volume> {
+        self.client
+            .inner_mut()
+            .volume_rename(build_volume_rename_request(volume, name)?)
+            .await?;
+
+        Ok(renamed_volume(volume, name))
+    }
 }
 
 fn current_timestamp_secs() -> f64 {
@@ -1103,6 +1151,48 @@ fn default_download_concurrency() -> usize {
         .map(|value| value.get())
         .unwrap_or(4)
         .max(1)
+}
+
+fn ensure_volume_id(volume: &Volume, operation: &str) -> Result<String> {
+    if volume.id().is_empty() {
+        return Err(Error::Invalid(format!(
+            "volume {} requires a non-empty volume id",
+            operation
+        )));
+    }
+
+    Ok(volume.id().to_string())
+}
+
+fn build_volume_commit_request(volume: &Volume) -> Result<VolumeCommitRequest> {
+    Ok(VolumeCommitRequest {
+        volume_id: ensure_volume_id(volume, "commit")?,
+    })
+}
+
+fn build_volume_reload_request(volume: &Volume) -> Result<VolumeReloadRequest> {
+    Ok(VolumeReloadRequest {
+        volume_id: ensure_volume_id(volume, "reload")?,
+    })
+}
+
+fn build_volume_rename_request(volume: &Volume, name: &str) -> Result<VolumeRenameRequest> {
+    if name.is_empty() {
+        return Err(Error::Invalid(
+            "volume rename requires a non-empty name".to_string(),
+        ));
+    }
+
+    Ok(VolumeRenameRequest {
+        volume_id: ensure_volume_id(volume, "rename")?,
+        name: name.to_string(),
+    })
+}
+
+fn renamed_volume(volume: &Volume, name: &str) -> Volume {
+    let mut renamed = volume.clone();
+    renamed.name = Some(name.to_string());
+    renamed
 }
 
 fn ensure_volume_v2(volume: &Volume) -> Result<()> {
@@ -1341,10 +1431,12 @@ impl<'a> VolumeService<'a> {
 #[cfg(test)]
 mod tests {
     use super::{
-        VOLUME_BLOCK_SIZE, Volume, VolumeCopyOptions, VolumeDownloadOptions, VolumeFileEntry,
-        VolumeFileType, VolumeUploadFile, VolumeUploadOptions, build_put_files2_request_files,
-        default_download_concurrency, ensure_volume_v2, resolve_missing_block_data,
-        run_ephemeral_heartbeat_loop, split_into_blocks,
+        VOLUME_BLOCK_SIZE, Volume, VolumeCommitResult, VolumeCopyOptions, VolumeDownloadOptions,
+        VolumeFileEntry, VolumeFileType, VolumeUploadFile, VolumeUploadOptions,
+        build_put_files2_request_files, build_volume_commit_request, build_volume_reload_request,
+        build_volume_rename_request, default_download_concurrency, ensure_volume_v2,
+        renamed_volume, resolve_missing_block_data, run_ephemeral_heartbeat_loop,
+        split_into_blocks,
     };
     use crate::VolumeFsVersion;
     use crate::api::volume_put_files2_response::MissingBlock;
@@ -1497,6 +1589,66 @@ mod tests {
         let (digest, data) = resolve_missing_block_data(&[plan.clone()], &missing).expect("ok");
         assert_eq!(digest, plan.blocks[0].digest);
         assert_eq!(data, b"hello".to_vec());
+    }
+
+    #[test]
+    fn volume_commit_result_maps_proto() {
+        let result =
+            VolumeCommitResult::from_proto(crate::api::VolumeCommitResponse { skip_reload: true });
+        assert!(result.skip_reload);
+    }
+
+    #[test]
+    fn build_volume_commit_request_uses_volume_id() {
+        let volume = Volume::new("vo-123", None, None, Some(VolumeFsVersion::V2), false);
+        let request = build_volume_commit_request(&volume).expect("request");
+        assert_eq!(request.volume_id, "vo-123");
+    }
+
+    #[test]
+    fn build_volume_reload_request_uses_volume_id() {
+        let volume = Volume::new("vo-123", None, None, Some(VolumeFsVersion::V2), false);
+        let request = build_volume_reload_request(&volume).expect("request");
+        assert_eq!(request.volume_id, "vo-123");
+    }
+
+    #[test]
+    fn build_volume_commit_request_requires_volume_id() {
+        let volume = Volume::new("", None, None, Some(VolumeFsVersion::V2), false);
+        let err = build_volume_commit_request(&volume).expect_err("error");
+        assert!(format!("{}", err).contains("commit"));
+    }
+
+    #[test]
+    fn build_volume_rename_request_requires_name() {
+        let volume = Volume::new("vo-123", None, None, Some(VolumeFsVersion::V2), false);
+        let err = build_volume_rename_request(&volume, "").expect_err("error");
+        assert!(format!("{}", err).contains("non-empty name"));
+    }
+
+    #[test]
+    fn build_volume_rename_request_uses_volume_id_and_name() {
+        let volume = Volume::new("vo-123", None, None, Some(VolumeFsVersion::V2), false);
+        let request = build_volume_rename_request(&volume, "renamed").expect("request");
+        assert_eq!(request.volume_id, "vo-123");
+        assert_eq!(request.name, "renamed");
+    }
+
+    #[test]
+    fn renamed_volume_updates_name_without_touching_original() {
+        let original = Volume::new(
+            "vo-123",
+            Some("before".to_string()),
+            Some("main".to_string()),
+            Some(VolumeFsVersion::V2),
+            false,
+        );
+
+        let renamed = renamed_volume(&original, "after");
+        assert_eq!(renamed.id(), "vo-123");
+        assert_eq!(renamed.name(), Some("after"));
+        assert_eq!(renamed.environment(), Some("main"));
+        assert_eq!(original.name(), Some("before"));
     }
 
     #[tokio::test(start_paused = true)]

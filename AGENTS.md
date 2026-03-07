@@ -131,6 +131,8 @@ with explicit status markers.
   - For shell snippets like `printf`, use escaped `\\n` sequences in Rust strings instead of literal `\n`.
 - **Volume upload destination paths**
   - `VolumeUploadFile.path` must be a file path (for example `/auth.json`), not a directory marker (`.` or `/`), or uploads fail with errors like `path "/." is a directory`.
+- **Volume lifecycle administrative helpers**
+  - `crates/modal-rs/src/volume.rs` exposes commit, reload, and rename directly on `VolumeService`; `commit` maps `VolumeCommitResponse.skip_reload` into typed `VolumeCommitResult`, and `rename` returns an updated local `Volume` handle instead of exposing the raw protobuf response.
 - **Sandbox tunnel metadata**
   - `crates/modal-rs/src/sandbox.rs` exposes tunnel metadata through `Sandbox::tunnels` / `SandboxService::tunnels` as a `HashMap<u32, SandboxTunnel>` keyed by container port; SSH command generation should use port `22` and the tunnel's unencrypted socket fields when present.
 - **App lifecycle and environment management surface**

@@ -15,7 +15,7 @@ the `0.1.1` publish.
 - Network file systems: `NetworkFileSystem`, `NetworkFileSystemService`, file/listing helpers
 - Sandboxes: `Sandbox`, `SandboxService`, exec/log/tunnel APIs
 - Tunnels: `TunnelService`, `TunnelStartOptions`, `TunnelEndpoint`
-- Volumes: `Volume`, `VolumeService`, upload/download/copy/list APIs
+- Volumes: `Volume`, `VolumeService`, lifecycle/upload/download/copy/list APIs, `VolumeCommitResult`
 - Secrets: `Secret`, `SecretService`
 - Dicts: `Dict`, `DictService`
 - Environments: `EnvironmentService`, `EnvironmentInfo`, `EnvironmentMetadataInfo`, `EnvironmentUpdateOptions`
@@ -46,6 +46,7 @@ the `0.1.1` publish.
 - Image registry support now includes typed constructors for static credentials, AWS ECR, and GCP Artifact Registry via `ImageRegistryConfig`.
 - Large function payloads move through blob upload (`BlobCreate`) when inline limits are exceeded.
 - Mount file upload and network-file-system file read/write use blob transfer once payloads exceed 4 MiB, matching Modal's large-file split between gRPC and blob storage.
+- Volume lifecycle management now includes commit, reload, and rename helpers on `VolumeService`; commit returns typed `VolumeCommitResult { skip_reload }`, while rename returns an updated `Volume` handle.
 - `SharedVolume*` remains the protobuf name, but the public Rust object is `NetworkFileSystem` to match current Modal product naming.
 - Dict key encoding uses Pickle protocol 4 for Python compatibility.
 - Sandbox exec streams through Task Command Router (`TaskExecStart`/`TaskExecStdioRead`/`TaskExecWait`).
