@@ -135,6 +135,10 @@ with explicit status markers.
   - `crates/modal-rs/src/volume.rs` exposes commit, reload, and rename directly on `VolumeService`; `commit` maps `VolumeCommitResponse.skip_reload` into typed `VolumeCommitResult`, and `rename` returns an updated local `Volume` handle instead of exposing the raw protobuf response.
 - **Sandbox tunnel metadata**
   - `crates/modal-rs/src/sandbox.rs` exposes tunnel metadata through `Sandbox::tunnels` / `SandboxService::tunnels` as a `HashMap<u32, SandboxTunnel>` keyed by container port; SSH command generation should use port `22` and the tunnel's unencrypted socket fields when present.
+- **Advanced sandbox lifecycle**
+  - `crates/modal-rs/src/sandbox.rs` now wraps `SandboxCreateConnectToken`, `SandboxGetResourceUsage`, `SandboxTagsGet`, `SandboxTagsSet`, `SandboxSnapshot*`, `SandboxRestore`, and task-router `TaskMountDirectory` / `TaskSnapshotDirectory` with typed Rust structs instead of exposing raw protobuf messages.
+  - `SandboxRestoreRequest` preserves a tri-state name override (`unspecified`, explicit none, explicit string`) via `SandboxRestoreNameOverride`; do not collapse it to `Option<String>`.
+  - `SandboxInfo` now preserves control-plane tags, regions, and requested `ResourceInfo` metadata in its public Rust mapping.
 - **App lifecycle and environment management surface**
   - `crates/modal-rs/src/app.rs` now wraps control-plane app lifecycle RPCs with typed helpers for list, deploy, publish, deployment history, layout, object/tag reads and writes, stop, and rollback.
   - `AppService::get_objects` should default `only_class_function = true` to match newer Modal clients and avoid placeholder method functions in object listings.

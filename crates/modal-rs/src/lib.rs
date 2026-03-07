@@ -148,11 +148,14 @@ pub use output::{
     OutputLogEntry, OutputOptions, enable_output, enable_output_with, output_enabled,
 };
 pub use sandbox::{
-    Sandbox, SandboxExecExitStatus, SandboxExecOptions, SandboxExecOutput, SandboxExecOutputStream,
-    SandboxExecPoller, SandboxExecResult, SandboxExecStream, SandboxInfo, SandboxListOptions,
-    SandboxLogEntry, SandboxLogFileDescriptor, SandboxLogsBatch, SandboxLogsFollower,
-    SandboxLogsOptions, SandboxLogsStream, SandboxOptions, SandboxPtyInfo, SandboxPtyType,
-    SandboxService, SandboxSshInfo, SandboxSshOptions, SandboxTag, SandboxTaskInfo, SandboxTunnel,
+    Sandbox, SandboxConnectCredentials, SandboxConnectTokenOptions, SandboxExecExitStatus,
+    SandboxExecOptions, SandboxExecOutput, SandboxExecOutputStream, SandboxExecPoller,
+    SandboxExecResult, SandboxExecStream, SandboxInfo, SandboxListOptions, SandboxLogEntry,
+    SandboxLogFileDescriptor, SandboxLogsBatch, SandboxLogsFollower, SandboxLogsOptions,
+    SandboxLogsStream, SandboxOptions, SandboxPtyInfo, SandboxPtyType, SandboxResourceInfo,
+    SandboxResourceUsage, SandboxResourceValue, SandboxRestoreNameOverride, SandboxRestoreOptions,
+    SandboxService, SandboxSnapshot, SandboxSnapshotStatus, SandboxSnapshotWaitResult,
+    SandboxSshInfo, SandboxSshOptions, SandboxTag, SandboxTaskInfo, SandboxTunnel,
     SandboxVolumeMount, SandboxWaitResult,
 };
 pub use sandbox_filesystem::{SandboxFile, SandboxFilesystem};

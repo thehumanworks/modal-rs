@@ -16,8 +16,8 @@ After this work is complete, `crates/modal-rs` will cover the missing Modal SDK 
 - [ ] Complete `docs/exec-plans/todo/queues-and-proxies.md`.
 - [x] (2026-03-07 16:23Z) Completed `docs/exec-plans/completed/classes-and-function-control-plane.md`.
 - [x] (2026-03-07 17:44Z) Completed `docs/exec-plans/completed/images-mounts-and-shared-storage.md`.
-- [ ] Complete `docs/exec-plans/todo/sandbox-snapshots-and-connectivity.md`.
-- [ ] Complete `docs/exec-plans/todo/volume-lifecycle-extras.md`.
+- [x] (2026-03-07 17:57Z) Completed `docs/exec-plans/completed/sandbox-snapshots-and-connectivity.md`.
+- [x] (2026-03-07 18:35Z) Completed `docs/exec-plans/completed/volume-lifecycle-extras.md`.
 - [x] (2026-03-07 14:06Z) Completed `docs/exec-plans/completed/auth-domains-workspace-and-tunnels.md`.
 - [x] (2026-03-07 18:38Z) Completed `docs/exec-plans/completed/python-app-authoring-surface.md`.
 - [ ] Update `docs/product-specs/` to reflect the final public surface after each completed domain plan.
@@ -45,7 +45,7 @@ After this work is complete, `crates/modal-rs` will cover the missing Modal SDK 
 
 ## Outcomes & Retrospective
 
-Initial state: the parity audit is complete and this tracker names the implementation streams. Current state: app/environment lifecycle, auth/domain/workspace/tunnels, classes/function control, images/mounts/shared storage, and the first Python app-authoring metadata subset are complete with green crate quality gates; the remaining work is queues/proxies, sandbox snapshots/connectivity, and volume extras. Completion means each child plan is either executed to green quality gates or explicitly closed with a documented product-scope decision.
+Initial state: the parity audit is complete and this tracker names the implementation streams. Current state: app/environment lifecycle, auth/domain/workspace/tunnels, classes/function control, images/mounts/shared storage, sandbox snapshots/connectivity, volume lifecycle extras, and the first Python app-authoring metadata subset are complete with green crate quality gates; the remaining work is queues/proxies. Completion means each child plan is either executed to green quality gates or explicitly closed with a documented product-scope decision.
 
 ## Context and Orientation
 
