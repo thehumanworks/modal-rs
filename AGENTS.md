@@ -141,6 +141,10 @@ with explicit status markers.
   - `crates/modal-rs/src/cls.rs` wraps `ClassGet` plus `FunctionBindParams` so deployed classes can be looked up as `Cls` handles and instantiated into `ClsInstance` method `Function`s.
   - Class parameter binding currently supports `PARAM_SERIALIZATION_FORMAT_PROTO` with string/int/bool/bytes values and rejects the legacy pickle-serialized path.
   - `crates/modal-rs/src/function.rs` now wraps `FunctionGetCurrentStats`, `FunctionUpdateSchedulingParams`, and `FunctionGetCallGraph` with typed Rust structs; raw `Map*` orchestration RPCs remain intentionally unexposed pending a higher-level API design.
+- **Queue and proxy surface**
+  - `crates/modal-rs/src/queue.rs` wraps `QueueGetOrCreate`, `QueueDelete`, `QueuePut`, `QueueGet`, `QueueLen`, `QueueClear`, `QueueList`, and `QueueNextItems` with typed `Queue` / `QueueService` APIs, including heartbeat-managed ephemeral queues.
+  - Queue partition keys are UTF-8 byte strings limited to 1-64 bytes; the default partition is encoded as empty bytes and per-partition TTL defaults to 24 hours unless overridden in `QueuePutOptions`.
+  - `crates/modal-rs/src/proxy.rs` currently exposes proxy lookup and listing only; keep `ProxyCreate`, `ProxyDelete`, `ProxyAddIp`, and `ProxyRemoveIp` unwrapped until Modal’s public product policy expands beyond the current Go/Python SDK surface.
 - **Crates.io release automation**
   - `.github/workflows/publish-modal-rs.yml` publishes `modal-rs` automatically when a push to `main` changes `crates/modal-rs/Cargo.toml`'s version and that version is not already on crates.io.
   - The workflow depends on the repository secret `CARGO_REGISTRY_TOKEN`.

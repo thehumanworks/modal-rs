@@ -72,6 +72,9 @@ crates/modal-rs/
 - Classes and function control:
   - `src/cls.rs` is the typed home for deployed class lookup/binding (`ClassGet` + `FunctionBindParams`).
   - `src/function.rs` owns user-facing function stats, scheduling updates, and call-graph helpers; raw `Map*` orchestration RPCs are intentionally not wrapped yet.
+- Queues and proxies:
+  - `src/queue.rs` owns typed queue lifecycle/data APIs, including heartbeat-managed ephemeral queues, queue-local pickle serialization, and partition validation.
+  - `src/proxy.rs` owns typed proxy lookup/listing; proxy provisioning and IP administration RPCs intentionally remain unwrapped for now to match public SDK product scope.
 - Explicit tunnel lifecycle:
   - `TunnelStart` / `TunnelStop` are wrapped in `src/tunnel.rs`, not `src/sandbox.rs`, because the proto RPCs are global and do not take a sandbox identifier.
 - Image and shared storage:

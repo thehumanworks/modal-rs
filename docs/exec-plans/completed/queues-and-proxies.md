@@ -11,11 +11,13 @@ After this work lands, Rust users will be able to use Modal queues and proxies t
 ## Progress
 
 - [x] (2026-03-07 12:09Z) Captured queue and proxy gaps from `api.proto`, `modal-go`, and Python audit notes.
-- [ ] Add a new `queue.rs` module with `Queue`, `QueueService`, and typed option/result structs.
-- [ ] Add a new `proxy.rs` module with `Proxy`, `ProxyService`, and typed option/result structs.
-- [ ] Wire new namespaces into `crates/modal-rs/src/client.rs` and exports into `crates/modal-rs/src/lib.rs`.
-- [ ] Add offline tests for queue serialization and request mapping.
-- [ ] Document any deliberate divergence between protobuf support and product policy for proxies.
+- [x] (2026-03-07 12:53Z) Added `crates/modal-rs/src/queue.rs` with typed queue lifecycle/data APIs, partition validation, blocking get/put helpers, queue iteration, and heartbeat-managed ephemeral queues.
+- [x] (2026-03-07 12:57Z) Added `crates/modal-rs/src/proxy.rs` with typed proxy lookup/list surfaces and explicit omission of provisioning/IP-admin RPCs.
+- [x] (2026-03-07 12:58Z) Wired `ModalClient::{queues,queue,proxies,proxy}` in `crates/modal-rs/src/client.rs` and exported the new queue/proxy types from `crates/modal-rs/src/lib.rs`.
+- [x] (2026-03-07 13:04Z) Added offline tests covering queue partition/request helpers, queue serialization assumptions, and proxy response mapping; `cargo test -p modal-rs` passed.
+- [x] (2026-03-07 13:08Z) Updated the surface spec, architecture map, and both applicable `AGENTS.md` files to document queue behavior and the deliberate proxy scope.
+- [x] (2026-03-07 13:11Z) Ran `cargo clippy -p modal-rs -- -D warnings` and `cargo build -p modal-rs --release`; both completed successfully after one queue-local clippy cleanup.
+- [ ] Move the completed ExecPlan into `docs/exec-plans/completed/`.
 
 ## Surprises & Discoveries
 
@@ -25,6 +27,10 @@ After this work lands, Rust users will be able to use Modal queues and proxies t
   Evidence: `modal-labs/modal-client` `py/modal/queue.py`; current Rust exports omit queue types.
 - Observation: The protobuf service includes proxy create, list, delete, and IP attach/remove RPCs, but Python currently exposes lookup only.
   Evidence: `crates/modal-rs/src/api.proto` `Proxy*` RPCs and `modal-labs/modal-client` `py/modal/proxy.py`.
+- Observation: `ProxyList` has no environment selector in the current proto, so any environment scoping has to happen via per-item metadata or a future server-side RPC change.
+  Evidence: `crates/modal-rs/src/api.proto` `ProxyList(google.protobuf.Empty)` plus `Proxy.environment_name` in the response payload.
+- Observation: Queue partition semantics are stricter than plain object naming: the default partition is encoded as empty bytes, while named partitions must be 1-64 bytes and default to a 24-hour TTL after the last put.
+  Evidence: current `modal-go` `go/queue.go`, current Python `py/modal/queue.py`, and the `QueuePutRequest` / `Queue*partition*` fields in `crates/modal-rs/src/api.proto`.
 
 ## Decision Log
 
@@ -34,10 +40,16 @@ After this work lands, Rust users will be able to use Modal queues and proxies t
 - Decision: Add a short feasibility milestone for proxy create/delete/IP operations before committing to the full public surface.
   Rationale: Python intentionally restricts some proxy lifecycle behavior even though the proto exposes it; product policy may differ from raw transport capability.
   Date/Author: 2026-03-07 / Codex
+- Decision: Keep Rust proxy support scoped to lookup and list for this plan.
+  Rationale: Current upstream Go and Python SDKs stop at lookup despite the proto exposing provisioning/admin RPCs, so exposing them in Rust now would be a product-policy guess rather than parity-driven evidence.
+  Date/Author: 2026-03-07 / Codex
+- Decision: Model queue blocking behavior in Rust with typed option structs returning `Option<T>` / `Vec<T>` instead of introducing a queue-specific error enum.
+  Rationale: The crate already favors `Result<Option<_>>` over bespoke empty/not-found exception types, and this keeps queue ergonomics aligned with Rust conventions while preserving blocking/non-blocking behavior.
+  Date/Author: 2026-03-07 / Codex
 
 ## Outcomes & Retrospective
 
-Initial state: queues and proxies are absent from the public Rust surface. Completion means a Rust user can manage queues and at least reference proxies from named objects, with explicit docs if any proxy administration RPC is intentionally not surfaced.
+Initial state: queues and proxies are absent from the public Rust surface. Final state: typed queue lifecycle/data APIs and proxy lookup/list APIs now exist in the working tree, the intentional proxy omissions are documented, and all required quality gates (`fmt`, `clippy`, `test`, `build --release`) are green. The only remaining procedural step is filing this plan under `completed`.
 
 ## Context and Orientation
 
@@ -85,9 +97,15 @@ The new modules are additive and safe to recreate if partially implemented. If q
 
 ## Artifacts and Notes
 
-    Missing Rust capability in scope:
-    - Queue: create/from-name, ephemeral, delete, clear, get/get-many, put/put-many, len, list
-    - Proxy: from-name, list, and possibly create/delete/IP administration depending on product policy
+    2026-03-07: `cargo test -p modal-rs`
+    - 159 unit tests passed.
+    - 6 doc tests passed.
+
+    2026-03-07: `cargo clippy -p modal-rs -- -D warnings`
+    - Passed after removing one queue-local redundant binding reported by clippy.
+
+    2026-03-07: `cargo build -p modal-rs --release`
+    - Finished successfully.
 
 ## Interfaces and Dependencies
 
@@ -101,3 +119,5 @@ Expected files and surfaces:
 - `docs/product-specs/modal-rs-surface.md`
 
 At completion, `ModalClient` should expose `queues()` and `proxies()` namespaces, and `lib.rs` should publicly export the new types.
+
+Change note: moved the plan into `active`, recorded the proxy product-scope decision, and updated the execution state to reflect the implemented queue/proxy modules, documentation updates, and all passing quality gates.

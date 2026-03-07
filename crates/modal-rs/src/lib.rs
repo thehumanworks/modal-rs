@@ -89,6 +89,8 @@ pub mod mount;
 pub mod network_file_system;
 pub mod output;
 pub mod pickle;
+pub mod proxy;
+pub mod queue;
 pub mod sandbox;
 pub mod sandbox_filesystem;
 pub mod secret;
@@ -144,6 +146,12 @@ pub use network_file_system::{
 };
 pub use output::{
     OutputLogEntry, OutputOptions, enable_output, enable_output_with, output_enabled,
+};
+pub use proxy::{Proxy, ProxyIpInfo, ProxyIpStatus, ProxyService};
+pub use queue::{
+    Queue, QueueClearOptions, QueueCreateOptions, QueueDeleteOptions, QueueFromNameOptions,
+    QueueGetOptions, QueueInfo, QueueIter, QueueIterateOptions, QueueLenOptions, QueueListOptions,
+    QueuePutOptions, QueueService,
 };
 pub use sandbox::{
     Sandbox, SandboxExecExitStatus, SandboxExecOptions, SandboxExecOutput, SandboxExecOutputStream,

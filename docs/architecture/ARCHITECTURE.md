@@ -25,6 +25,8 @@ modal-rs/
 │   │   ├── image.rs               # image builder abstractions
 │   │   ├── mount.rs               # explicit mount objects + upload flows
 │   │   ├── network_file_system.rs # shared-volume APIs under product-facing naming
+│   │   ├── proxy.rs               # proxy lookup/list APIs
+│   │   ├── queue.rs               # queue lifecycle + data operations
 │   │   ├── sandbox.rs             # sandbox lifecycle + exec + tunnels
 │   │   ├── tunnel.rs              # explicit tunnel start/stop APIs
 │   │   ├── volume.rs              # volume upload/download/listing helpers
@@ -52,4 +54,6 @@ modal-rs/
 - Prefer typed option structs with `Default` for additive API evolution.
 - Keep protobuf definitions in `src/*.proto`; do not hand-edit generated output.
 - Keep serialization parity for Dict/function payloads explicit (CBOR/Pickle handling).
+- Keep queue value serialization local to `queue.rs`; do not change global pickle semantics without evidence.
+- Keep proxy lifecycle/admin RPCs unwrapped until the product-facing SDK policy expands beyond lookup/list.
 - Maintain deterministic offline unit tests for SDK behavior.
