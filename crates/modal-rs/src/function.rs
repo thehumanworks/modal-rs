@@ -19,7 +19,8 @@ use sha2::{Digest, Sha256};
 
 use crate::api::{
     self, BlobCreateRequest, BlobGetRequest, DataFormat, FunctionCallCancelRequest,
-    FunctionCallFromIdRequest, FunctionGetOutputsRequest, FunctionGetRequest, FunctionInput,
+    FunctionCallFromIdRequest, FunctionGetCallGraphRequest, FunctionGetCurrentStatsRequest,
+    FunctionGetOutputsRequest, FunctionGetRequest, FunctionInput,
 };
 use crate::client::ModalClient;
 use crate::error::{Error, Result};
@@ -43,6 +44,92 @@ impl FunctionFromNameOptions {
         self.environment_name = Some(environment_name.into());
         self
     }
+}
+
+/// Current execution statistics for a function.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FunctionCurrentStats {
+    /// Number of queued inputs waiting to run.
+    pub backlog: u32,
+    /// Total number of currently running tasks/containers.
+    pub num_total_tasks: u32,
+}
+
+/// Typed autoscaler and scheduling overrides for a function.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FunctionSchedulingParams {
+    /// Minimum number of containers to keep warm.
+    pub min_containers: Option<u32>,
+    /// Maximum number of containers to allow for the function.
+    pub max_containers: Option<u32>,
+    /// Additional buffer containers to keep ready.
+    pub buffer_containers: Option<u32>,
+    /// Container idle timeout before scale-down, in seconds.
+    pub scaledown_window_secs: Option<u32>,
+}
+
+impl FunctionSchedulingParams {
+    /// Set the minimum number of containers.
+    pub fn with_min_containers(mut self, min_containers: u32) -> Self {
+        self.min_containers = Some(min_containers);
+        self
+    }
+
+    /// Set the maximum number of containers.
+    pub fn with_max_containers(mut self, max_containers: u32) -> Self {
+        self.max_containers = Some(max_containers);
+        self
+    }
+
+    /// Set the number of buffer containers.
+    pub fn with_buffer_containers(mut self, buffer_containers: u32) -> Self {
+        self.buffer_containers = Some(buffer_containers);
+        self
+    }
+
+    /// Set the scale-down window in seconds.
+    pub fn with_scaledown_window_secs(mut self, scaledown_window_secs: u32) -> Self {
+        self.scaledown_window_secs = Some(scaledown_window_secs);
+        self
+    }
+}
+
+/// A typed view of a function call graph returned by Modal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FunctionCallGraph {
+    pub inputs: Vec<FunctionCallGraphInput>,
+    pub function_calls: Vec<FunctionCallGraphCall>,
+}
+
+/// Input-level status information inside a call graph.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FunctionCallGraphInput {
+    pub input_id: String,
+    pub status: FunctionCallGraphStatus,
+    pub function_call_id: Option<String>,
+    pub task_id: Option<String>,
+}
+
+/// Function-call edges inside a call graph.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FunctionCallGraphCall {
+    pub function_call_id: String,
+    pub parent_input_id: Option<String>,
+    pub function_name: Option<String>,
+    pub module_name: Option<String>,
+}
+
+/// Typed status values for call-graph inputs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FunctionCallGraphStatus {
+    Unspecified,
+    Success,
+    Failure,
+    Terminated,
+    Timeout,
+    InitFailure,
+    InternalFailure,
+    IdleTimeout,
 }
 
 /// Represents a deployed Modal Function.
@@ -95,6 +182,32 @@ impl Function {
     /// Handle metadata returned by Modal, when available.
     pub fn handle_metadata(&self) -> Option<&api::FunctionHandleMetadata> {
         self.handle_metadata.as_ref()
+    }
+
+    /// Retrieve current runtime statistics for this function.
+    pub async fn current_stats(&self, client: &mut ModalClient) -> Result<FunctionCurrentStats> {
+        let response = client
+            .inner_mut()
+            .function_get_current_stats(FunctionGetCurrentStatsRequest {
+                function_id: self.id.clone(),
+            })
+            .await?
+            .into_inner();
+
+        Ok(function_current_stats_from_proto(&response))
+    }
+
+    /// Update autoscaler and scheduling overrides for this function.
+    pub async fn update_scheduling_params(
+        &self,
+        client: &mut ModalClient,
+        params: FunctionSchedulingParams,
+    ) -> Result<()> {
+        client
+            .inner_mut()
+            .function_update_scheduling_params(function_update_scheduling_request(&self.id, params))
+            .await?;
+        Ok(())
     }
 
     /// Invoke this function synchronously.
@@ -456,6 +569,19 @@ impl FunctionCall {
         Ok(())
     }
 
+    /// Retrieve the server-side call graph for this function call.
+    pub async fn call_graph(&self, client: &mut ModalClient) -> Result<FunctionCallGraph> {
+        let response = client
+            .inner_mut()
+            .function_get_call_graph(FunctionGetCallGraphRequest {
+                function_call_id: self.id.clone(),
+            })
+            .await?
+            .into_inner();
+
+        Ok(function_call_graph_from_response(response))
+    }
+
     async fn try_get_once<Ret>(
         &mut self,
         client: &mut ModalClient,
@@ -553,6 +679,22 @@ impl<'a> FunctionService<'a> {
         function_name: &str,
         options: FunctionFromNameOptions,
     ) -> Result<Function> {
+        if function_name.contains('.') {
+            return Err(Error::Invalid(format!(
+                "cannot look up class method '{}' via functions().from_name(); use client.classes().from_name(\"{}\", \"{}\", ...).await?.instance(...).await?.method(\"{}\")",
+                function_name,
+                app_name,
+                function_name
+                    .split_once('.')
+                    .map(|(class_name, _)| class_name)
+                    .unwrap_or(function_name),
+                function_name
+                    .split_once('.')
+                    .map(|(_, method_name)| method_name)
+                    .unwrap_or(function_name),
+            )));
+        }
+
         let environment = options
             .environment_name
             .or_else(|| self.client.environment().map(|s| s.to_string()))
@@ -577,6 +719,78 @@ impl<'a> FunctionService<'a> {
             response.handle_metadata,
         ))
     }
+}
+
+fn function_current_stats_from_proto(stats: &api::FunctionStats) -> FunctionCurrentStats {
+    FunctionCurrentStats {
+        backlog: stats.backlog,
+        num_total_tasks: stats.num_total_tasks,
+    }
+}
+
+fn function_update_scheduling_request(
+    function_id: &str,
+    params: FunctionSchedulingParams,
+) -> api::FunctionUpdateSchedulingParamsRequest {
+    api::FunctionUpdateSchedulingParamsRequest {
+        function_id: function_id.to_string(),
+        warm_pool_size_override: 0,
+        settings: Some(api::AutoscalerSettings {
+            min_containers: params.min_containers,
+            max_containers: params.max_containers,
+            buffer_containers: params.buffer_containers,
+            scaleup_window: None,
+            scaledown_window: params.scaledown_window_secs,
+        }),
+    }
+}
+
+fn function_call_graph_from_response(
+    response: api::FunctionGetCallGraphResponse,
+) -> FunctionCallGraph {
+    FunctionCallGraph {
+        inputs: response
+            .inputs
+            .into_iter()
+            .map(|input| FunctionCallGraphInput {
+                input_id: input.input_id,
+                status: function_call_graph_status_from_proto(input.status),
+                function_call_id: optional_non_empty(input.function_call_id),
+                task_id: optional_non_empty(input.task_id),
+            })
+            .collect(),
+        function_calls: response
+            .function_calls
+            .into_iter()
+            .map(|call| FunctionCallGraphCall {
+                function_call_id: call.function_call_id,
+                parent_input_id: optional_non_empty(call.parent_input_id),
+                function_name: optional_non_empty(call.function_name),
+                module_name: optional_non_empty(call.module_name),
+            })
+            .collect(),
+    }
+}
+
+fn function_call_graph_status_from_proto(status: i32) -> FunctionCallGraphStatus {
+    match api::generic_result::GenericStatus::try_from(status)
+        .unwrap_or(api::generic_result::GenericStatus::Unspecified)
+    {
+        api::generic_result::GenericStatus::Unspecified => FunctionCallGraphStatus::Unspecified,
+        api::generic_result::GenericStatus::Success => FunctionCallGraphStatus::Success,
+        api::generic_result::GenericStatus::Failure => FunctionCallGraphStatus::Failure,
+        api::generic_result::GenericStatus::Terminated => FunctionCallGraphStatus::Terminated,
+        api::generic_result::GenericStatus::Timeout => FunctionCallGraphStatus::Timeout,
+        api::generic_result::GenericStatus::InitFailure => FunctionCallGraphStatus::InitFailure,
+        api::generic_result::GenericStatus::InternalFailure => {
+            FunctionCallGraphStatus::InternalFailure
+        }
+        api::generic_result::GenericStatus::IdleTimeout => FunctionCallGraphStatus::IdleTimeout,
+    }
+}
+
+fn optional_non_empty(value: String) -> Option<String> {
+    if value.is_empty() { None } else { Some(value) }
 }
 
 async fn read_generic_result_data(
@@ -671,4 +885,79 @@ async fn download_blob(client: &mut ModalClient, blob_id: &str) -> Result<Vec<u8
         .await
         .map_err(|err| Error::Remote(format!("blob download failed: {}", err)))?;
     Ok(body.to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        FunctionCallGraphStatus, FunctionSchedulingParams, function_call_graph_from_response,
+        function_current_stats_from_proto, function_update_scheduling_request,
+    };
+    use crate::api;
+
+    #[test]
+    fn current_stats_map_proto_fields() {
+        let stats = function_current_stats_from_proto(&api::FunctionStats {
+            backlog: 4,
+            num_total_tasks: 9,
+        });
+
+        assert_eq!(stats.backlog, 4);
+        assert_eq!(stats.num_total_tasks, 9);
+    }
+
+    #[test]
+    fn scheduling_request_maps_autoscaler_fields() {
+        let request = function_update_scheduling_request(
+            "fu-123",
+            FunctionSchedulingParams::default()
+                .with_min_containers(1)
+                .with_max_containers(5)
+                .with_buffer_containers(2)
+                .with_scaledown_window_secs(30),
+        );
+
+        assert_eq!(request.function_id, "fu-123");
+        assert_eq!(request.warm_pool_size_override, 0);
+        let settings = request.settings.unwrap();
+        assert_eq!(settings.min_containers, Some(1));
+        assert_eq!(settings.max_containers, Some(5));
+        assert_eq!(settings.buffer_containers, Some(2));
+        assert_eq!(settings.scaledown_window, Some(30));
+        assert_eq!(settings.scaleup_window, None);
+    }
+
+    #[test]
+    fn call_graph_response_maps_optional_fields() {
+        let graph = function_call_graph_from_response(api::FunctionGetCallGraphResponse {
+            inputs: vec![api::InputCallGraphInfo {
+                input_id: "in-1".to_string(),
+                status: api::generic_result::GenericStatus::Timeout as i32,
+                function_call_id: String::new(),
+                task_id: "ta-1".to_string(),
+            }],
+            function_calls: vec![api::FunctionCallCallGraphInfo {
+                function_call_id: "fc-1".to_string(),
+                parent_input_id: "in-1".to_string(),
+                function_name: "train".to_string(),
+                module_name: String::new(),
+            }],
+        });
+
+        assert_eq!(graph.inputs.len(), 1);
+        assert_eq!(graph.inputs[0].status, FunctionCallGraphStatus::Timeout);
+        assert_eq!(graph.inputs[0].function_call_id, None);
+        assert_eq!(graph.inputs[0].task_id.as_deref(), Some("ta-1"));
+        assert_eq!(graph.function_calls.len(), 1);
+        assert_eq!(graph.function_calls[0].function_call_id, "fc-1");
+        assert_eq!(
+            graph.function_calls[0].parent_input_id.as_deref(),
+            Some("in-1")
+        );
+        assert_eq!(
+            graph.function_calls[0].function_name.as_deref(),
+            Some("train")
+        );
+        assert_eq!(graph.function_calls[0].module_name, None);
+    }
 }

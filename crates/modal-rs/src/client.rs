@@ -8,14 +8,22 @@ use tonic::{Request, Status};
 use crate::api::modal_client_client::ModalClientClient;
 use crate::api::{AppGetOrCreateRequest, ObjectCreationType};
 use crate::app::{App, AppService};
+use crate::auth::AuthService;
+use crate::cloud_bucket_mount::CloudBucketMount;
+use crate::cls::ClsService;
 use crate::dict::DictService;
+use crate::domain::DomainService;
 use crate::environment::EnvironmentService;
 use crate::error::Result;
 use crate::function::FunctionService;
 use crate::image::ImageService;
+use crate::mount::MountService;
+use crate::network_file_system::NetworkFileSystemService;
 use crate::secret::SecretService;
+use crate::tunnel::TunnelService;
 use crate::utils::config::{ModalConfig, read_modal_config};
 use crate::volume::VolumeService;
+use crate::workspace::WorkspaceService;
 const CLIENT_VERSION: &str = "1.3.1";
 
 /// Options for getting or creating an app.
@@ -177,9 +185,24 @@ impl ModalClient {
         AppService::new(self)
     }
 
+    /// Access auth and token-flow operations via a namespaced service.
+    pub fn auth(&mut self) -> AuthService<'_> {
+        AuthService::new(self)
+    }
+
     /// Access app operations via a namespaced service (alias of `apps`).
     pub fn app(&mut self) -> AppService<'_> {
         AppService::new(self)
+    }
+
+    /// Access domain operations via a namespaced service.
+    pub fn domains(&mut self) -> DomainService<'_> {
+        DomainService::new(self)
+    }
+
+    /// Access domain operations via a namespaced service (alias of `domains`).
+    pub fn domain(&mut self) -> DomainService<'_> {
+        DomainService::new(self)
     }
 
     /// Access image operations via a namespaced service.
@@ -190,6 +213,31 @@ impl ModalClient {
     /// Access image operations via a namespaced service (alias of `images`).
     pub fn image(&mut self) -> ImageService<'_> {
         ImageService::new(self)
+    }
+
+    /// Construct a typed cloud bucket mount configuration.
+    pub fn cloud_bucket_mount(&self, bucket_name: impl Into<String>) -> CloudBucketMount {
+        CloudBucketMount::new(bucket_name)
+    }
+
+    /// Access mount operations via a namespaced service.
+    pub fn mounts(&mut self) -> MountService<'_> {
+        MountService::new(self)
+    }
+
+    /// Access mount operations via a namespaced service (alias of `mounts`).
+    pub fn mount(&mut self) -> MountService<'_> {
+        MountService::new(self)
+    }
+
+    /// Access network file system operations via a namespaced service.
+    pub fn network_file_systems(&mut self) -> NetworkFileSystemService<'_> {
+        NetworkFileSystemService::new(self)
+    }
+
+    /// Access network file system operations via a namespaced service (alias of `network_file_systems`).
+    pub fn network_file_system(&mut self) -> NetworkFileSystemService<'_> {
+        NetworkFileSystemService::new(self)
     }
 
     /// Access secret operations via a namespaced service.
@@ -222,9 +270,29 @@ impl ModalClient {
         FunctionService::new(self)
     }
 
+    /// Access deployed class operations via a namespaced service.
+    pub fn classes(&mut self) -> ClsService<'_> {
+        ClsService::new(self)
+    }
+
+    /// Access deployed class operations via a namespaced service (alias of `classes`).
+    pub fn cls(&mut self) -> ClsService<'_> {
+        ClsService::new(self)
+    }
+
     /// Access environment operations via a namespaced service.
     pub fn environments(&mut self) -> EnvironmentService<'_> {
         EnvironmentService::new(self)
+    }
+
+    /// Access explicit tunnel operations via a namespaced service.
+    pub fn tunnels(&mut self) -> TunnelService<'_> {
+        TunnelService::new(self)
+    }
+
+    /// Access explicit tunnel operations via a namespaced service (alias of `tunnels`).
+    pub fn tunnel(&mut self) -> TunnelService<'_> {
+        TunnelService::new(self)
     }
 
     /// Access volume operations via a namespaced service.
@@ -235,6 +303,16 @@ impl ModalClient {
     /// Access volume operations via a namespaced service (alias of `volumes`).
     pub fn volume(&mut self) -> VolumeService<'_> {
         VolumeService::new(self)
+    }
+
+    /// Access workspace utility operations via a namespaced service.
+    pub fn workspaces(&mut self) -> WorkspaceService<'_> {
+        WorkspaceService::new(self)
+    }
+
+    /// Access workspace utility operations via a namespaced service (alias of `workspaces`).
+    pub fn workspace(&mut self) -> WorkspaceService<'_> {
+        WorkspaceService::new(self)
     }
 
     /// Resolve the image builder version to use.

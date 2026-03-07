@@ -26,14 +26,22 @@ crates/modal-rs/
 └── src/
     ├── lib.rs
     ├── client.rs
+    ├── auth.rs
     ├── app.rs
+    ├── cls.rs
+    ├── cloud_bucket_mount.rs
+    ├── domain.rs
     ├── function.rs
     ├── image.rs
+    ├── mount.rs
+    ├── network_file_system.rs
     ├── secret.rs
     ├── volume.rs
     ├── sandbox.rs
+    ├── tunnel.rs
     ├── dict.rs
     ├── environment.rs
+    ├── workspace.rs
     ├── output.rs
     ├── api.proto
     └── task_command_router.proto
@@ -61,6 +69,16 @@ crates/modal-rs/
   - Dict values use Protocol 2.
 - Output streaming:
   - Use `output::enable_output` / `enable_output_with` when log output is required.
+- Classes and function control:
+  - `src/cls.rs` is the typed home for deployed class lookup/binding (`ClassGet` + `FunctionBindParams`).
+  - `src/function.rs` owns user-facing function stats, scheduling updates, and call-graph helpers; raw `Map*` orchestration RPCs are intentionally not wrapped yet.
+- Explicit tunnel lifecycle:
+  - `TunnelStart` / `TunnelStop` are wrapped in `src/tunnel.rs`, not `src/sandbox.rs`, because the proto RPCs are global and do not take a sandbox identifier.
+- Image and shared storage:
+  - `src/image.rs` includes explicit private-registry constructors for static credentials, AWS ECR, and GCP Artifact Registry.
+  - `src/cloud_bucket_mount.rs` is a typed config wrapper, not a service namespace.
+  - `src/mount.rs` and `src/network_file_system.rs` own the public mount/shared-storage surfaces.
+  - `src/blob_transfer.rs` centralizes blob upload/download helpers used by large mount/shared-storage payloads.
 
 ## Testing
 

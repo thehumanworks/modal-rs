@@ -11,11 +11,10 @@ After this work lands, the Rust crate will expose the remaining account-level an
 ## Progress
 
 - [x] (2026-03-07 12:09Z) Collected the auth, domain, workspace, and tunnel gap set from `api.proto`.
-- [ ] Add token-flow and auth-token helpers as public Rust services or helper types.
-- [ ] Add domain management support.
-- [ ] Add workspace utility support.
-- [ ] Decide whether `TunnelStart` and `TunnelStop` should be part of `sandbox.rs` or a new tunnel-specific module.
-- [ ] Add tests, exports, and docs updates.
+- [x] (2026-03-07 13:55Z) Confirmed the existing service-namespace pattern in `client.rs`, `app.rs`, `environment.rs`, and `sandbox.rs`, then chose additive `auth.rs`, `domain.rs`, `workspace.rs`, and `tunnel.rs` modules.
+- [x] (2026-03-07 14:02Z) Added typed auth/token-flow, domain, workspace, and explicit tunnel service wrappers plus focused unit tests and `ModalClient`/`lib.rs` exports.
+- [x] (2026-03-07 14:06Z) Ran `cargo fmt --all`, `cargo clippy -p modal-rs -- -D warnings`, `cargo test -p modal-rs`, and `cargo build -p modal-rs --release` successfully.
+- [x] (2026-03-07 14:06Z) Updated architecture/product surface docs and durable AGENTS notes for the new public API placement.
 
 ## Surprises & Discoveries
 
@@ -25,6 +24,8 @@ After this work lands, the Rust crate will expose the remaining account-level an
   Evidence: `crates/modal-rs/src/api.proto`.
 - Observation: Rust already has ad hoc tunnel behavior inside `sandbox.rs` for SSH and published ports, but no direct wrapper for the explicit tunnel service.
   Evidence: `crates/modal-rs/src/sandbox.rs` and `api.proto` `TunnelStart` / `TunnelStop`.
+- Observation: `WorkspaceNameLookupResponse.workspace_name` is marked deprecated at the proto level, so mapping it directly triggers warnings without an explicit narrow allow.
+  Evidence: `crates/modal-rs/src/api.proto` `WorkspaceNameLookupResponse` and `cargo clippy -p modal-rs -- -D warnings`.
 
 ## Decision Log
 
@@ -34,10 +35,20 @@ After this work lands, the Rust crate will expose the remaining account-level an
 - Decision: Defer any browser- or CLI-specific auth UX; expose typed Rust API only.
   Rationale: The goal is crate parity, not a separate interactive auth tool.
   Date/Author: 2026-03-07 / Codex
+- Decision: Add a dedicated `crates/modal-rs/src/tunnel.rs` / `TunnelService` surface instead of extending `SandboxService` with `TunnelStart` / `TunnelStop`.
+  Rationale: The explicit tunnel RPCs are global and their requests contain only a port plus tunnel settings, not a sandbox identifier, so placing them under `SandboxService` would imply a false sandbox-scoped contract.
+  Date/Author: 2026-03-07 / Codex
+- Decision: Collect `WorkspaceBillingReport` into `Vec<WorkspaceBillingReportEntry>` instead of exposing the raw tonic stream.
+  Rationale: The plan requires typed Rust-facing helpers rather than raw generated response streams, and a collected vector covers the parity surface with simpler offline tests.
+  Date/Author: 2026-03-07 / Codex
 
 ## Outcomes & Retrospective
 
-Initial state: the crate connects with static credentials and environment overrides, but it cannot drive token flows, domain management, or workspace reports. Completion means these administrative capabilities are available to Rust callers through typed APIs and documented location choices.
+Initial state: the crate connected with static credentials and environment overrides, but it could not drive token flows, domain management, or workspace reports, and it had no wrapper for explicit tunnel lifecycle RPCs.
+
+Final state: `ModalClient` now exposes typed `AuthService`, `DomainService`, `WorkspaceService`, and `TunnelService` namespaces. Auth covers `AuthTokenGet`, token-flow create/wait, and token introspection; domain management covers create/list/certificate verification; workspace utilities cover lookup plus collected billing-report results; and explicit tunnel start/stop live in their own module while sandbox tunnel discovery remains in `sandbox.rs`.
+
+Lessons learned: the proto surface around workspace naming is already mid-migration toward `username`, so the Rust mapping keeps `workspace_name` optional and explicitly documents the deprecation. The tunnel split was justified by direct proto evidence rather than aesthetic preference.
 
 ## Context and Orientation
 
@@ -69,6 +80,13 @@ After implementation:
     cargo test -p modal-rs
     cargo build -p modal-rs --release
 
+Observed completion run from `/Users/mish/sandboxes/modal-rs`:
+
+    cargo fmt --all
+    cargo clippy -p modal-rs -- -D warnings
+    cargo test -p modal-rs
+    cargo build -p modal-rs --release
+
 ## Validation and Acceptance
 
 Acceptance is met when a Rust user can:
@@ -79,6 +97,12 @@ Acceptance is met when a Rust user can:
 - Start or stop explicit tunnels if the final design exposes them.
 
 Tests must cover streaming or polling behavior where applicable and preserve the crate’s green standard quality gates.
+
+Validation completed in this run:
+
+- `cargo clippy -p modal-rs -- -D warnings` completed successfully after a single fix batch.
+- `cargo test -p modal-rs` passed with 119 unit tests and 6 doctests.
+- `cargo build -p modal-rs --release` completed successfully.
 
 ## Idempotence and Recovery
 
@@ -92,14 +116,35 @@ This work is additive and can be landed domain by domain inside the plan. If tun
     - workspace: WorkspaceNameLookup, WorkspaceBillingReport
     - tunnels: TunnelStart, TunnelStop
 
+    Verification snapshot:
+    - `cargo clippy -p modal-rs -- -D warnings` -> success
+    - `cargo test -p modal-rs` -> `test result: ok. 119 passed; 0 failed; 0 ignored; ...`
+    - `cargo test -p modal-rs` doctests -> `test result: ok. 6 passed; 0 failed; ...`
+    - `cargo build -p modal-rs --release` -> `Finished release profile [optimized] target(s) ...`
+
 ## Interfaces and Dependencies
 
 Expected files and surfaces:
 
 - `crates/modal-rs/src/client.rs`
-- New modules for token flow, domains, and workspace utilities
-- Possibly `crates/modal-rs/src/sandbox.rs` if tunnel start/stop is placed there
+- `crates/modal-rs/src/auth.rs`
+- `crates/modal-rs/src/domain.rs`
+- `crates/modal-rs/src/workspace.rs`
+- `crates/modal-rs/src/tunnel.rs`
 - `crates/modal-rs/src/lib.rs`
 - `docs/product-specs/modal-rs-surface.md`
 
 The final public API should keep auth and workspace concerns separate from workload object types while still being reachable from `ModalClient`.
+
+Implemented public surfaces:
+
+- `ModalClient::auth() -> AuthService<'_>`
+- `ModalClient::domains()` / `ModalClient::domain() -> DomainService<'_>`
+- `ModalClient::workspaces()` / `ModalClient::workspace() -> WorkspaceService<'_>`
+- `ModalClient::tunnels()` / `ModalClient::tunnel() -> TunnelService<'_>`
+- `AuthService::{auth_token, create_token_flow, wait_token_flow, token_info}`
+- `DomainService::{create, list, verify_certificate}`
+- `WorkspaceService::{lookup, billing_report}`
+- `TunnelService::{start, stop}`
+
+Change note: 2026-03-07 update adds the typed admin/workspace/tunnel service surface, records the tunnel-module placement decision, and captures the successful verification commands and outcomes.

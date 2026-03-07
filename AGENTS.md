@@ -107,6 +107,19 @@ with explicit status markers.
 
 ## modal-rs notes
 
+- **Admin and workspace service surface**
+  - `crates/modal-rs/src/auth.rs` wraps `AuthTokenGet`, `TokenFlowCreate`, `TokenFlowWait`, and `TokenInfoGet` with typed Rust structs (`TokenFlow`, `TokenInfo`, `ModalCredentials`) instead of exposing raw request/response protos.
+  - `crates/modal-rs/src/domain.rs` wraps `DomainCreate`, `DomainList`, and `DomainCertificateVerify` with typed domain/DNS status structs.
+  - `crates/modal-rs/src/workspace.rs` wraps `WorkspaceNameLookup` and collects the streamed `WorkspaceBillingReport` RPC into typed billing entries.
+- **Image and shared-storage surface**
+  - `crates/modal-rs/src/image.rs` supports authenticated registry images through explicit constructors for static credentials, AWS ECR, and GCP Artifact Registry.
+  - `crates/modal-rs/src/cloud_bucket_mount.rs` is a typed config wrapper over the protobuf `CloudBucketMount` message; keep validation local (`requester_pays` requires credentials, `key_prefix` must end in `/`).
+  - `crates/modal-rs/src/mount.rs` owns explicit immutable mount objects and uploads files by checksum via `MountPutFile`.
+  - `crates/modal-rs/src/network_file_system.rs` is the public Rust wrapper for the `SharedVolume*` protobuf family; keep product-facing naming aligned with `NetworkFileSystem`.
+  - Blob-backed uploads/downloads shared by mounts and network file systems live in `crates/modal-rs/src/blob_transfer.rs`; use blob storage for payloads at or above 4 MiB.
+- **Explicit tunnels**
+  - `crates/modal-rs/src/tunnel.rs` owns `TunnelStart` / `TunnelStop` because those RPCs are global and do not take a sandbox ID.
+  - `crates/modal-rs/src/sandbox.rs` remains the home for sandbox-scoped tunnel discovery (`SandboxGetTunnels`) and SSH helpers.
 - **Function invocation (`Function.remote` / `Function.spawn`)**
   - Use the libmodal-style invocation flow (`FunctionMap` with `FUNCTION_CALL_TYPE_UNARY`) rather than the legacy `FunctionAsyncInvoke` path.
   - **Input encoding:** prefer `DATA_FORMAT_CBOR` when advertised in `FunctionHandleMetadata.supported_input_formats`; fall back to `DATA_FORMAT_PICKLE` when CBOR isn't supported.
@@ -124,6 +137,10 @@ with explicit status markers.
   - `crates/modal-rs/src/app.rs` now wraps control-plane app lifecycle RPCs with typed helpers for list, deploy, publish, deployment history, layout, object/tag reads and writes, stop, and rollback.
   - `AppService::get_objects` should default `only_class_function = true` to match newer Modal clients and avoid placeholder method functions in object listings.
   - `crates/modal-rs/src/environment.rs` now supports create, get-or-create, update, list, and delete; generated `EnvironmentUpdateRequest` string wrapper fields map to `Option<String>` in Rust, not `prost_types::StringValue`.
+- **Classes and advanced function control**
+  - `crates/modal-rs/src/cls.rs` wraps `ClassGet` plus `FunctionBindParams` so deployed classes can be looked up as `Cls` handles and instantiated into `ClsInstance` method `Function`s.
+  - Class parameter binding currently supports `PARAM_SERIALIZATION_FORMAT_PROTO` with string/int/bool/bytes values and rejects the legacy pickle-serialized path.
+  - `crates/modal-rs/src/function.rs` now wraps `FunctionGetCurrentStats`, `FunctionUpdateSchedulingParams`, and `FunctionGetCallGraph` with typed Rust structs; raw `Map*` orchestration RPCs remain intentionally unexposed pending a higher-level API design.
 - **Crates.io release automation**
   - `.github/workflows/publish-modal-rs.yml` publishes `modal-rs` automatically when a push to `main` changes `crates/modal-rs/Cargo.toml`'s version and that version is not already on crates.io.
   - The workflow depends on the repository secret `CARGO_REGISTRY_TOKEN`.

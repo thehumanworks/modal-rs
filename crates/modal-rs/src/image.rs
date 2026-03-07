@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use crate::api::generic_result::GenericStatus;
 use crate::api::{
     BaseImage, GpuConfig, Image as ImageProto, ImageDeleteRequest, ImageFromIdRequest,
-    ImageGetOrCreateRequest, ImageJoinStreamingRequest,
+    ImageGetOrCreateRequest, ImageJoinStreamingRequest, ImageRegistryConfig, RegistryAuthType,
 };
 use crate::app::App;
 use crate::client::ModalClient;
@@ -79,6 +79,21 @@ impl Image {
         }
     }
 
+    /// Create an Image from a private registry using static credentials stored in a Secret.
+    pub fn from_registry_with_static_credentials(tag: impl Into<String>, secret: &Secret) -> Self {
+        Self::from_registry_with_auth(tag, secret.id().to_string(), RegistryAuthType::StaticCreds)
+    }
+
+    /// Create an Image from AWS ECR using credentials stored in a Secret.
+    pub fn from_aws_ecr(tag: impl Into<String>, secret: &Secret) -> Self {
+        Self::from_registry_with_auth(tag, secret.id().to_string(), RegistryAuthType::Aws)
+    }
+
+    /// Create an Image from GCP Artifact Registry using credentials stored in a Secret.
+    pub fn from_gcp_artifact_registry(tag: impl Into<String>, secret: &Secret) -> Self {
+        Self::from_registry_with_auth(tag, secret.id().to_string(), RegistryAuthType::Gcp)
+    }
+
     /// Get the image ID.
     pub fn id(&self) -> Result<&str> {
         self.id
@@ -89,6 +104,23 @@ impl Image {
     /// Check if the image has been built.
     pub fn is_built(&self) -> bool {
         self.id.is_some()
+    }
+
+    fn from_registry_with_auth(
+        tag: impl Into<String>,
+        secret_id: String,
+        registry_auth_type: RegistryAuthType,
+    ) -> Self {
+        Self {
+            id: None,
+            tag: Some(tag.into()),
+            base_image_id: None,
+            layers: vec![ImageLayer::default()],
+            image_registry_config: Some(ImageRegistryConfig {
+                registry_auth_type: registry_auth_type as i32,
+                secret_id,
+            }),
+        }
     }
 
     /// Extend an image with a list of shell commands to run.
@@ -689,6 +721,43 @@ mod tests {
             Error::Status(status) => assert_eq!(status.code(), tonic::Code::FailedPrecondition),
             other => panic!("expected Error::Status, got: {other:?}"),
         }
+    }
+
+    #[test]
+    fn registry_auth_helpers_set_image_registry_config() {
+        let secret = Secret::new("st-123", Some("registry".to_string()));
+
+        let image = Image::from_registry_with_static_credentials("private.example/app:1", &secret);
+        assert_eq!(image.tag.as_deref(), Some("private.example/app:1"));
+        assert_eq!(
+            image.image_registry_config,
+            Some(ImageRegistryConfig {
+                registry_auth_type: RegistryAuthType::StaticCreds as i32,
+                secret_id: "st-123".to_string(),
+            })
+        );
+
+        let image = Image::from_aws_ecr(
+            "123456789012.dkr.ecr.us-east-1.amazonaws.com/app:1",
+            &secret,
+        );
+        assert_eq!(
+            image
+                .image_registry_config
+                .as_ref()
+                .map(|config| config.registry_auth_type),
+            Some(RegistryAuthType::Aws as i32)
+        );
+
+        let image =
+            Image::from_gcp_artifact_registry("us-docker.pkg.dev/project/repo/app:1", &secret);
+        assert_eq!(
+            image
+                .image_registry_config
+                .as_ref()
+                .map(|config| config.registry_auth_type),
+            Some(RegistryAuthType::Gcp as i32)
+        );
     }
 
     #[test]

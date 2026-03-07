@@ -16,14 +16,22 @@ modal-rs/
 ├── crates/modal-rs/
 │   ├── src/
 │   │   ├── client.rs              # connection, auth/config, service namespaces
+│   │   ├── auth.rs                # auth token + token-flow helpers
 │   │   ├── app.rs                 # app lifecycle + logs
+│   │   ├── cls.rs                 # deployed class lookup + binding
+│   │   ├── cloud_bucket_mount.rs  # typed external bucket mount config
+│   │   ├── domain.rs              # custom-domain management
 │   │   ├── function.rs            # function lookup/invoke/spawn
 │   │   ├── image.rs               # image builder abstractions
+│   │   ├── mount.rs               # explicit mount objects + upload flows
+│   │   ├── network_file_system.rs # shared-volume APIs under product-facing naming
 │   │   ├── sandbox.rs             # sandbox lifecycle + exec + tunnels
+│   │   ├── tunnel.rs              # explicit tunnel start/stop APIs
 │   │   ├── volume.rs              # volume upload/download/listing helpers
 │   │   ├── dict.rs                # dict APIs + serialization interop
 │   │   ├── secret.rs              # secret lifecycle
 │   │   ├── environment.rs         # environment APIs
+│   │   ├── workspace.rs           # workspace lookup + billing reports
 │   │   ├── output.rs              # optional output streaming gate
 │   │   ├── api.proto              # control-plane proto source
 │   │   └── task_command_router.proto

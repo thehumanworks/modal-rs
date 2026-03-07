@@ -72,21 +72,30 @@ pub(crate) use modal::task_command_router;
 
 pub mod agent_images;
 pub mod app;
+pub mod auth;
+pub(crate) mod blob_transfer;
 pub mod cbor;
 pub mod client;
+pub mod cloud_bucket_mount;
+pub mod cls;
 pub mod config;
 pub mod dict;
+pub mod domain;
 pub mod environment;
 pub mod error;
 pub mod function;
 pub mod image;
+pub mod mount;
+pub mod network_file_system;
 pub mod output;
 pub mod pickle;
 pub mod sandbox;
 pub mod sandbox_filesystem;
 pub mod secret;
+pub mod tunnel;
 pub(crate) mod utils;
 pub mod volume;
+pub mod workspace;
 
 // Key public types
 pub use agent_images::{AgentImageBuilder, AgentImageKind, BaseImageOptions};
@@ -100,18 +109,39 @@ pub use app::{
     AppPublishOptions, AppPublishResult, AppPublishWarning, AppPublishWarningType, AppService,
     AppSetObjectsOptions,
 };
+pub use auth::{
+    AuthService, ModalCredentials, ServiceUserIdentityInfo, TokenFlow, TokenFlowCreateOptions,
+    TokenFlowWaitResult, TokenInfo, TokenInfoIdentity, UserIdentityInfo,
+};
 pub use client::{AppOptions, ModalClient};
+pub use cloud_bucket_mount::{CloudBucketMount, CloudBucketMountMetadataTtl};
+pub use cls::{Cls, ClsFromNameOptions, ClsInstance, ClsParameterValue, ClsService};
 pub use dict::{
     Dict, DictContentsStream, DictCreateOptions, DictDeleteOptions, DictFromNameOptions, DictInfo,
     DictListOptions, DictService,
+};
+pub use domain::{
+    DomainCertificateStatus, DomainCreateResult, DomainDnsRecord, DomainDnsRecordType, DomainInfo,
+    DomainService,
 };
 pub use environment::{
     EnvironmentInfo, EnvironmentMetadataInfo, EnvironmentService, EnvironmentUpdateOptions,
 };
 pub use error::{Error, Result};
-pub use function::{Function, FunctionCall, FunctionFromNameOptions, FunctionService};
+pub use function::{
+    Function, FunctionCall, FunctionCallGraph, FunctionCallGraphCall, FunctionCallGraphInput,
+    FunctionCallGraphStatus, FunctionCurrentStats, FunctionFromNameOptions,
+    FunctionSchedulingParams, FunctionService,
+};
 pub use image::{Image, ImageDockerfileCommandsOptions, ImageService};
 pub use modal::client::FileDescriptor;
+pub use mount::{Mount, MountCreateOptions, MountFromNameOptions, MountService, MountUploadFile};
+pub use network_file_system::{
+    NetworkFileSystem, NetworkFileSystemCloudProvider, NetworkFileSystemCreateOptions,
+    NetworkFileSystemFileEntry, NetworkFileSystemFileType, NetworkFileSystemFromNameOptions,
+    NetworkFileSystemInfo, NetworkFileSystemRemoveOptions, NetworkFileSystemService,
+    NetworkFileSystemUploadFile,
+};
 pub use output::{
     OutputLogEntry, OutputOptions, enable_output, enable_output_with, output_enabled,
 };
@@ -128,9 +158,14 @@ pub use secret::{
     Secret, SecretDeleteOptions, SecretFromMapOptions, SecretFromNameOptions, SecretInfo,
     SecretListOptions, SecretService,
 };
+pub use tunnel::{TunnelEndpoint, TunnelProtocol, TunnelService, TunnelStartOptions};
 pub use volume::{
     Volume, VolumeCopyOptions, VolumeCreateOptions, VolumeDeleteOptions, VolumeDownloadOptions,
     VolumeDownloadStream, VolumeFileEntry, VolumeFileType, VolumeFromNameOptions,
     VolumeListFilesOptions, VolumeListOptions, VolumeRemoveOptions, VolumeService,
     VolumeUploadFile, VolumeUploadOptions,
+};
+pub use workspace::{
+    WorkspaceBillingReportEntry, WorkspaceBillingReportOptions, WorkspaceLookupInfo,
+    WorkspaceService,
 };
