@@ -73,6 +73,7 @@ pub(crate) use modal::task_command_router;
 pub mod agent_images;
 pub mod app;
 pub mod auth;
+pub mod authoring;
 pub(crate) mod blob_transfer;
 pub mod cbor;
 pub mod client;
@@ -113,6 +114,7 @@ pub use auth::{
     AuthService, ModalCredentials, ServiceUserIdentityInfo, TokenFlow, TokenFlowCreateOptions,
     TokenFlowWaitResult, TokenInfo, TokenInfoIdentity, UserIdentityInfo,
 };
+pub use authoring::{Cron, Period, Retries, Schedule, SchedulerPlacement};
 pub use client::{AppOptions, ModalClient};
 pub use cloud_bucket_mount::{CloudBucketMount, CloudBucketMountMetadataTtl};
 pub use cls::{Cls, ClsFromNameOptions, ClsInstance, ClsParameterValue, ClsService};

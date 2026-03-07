@@ -72,6 +72,9 @@ crates/modal-rs/
 - Classes and function control:
   - `src/cls.rs` is the typed home for deployed class lookup/binding (`ClassGet` + `FunctionBindParams`).
   - `src/function.rs` owns user-facing function stats, scheduling updates, and call-graph helpers; raw `Map*` orchestration RPCs are intentionally not wrapped yet.
+- Authoring metadata:
+  - `src/authoring.rs` owns stable, data-only authoring metadata (`Schedule`, `Retries`, `SchedulerPlacement`) for future builder APIs.
+  - Keep deprecated scheduler-placement proto fields out of the stable Rust surface even if upstream Python still exposes them experimentally.
 - Explicit tunnel lifecycle:
   - `TunnelStart` / `TunnelStop` are wrapped in `src/tunnel.rs`, not `src/sandbox.rs`, because the proto RPCs are global and do not take a sandbox identifier.
 - Image and shared storage:
