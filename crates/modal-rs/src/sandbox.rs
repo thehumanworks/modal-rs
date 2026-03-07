@@ -1776,7 +1776,11 @@ async fn create_sandbox_inner(
     Ok(Sandbox::new(sandbox_id))
 }
 
-fn sandbox_definition(image_id: &str, secret_ids: Vec<String>, options: SandboxOptions) -> SandboxProto {
+fn sandbox_definition(
+    image_id: &str,
+    secret_ids: Vec<String>,
+    options: SandboxOptions,
+) -> SandboxProto {
     let volume_mounts = options
         .volume_mounts
         .into_iter()
@@ -1794,26 +1798,26 @@ fn sandbox_definition(image_id: &str, secret_ids: Vec<String>, options: SandboxO
             port: *port,
             unencrypted: false,
             tunnel_type: Some(TunnelType::Unspecified as i32),
-        }))
-    };
+        }));
+    }
 
     if let Some(unencrypted_ports) = options.unencrypted_ports {
         open_ports.extend(unencrypted_ports.iter().map(|port| PortSpec {
             port: *port,
             unencrypted: true,
             tunnel_type: None,
-        }))
-    };
+        }));
+    }
 
     if let Some(h2_ports) = options.h2_ports {
         open_ports.extend(h2_ports.iter().map(|port| PortSpec {
             port: *port,
             unencrypted: false,
             tunnel_type: Some(TunnelType::H2 as i32),
-        }))
-    };
+        }));
+    }
 
-    let sandbox_definition = SandboxProto {
+    SandboxProto {
         image_id: image_id.to_string(),
         entrypoint_args: options.entrypoint_args,
         timeout_secs: options.timeout_secs,
