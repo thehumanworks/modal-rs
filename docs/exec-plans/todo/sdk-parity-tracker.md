@@ -19,7 +19,7 @@ After this work is complete, `crates/modal-rs` will cover the missing Modal SDK 
 - [ ] Complete `docs/exec-plans/todo/sandbox-snapshots-and-connectivity.md`.
 - [ ] Complete `docs/exec-plans/todo/volume-lifecycle-extras.md`.
 - [x] (2026-03-07 14:06Z) Completed `docs/exec-plans/completed/auth-domains-workspace-and-tunnels.md`.
-- [ ] Complete `docs/exec-plans/todo/python-app-authoring-surface.md`.
+- [x] (2026-03-07 18:38Z) Completed `docs/exec-plans/completed/python-app-authoring-surface.md`.
 - [ ] Update `docs/product-specs/` to reflect the final public surface after each completed domain plan.
 
 ## Surprises & Discoveries
@@ -45,7 +45,7 @@ After this work is complete, `crates/modal-rs` will cover the missing Modal SDK 
 
 ## Outcomes & Retrospective
 
-Initial state: the parity audit is complete and this tracker names the implementation streams. Current state: app/environment lifecycle, auth/domain/workspace/tunnels, classes/function control, and images/mounts/shared storage are complete with green crate quality gates; the remaining work is queues/proxies, sandbox snapshots/connectivity, volume extras, and Python app authoring. Completion means each child plan is either executed to green quality gates or explicitly closed with a documented product-scope decision.
+Initial state: the parity audit is complete and this tracker names the implementation streams. Current state: app/environment lifecycle, auth/domain/workspace/tunnels, classes/function control, images/mounts/shared storage, and the first Python app-authoring metadata subset are complete with green crate quality gates; the remaining work is queues/proxies, sandbox snapshots/connectivity, and volume extras. Completion means each child plan is either executed to green quality gates or explicitly closed with a documented product-scope decision.
 
 ## Context and Orientation
 
@@ -103,4 +103,4 @@ The source-of-truth interfaces for this tracker are:
 
 Each child plan must define the Rust module names, public exports, tests, and verification commands for its own capability family.
 
-Change note (2026-03-07 / Codex): reviewed the plan set for fresh-context pickup, changed the status model from `active` to `todo`, and updated this tracker to instruct future contributors to move one plan into `active` only when implementation starts. Later the tracker was updated to reflect the completed app/environment, auth/domain/workspace/tunnel, class/function-control, and image/mount/shared-storage plans.
+Change note (2026-03-07 / Codex): reviewed the plan set for fresh-context pickup, changed the status model from `active` to `todo`, and updated this tracker to instruct future contributors to move one plan into `active` only when implementation starts. Later the tracker was updated to reflect the completed app/environment, auth/domain/workspace/tunnel, class/function-control, image/mount/shared-storage, and Python app-authoring metadata plans.

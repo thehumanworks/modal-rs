@@ -18,6 +18,7 @@ modal-rs/
 │   │   ├── client.rs              # connection, auth/config, service namespaces
 │   │   ├── auth.rs                # auth token + token-flow helpers
 │   │   ├── app.rs                 # app lifecycle + logs
+│   │   ├── authoring.rs           # typed proto-backed authoring metadata
 │   │   ├── cls.rs                 # deployed class lookup + binding
 │   │   ├── cloud_bucket_mount.rs  # typed external bucket mount config
 │   │   ├── domain.rs              # custom-domain management
@@ -50,6 +51,7 @@ modal-rs/
 ## Invariants
 
 - Prefer typed option structs with `Default` for additive API evolution.
+- Keep data-only authoring metadata (`Schedule`, `Retries`, `SchedulerPlacement`) separate from RPC service namespaces until the crate has a Rust-native function-definition story.
 - Keep protobuf definitions in `src/*.proto`; do not hand-edit generated output.
 - Keep serialization parity for Dict/function payloads explicit (CBOR/Pickle handling).
 - Maintain deterministic offline unit tests for SDK behavior.

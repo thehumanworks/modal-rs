@@ -9,6 +9,7 @@ This directory tracks expected `modal-rs` SDK behavior and parity targets.
 
 ## Focus areas
 
+- [~] App/function authoring metadata parity (schedule, retry policy, stable placement fields).
 - [~] Function invocation parity (`Function.remote`, `Function.spawn`) including CBOR/Pickle behavior.
 - [~] Sandbox lifecycle and exec-stream behavior.
 - [~] Volume APIs (v2 helpers and large transfer behavior).

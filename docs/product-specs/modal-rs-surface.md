@@ -5,6 +5,7 @@ the `0.1.1` publish.
 
 ## Service domains
 
+- Authoring metadata: `Schedule`, `Cron`, `Period`, `Retries`, `SchedulerPlacement`
 - Auth: `AuthService`, token-flow helpers (`TokenFlow`, `TokenFlowCreateOptions`, `TokenInfo`, `ModalCredentials`)
 - Apps: `App`, `AppService`, lifecycle management (`AppInfo`, deploy/publish/history/layout/object/tag helpers), log streaming (`AppLogs*` types)
 - Classes: `Cls`, `ClsService`, instance binding (`ClsInstance`, `ClsFromNameOptions`, `ClsParameterValue`)
@@ -28,6 +29,10 @@ the `0.1.1` publish.
 - App enums: `AppDeployVisibility`, `AppState`, `AppStopSource`
 - Output gate: `enable_output`, `enable_output_with`, `output_enabled`
 - Error model: `Error`, `Result`
+- Authoring metadata values:
+  - `Schedule` as the stable enum wrapper for scheduled execution
+  - `Retries` with `Duration`-based delay fields
+  - `SchedulerPlacement` limited to stable placement fields
 - Serialization helpers:
   - CBOR in `cbor`
   - Pickle in `pickle` (including protocol-specific behavior for Dict/function payloads)
@@ -36,6 +41,10 @@ the `0.1.1` publish.
 
 - App lifecycle management now includes environment-scoped listing, deploy/publish flows, deployment history, tag/object reads and writes, stop, and rollback helpers.
 - `AppService::get_objects` defaults `only_class_function = true` to match newer Modal clients that avoid placeholder method functions.
+- Authoring metadata now includes typed wrappers for proto-backed schedule, retry, and scheduler-placement configuration without exposing generated protobufs.
+- `Cron` keeps timezone optional in Rust even though Python defaults to `UTC`; callers that want Python-equivalent behavior should set the timezone explicitly.
+- `Retries` uses `std::time::Duration` publicly and currently validates the same product-facing bounds as the Python client (`backoff_coefficient` `1.0..=10.0`, `initial_delay` up to `60s`, `max_delay` `1s..=60s`).
+- `SchedulerPlacement` intentionally excludes deprecated proto fields (`zone`, `lifecycle`, `instance_types`) even though Python still exposes them under an experimental helper.
 - Auth management now includes `AuthTokenGet`, token-flow create/wait helpers, and token introspection through typed `AuthService` APIs.
 - Deployed classes can now be resolved through `ClassGet`; `Cls::instance` / `Cls::instance_with_parameters` bind methods as `Function` handles through the class service function.
 - Class parameter binding currently supports the proto-backed schema path (`PARAM_SERIALIZATION_FORMAT_PROTO`) with string/int/bool/bytes values.
@@ -55,5 +64,6 @@ the `0.1.1` publish.
 
 ## Out of scope
 
+- A Rust equivalent of Python's decorator-based app authoring (`App.function`, ASGI/WSGI/FastAPI/web endpoint helpers, batching decorators) remains out of scope until the crate has a coherent function-definition and packaging story.
 - Raw `MapAwait` / `MapCheckInputs` / `MapStartOrContinue` orchestration RPCs remain unwrapped until the SDK grows a higher-level async-map surface.
 - `crates/agi` behavior and CLI APIs are intentionally out of scope for this spec set.

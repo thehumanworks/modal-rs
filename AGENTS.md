@@ -143,6 +143,10 @@ with explicit status markers.
   - `crates/modal-rs/src/cls.rs` wraps `ClassGet` plus `FunctionBindParams` so deployed classes can be looked up as `Cls` handles and instantiated into `ClsInstance` method `Function`s.
   - Class parameter binding currently supports `PARAM_SERIALIZATION_FORMAT_PROTO` with string/int/bool/bytes values and rejects the legacy pickle-serialized path.
   - `crates/modal-rs/src/function.rs` now wraps `FunctionGetCurrentStats`, `FunctionUpdateSchedulingParams`, and `FunctionGetCallGraph` with typed Rust structs; raw `Map*` orchestration RPCs remain intentionally unexposed pending a higher-level API design.
+- **Authoring metadata boundary**
+  - `crates/modal-rs/src/authoring.rs` is the stable home for proto-backed authoring metadata (`Schedule`, `Cron`, `Period`, `Retries`, `SchedulerPlacement`) before any future Rust-native function/app builder exists.
+  - Keep `SchedulerPlacement` limited to stable proto fields (`regions`, `nonpreemptible`); do not expose deprecated placement fields just because Python's experimental helper still accepts them.
+  - `Retries` uses `std::time::Duration` publicly, but current validation should preserve the Python client's observed product bounds (`backoff_coefficient` `1.0..=10.0`, `initial_delay` up to `60s`, `max_delay` `1s..=60s`).
 - **Crates.io release automation**
   - `.github/workflows/publish-modal-rs.yml` publishes `modal-rs` automatically when a push to `main` changes `crates/modal-rs/Cargo.toml`'s version and that version is not already on crates.io.
   - The workflow depends on the repository secret `CARGO_REGISTRY_TOKEN`.
