@@ -382,6 +382,9 @@ impl Retries {
             ));
         }
 
+        validate_millisecond_precision("initial_delay", self.initial_delay)?;
+        validate_millisecond_precision("max_delay", self.max_delay)?;
+
         Ok(())
     }
 }
@@ -538,6 +541,16 @@ fn optional_trimmed_optional(value: Option<&str>) -> Option<String> {
     value.and_then(optional_trimmed)
 }
 
+fn validate_millisecond_precision(label: &str, duration: Duration) -> Result<()> {
+    if duration.subsec_nanos() % 1_000_000 != 0 {
+        return Err(Error::Invalid(format!(
+            "{label} must use whole-millisecond precision"
+        )));
+    }
+
+    Ok(())
+}
+
 fn duration_to_millis(label: &str, duration: Duration) -> Result<u32> {
     u32::try_from(duration.as_millis())
         .map_err(|_| Error::Invalid(format!("{label} exceeds the supported protobuf range")))
@@ -634,6 +647,23 @@ mod tests {
             .validate()
             .unwrap_err();
         assert!(matches!(err, Error::Invalid(_)));
+    }
+
+    #[test]
+    fn retries_require_whole_millisecond_precision() {
+        let err = Retries::new(1)
+            .with_initial_delay(Duration::from_nanos(1_000_001))
+            .validate()
+            .unwrap_err();
+        assert!(matches!(err, Error::Invalid(_)));
+        assert!(format!("{err}").contains("whole-millisecond"));
+
+        let err = Retries::new(1)
+            .with_max_delay(Duration::from_secs(1) + Duration::from_nanos(1))
+            .validate()
+            .unwrap_err();
+        assert!(matches!(err, Error::Invalid(_)));
+        assert!(format!("{err}").contains("whole-millisecond"));
     }
 
     #[test]

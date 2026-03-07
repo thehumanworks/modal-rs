@@ -137,6 +137,7 @@ with explicit status markers.
   - `crates/modal-rs/src/sandbox.rs` exposes tunnel metadata through `Sandbox::tunnels` / `SandboxService::tunnels` as a `HashMap<u32, SandboxTunnel>` keyed by container port; SSH command generation should use port `22` and the tunnel's unencrypted socket fields when present.
 - **Advanced sandbox lifecycle**
   - `crates/modal-rs/src/sandbox.rs` now wraps `SandboxCreateConnectToken`, `SandboxGetResourceUsage`, `SandboxTagsGet`, `SandboxTagsSet`, `SandboxSnapshot*`, `SandboxRestore`, and task-router `TaskMountDirectory` / `TaskSnapshotDirectory` with typed Rust structs instead of exposing raw protobuf messages.
+  - Checkpoint snapshot/restore requires `SandboxOptions::with_enable_snapshot(true)` at sandbox creation time; filesystem image snapshots do not need the checkpoint opt-in.
   - `SandboxRestoreRequest` preserves a tri-state name override (`unspecified`, explicit none, explicit string`) via `SandboxRestoreNameOverride`; do not collapse it to `Option<String>`.
   - `SandboxInfo` now preserves control-plane tags, regions, and requested `ResourceInfo` metadata in its public Rust mapping.
 - **App lifecycle and environment management surface**
@@ -150,7 +151,7 @@ with explicit status markers.
 - **Authoring metadata boundary**
   - `crates/modal-rs/src/authoring.rs` is the stable home for proto-backed authoring metadata (`Schedule`, `Cron`, `Period`, `Retries`, `SchedulerPlacement`) before any future Rust-native function/app builder exists.
   - Keep `SchedulerPlacement` limited to stable proto fields (`regions`, `nonpreemptible`); do not expose deprecated placement fields just because Python's experimental helper still accepts them.
-  - `Retries` uses `std::time::Duration` publicly, but current validation should preserve the Python client's observed product bounds (`backoff_coefficient` `1.0..=10.0`, `initial_delay` up to `60s`, `max_delay` `1s..=60s`).
+  - `Retries` uses `std::time::Duration` publicly, but current validation should preserve the Python client's observed product bounds (`backoff_coefficient` `1.0..=10.0`, `initial_delay` up to `60s`, `max_delay` `1s..=60s`) and reject sub-millisecond delays because `FunctionRetryPolicy` only stores whole milliseconds.
 - **Crates.io release automation**
   - `.github/workflows/publish-modal-rs.yml` publishes `modal-rs` automatically when a push to `main` changes `crates/modal-rs/Cargo.toml`'s version and that version is not already on crates.io.
   - The workflow depends on the repository secret `CARGO_REGISTRY_TOKEN`.

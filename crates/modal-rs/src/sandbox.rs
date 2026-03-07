@@ -75,6 +75,8 @@ pub struct SandboxOptions {
     pub workdir: Option<String>,
     /// Optional idle timeout in seconds.
     pub idle_timeout_secs: Option<u32>,
+    /// Whether checkpoint snapshots are enabled for this sandbox.
+    pub enable_snapshot: bool,
     /// Volume mounts to attach to the sandbox.
     pub volume_mounts: Vec<SandboxVolumeMount>,
 }
@@ -92,6 +94,7 @@ impl Default for SandboxOptions {
             secrets: Vec::new(),
             workdir: None,
             idle_timeout_secs: None,
+            enable_snapshot: false,
             volume_mounts: Vec::new(),
         }
     }
@@ -137,6 +140,12 @@ impl SandboxOptions {
     /// Set the idle timeout in seconds.
     pub fn with_idle_timeout(mut self, secs: u32) -> Self {
         self.idle_timeout_secs = Some(secs);
+        self
+    }
+
+    /// Enable or disable checkpoint snapshots for the sandbox.
+    pub fn with_enable_snapshot(mut self, enable_snapshot: bool) -> Self {
+        self.enable_snapshot = enable_snapshot;
         self
     }
 
@@ -1752,6 +1761,22 @@ async fn create_sandbox_inner(
         .map(|secret| secret.id().to_string())
         .collect();
 
+    let sandbox_definition = sandbox_definition(image_id, secret_ids, options);
+
+    let response = client
+        .inner_mut()
+        .sandbox_create(SandboxCreateRequest {
+            app_id: app.id.clone(),
+            definition: Some(sandbox_definition),
+            environment_name: String::new(),
+        })
+        .await?;
+
+    let sandbox_id = response.into_inner().sandbox_id;
+    Ok(Sandbox::new(sandbox_id))
+}
+
+fn sandbox_definition(image_id: &str, secret_ids: Vec<String>, options: SandboxOptions) -> SandboxProto {
     let volume_mounts = options
         .volume_mounts
         .into_iter()
@@ -1796,6 +1821,7 @@ async fn create_sandbox_inner(
         secret_ids,
         workdir: options.workdir,
         idle_timeout_secs: options.idle_timeout_secs,
+        enable_snapshot: options.enable_snapshot,
         volume_mounts,
         open_ports_oneof: if open_ports.is_empty() {
             None
@@ -1803,19 +1829,7 @@ async fn create_sandbox_inner(
             Some(OpenPortsOneof::OpenPorts(PortSpecs { ports: open_ports }))
         },
         ..Default::default()
-    };
-
-    let response = client
-        .inner_mut()
-        .sandbox_create(SandboxCreateRequest {
-            app_id: app.id.clone(),
-            definition: Some(sandbox_definition),
-            environment_name: String::new(),
-        })
-        .await?;
-
-    let sandbox_id = response.into_inner().sandbox_id;
-    Ok(Sandbox::new(sandbox_id))
+    }
 }
 
 async fn terminate_sandbox_inner(client: &mut ModalClient, sandbox: &Sandbox) -> Result<()> {
@@ -2332,25 +2346,7 @@ async fn sandbox_poll_inner(
         .await?
         .into_inner();
 
-    let Some(result) = response.result else {
-        return Ok(None);
-    };
-
-    if matches!(
-        result.status(),
-        crate::api::generic_result::GenericStatus::Unspecified
-    ) {
-        return Ok(None);
-    }
-
-    if matches!(
-        result.status(),
-        crate::api::generic_result::GenericStatus::Timeout
-    ) {
-        return Ok(None);
-    }
-
-    map_wait_result(result).map(Some)
+    map_sandbox_poll_result(response.result)
 }
 
 async fn sandbox_wait_inner(
@@ -3038,6 +3034,21 @@ fn map_wait_result(result: GenericResult) -> Result<SandboxWaitResult> {
     })
 }
 
+fn map_sandbox_poll_result(result: Option<GenericResult>) -> Result<Option<SandboxWaitResult>> {
+    let Some(result) = result else {
+        return Ok(None);
+    };
+
+    if matches!(
+        result.status(),
+        crate::api::generic_result::GenericStatus::Unspecified
+    ) {
+        return Ok(None);
+    }
+
+    map_wait_result(result).map(Some)
+}
+
 fn sandbox_tag_from_proto(tag: SandboxTagProto) -> SandboxTag {
     SandboxTag::new(tag.tag_name, tag.tag_value)
 }
@@ -3195,14 +3206,16 @@ mod tests {
         Sandbox, SandboxLogFileDescriptor, SandboxOptions, SandboxPtyInfo, SandboxPtyType,
         SandboxRestoreNameOverride, SandboxRestoreOptions, SandboxSnapshot, SandboxSnapshotStatus,
         SandboxSshOptions, SandboxTag, SandboxVolumeMount, build_sshd_start_script,
-        is_retryable_exec_wait_transport_error, map_poll_response, map_snapshot_wait_result,
-        map_wait_result, normalize_command_router_url, sandbox_resource_info_from_proto,
-        sandbox_restore_request, sandbox_tags_set_request, validated_task_directory_path,
+        is_retryable_exec_wait_transport_error, map_poll_response, map_sandbox_poll_result,
+        map_snapshot_wait_result, map_wait_result, normalize_command_router_url,
+        sandbox_resource_info_from_proto, sandbox_restore_request, sandbox_tags_set_request,
+        validated_task_directory_path,
     };
     use crate::api::VolumeFsVersion;
     use crate::api::pty_info::PtyType;
     use crate::api::{
-        GenericResult, ResourceInfo, SandboxTagsSetRequest, generic_result::GenericStatus,
+        GenericResult, ResourceInfo, Sandbox as SandboxProto, SandboxTagsSetRequest,
+        generic_result::GenericStatus,
     };
     use crate::error::Error;
     use crate::task_command_router::TaskExecPollResponse;
@@ -3238,6 +3251,16 @@ mod tests {
         assert!(ports.contains(&22));
         assert!(ports.contains(&80));
         assert!(ports.contains(&443));
+    }
+
+    #[test]
+    fn sandbox_definition_sets_enable_snapshot_flag() {
+        let definition: SandboxProto = super::sandbox_definition(
+            "im-123",
+            Vec::new(),
+            SandboxOptions::default().with_enable_snapshot(true),
+        );
+        assert!(definition.enable_snapshot);
     }
 
     #[test]
@@ -3448,6 +3471,32 @@ mod tests {
         };
         let err = map_wait_result(result).unwrap_err();
         assert!(matches!(err, Error::SandboxTimeout(_)));
+    }
+
+    #[test]
+    fn sandbox_poll_timeout_maps_to_terminal_error() {
+        let result = GenericResult {
+            status: GenericStatus::Timeout as i32,
+            exception: "timeout".to_string(),
+            ..Default::default()
+        };
+
+        let err = map_sandbox_poll_result(Some(result)).unwrap_err();
+        assert!(matches!(err, Error::SandboxTimeout(_)));
+    }
+
+    #[test]
+    fn sandbox_poll_unspecified_result_is_pending() {
+        let result = GenericResult {
+            status: GenericStatus::Unspecified as i32,
+            ..Default::default()
+        };
+
+        assert!(
+            map_sandbox_poll_result(Some(result))
+                .expect("poll mapping")
+                .is_none()
+        );
     }
 
     #[test]

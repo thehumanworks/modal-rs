@@ -50,7 +50,7 @@ coverage matters, `crates/modal-rs/src/lib.rs` is authoritative.
 - `AppService::get_objects` defaults `only_class_function = true` to match newer Modal clients that avoid placeholder method functions.
 - Authoring metadata now includes typed wrappers for proto-backed schedule, retry, and scheduler-placement configuration without exposing generated protobufs.
 - `Cron` keeps timezone optional in Rust even though Python defaults to `UTC`; callers that want Python-equivalent behavior should set the timezone explicitly.
-- `Retries` uses `std::time::Duration` publicly and currently validates the same product-facing bounds as the Python client (`backoff_coefficient` `1.0..=10.0`, `initial_delay` up to `60s`, `max_delay` `1s..=60s`).
+- `Retries` uses `std::time::Duration` publicly and currently validates the same product-facing bounds as the Python client (`backoff_coefficient` `1.0..=10.0`, `initial_delay` up to `60s`, `max_delay` `1s..=60s`) while requiring whole-millisecond precision because `FunctionRetryPolicy` stores integer millisecond fields.
 - `SchedulerPlacement` intentionally excludes deprecated proto fields (`zone`, `lifecycle`, `instance_types`) even though Python still exposes them under an experimental helper.
 - Auth management now includes `AuthTokenGet`, token-flow create/wait helpers, and token introspection through typed `AuthService` APIs.
 - Deployed classes can now be resolved through `ClassGet`; `Cls::instance` / `Cls::instance_with_parameters` bind methods as `Function` handles through the class service function.
@@ -66,7 +66,7 @@ coverage matters, `crates/modal-rs/src/lib.rs` is authoritative.
 - `SharedVolume*` remains the protobuf name, but the public Rust object is `NetworkFileSystem` to match current Modal product naming.
 - Dict key encoding uses Pickle protocol 4 for Python compatibility.
 - Sandbox exec streams through Task Command Router (`TaskExecStart`/`TaskExecStdioRead`/`TaskExecWait`).
-- Sandbox lifecycle now includes typed connect-token creation, tag get/set, resource-usage lookup, checkpoint snapshot create/get/poll/wait/restore, filesystem image snapshots, and task-router-backed directory mount/snapshot helpers.
+- Sandbox lifecycle now includes typed connect-token creation, tag get/set, resource-usage lookup, checkpoint snapshot create/get/poll/wait/restore, filesystem image snapshots, and task-router-backed directory mount/snapshot helpers. Checkpoint snapshot/restore requires `SandboxOptions::with_enable_snapshot(true)` at sandbox creation; filesystem image snapshots do not.
 - `SandboxInfo` now preserves control-plane tags, regions, and requested resource metadata instead of dropping them during list mapping.
 - Explicit `TunnelStart`/`TunnelStop` live under a dedicated `TunnelService` because the proto RPCs are global and do not accept a sandbox ID; sandbox-scoped tunnel listing and SSH helpers remain in `SandboxService`.
 - Workspace utilities now include workspace name lookup plus collected billing-report streaming.

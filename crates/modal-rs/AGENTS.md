@@ -75,10 +75,12 @@ crates/modal-rs/
 - Authoring metadata:
   - `src/authoring.rs` owns stable, data-only authoring metadata (`Schedule`, `Retries`, `SchedulerPlacement`) for future builder APIs.
   - Keep deprecated scheduler-placement proto fields out of the stable Rust surface even if upstream Python still exposes them experimentally.
+  - Retry delays serialize through millisecond protobuf fields, so validation must reject sub-millisecond `Duration` values instead of truncating them silently.
 - Explicit tunnel lifecycle:
   - `TunnelStart` / `TunnelStop` are wrapped in `src/tunnel.rs`, not `src/sandbox.rs`, because the proto RPCs are global and do not take a sandbox identifier.
 - Advanced sandbox lifecycle:
   - `src/sandbox.rs` owns typed connect-token creation, tag/resource-usage helpers, checkpoint snapshot get/poll/wait/restore flows, and task-router-backed directory mount/snapshot helpers.
+  - Checkpoint snapshot/restore only works for sandboxes created with `SandboxOptions::with_enable_snapshot(true)`; filesystem image snapshots stay available without that opt-in.
   - `SandboxRestoreRequest` name handling is tri-state; preserve the difference between unspecified, explicit no-name, and explicit string overrides.
 - Image and shared storage:
   - `src/image.rs` includes explicit private-registry constructors for static credentials, AWS ECR, and GCP Artifact Registry.

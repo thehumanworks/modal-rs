@@ -74,6 +74,7 @@ The new metadata layer should validate what is directly evidenced by the current
   - `backoff_coefficient` between `1.0` and `10.0`
   - `initial_delay` at most `60s`
   - `max_delay` between `1s` and `60s`
+  - retry delays that convert exactly to whole milliseconds
 - `SchedulerPlacement` rejects blank region strings.
 
 The retry bounds come from the current Python client validation and should be documented as product constraints until the backend proves otherwise.
