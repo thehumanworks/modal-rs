@@ -35,6 +35,8 @@ After this work lands, Rust sandbox support will cover the missing advanced life
   Evidence: `crates/modal-rs/src/api.proto` `SandboxRestoreRequest.SandboxNameOverrideType`.
 - Observation: The control plane also exposes `SandboxSnapshotFsAsync*`, but the current public parity target only requires a synchronous filesystem snapshot helper plus typed checkpoint snapshot/restore support.
   Evidence: `crates/modal-rs/src/api.proto` `SandboxSnapshotFsAsyncRequest` / `SandboxSnapshotFsAsyncGetRequest` and `modal-labs/modal-client` `go/sandbox.go`.
+- Observation: Checkpoint snapshots require a separate create-time opt-in on the sandbox definition; filesystem image snapshots do not.
+  Evidence: `crates/modal-rs/src/api.proto` `Sandbox.enable_snapshot` comment and `crates/modal-rs/src/sandbox.rs` `SandboxOptions::with_enable_snapshot`.
 
 ## Decision Log
 
@@ -56,7 +58,7 @@ After this work lands, Rust sandbox support will cover the missing advanced life
 
 ## Outcomes & Retrospective
 
-Initial state: sandboxes were one of the stronger Rust domains, but advanced lifecycle features were still missing. Final state: the crate now exposes typed sandbox connect-token creation, tag get/set, resource-usage lookup, snapshot create/get/poll/wait/restore flows, synchronous filesystem snapshots, and task-router-backed directory mount/snapshot helpers without regressing existing exec or filesystem behavior.
+Initial state: sandboxes were one of the stronger Rust domains, but advanced lifecycle features were still missing. Final state: the crate now exposes typed sandbox connect-token creation, tag get/set, resource-usage lookup, snapshot create/get/poll/wait/restore flows, synchronous filesystem snapshots, and task-router-backed directory mount/snapshot helpers without regressing existing exec or filesystem behavior. Checkpoint snapshot/restore is now explicitly opt-in at sandbox creation through `SandboxOptions::with_enable_snapshot(true)`, matching the proto contract.
 
 The main intentional omission is the async filesystem-snapshot polling pair (`SandboxSnapshotFsAsync*`). That omission is documented because the synchronous helper already covers the user-facing “snapshot sandbox filesystem into an image” capability required by this plan, while the checkpoint-style sandbox snapshot object now covers restore-oriented workflows directly.
 
@@ -118,6 +120,7 @@ Because `sandbox.rs` is already large, keep new helpers narrowly scoped and favo
     - `Sandbox::mount_directory`
     - `Sandbox::snapshot_directory`
     - `Sandbox::poll`
+    - `SandboxOptions::with_enable_snapshot(true)` to opt into checkpoint snapshot/restore support
 
     Verification snapshot:
     - `cargo fmt --all`
