@@ -90,17 +90,24 @@ pub mod volume;
 
 // Key public types
 pub use agent_images::{AgentImageBuilder, AgentImageKind, BaseImageOptions};
-pub use api::{SeekWhence, SystemErrorCode, VolumeFsVersion};
+pub use api::{
+    AppDeployVisibility, AppState, AppStopSource, SeekWhence, SystemErrorCode, VolumeFsVersion,
+};
 pub use app::{
-    App, AppCreateOptions, AppCreateResult, AppLogEntry, AppLogsBatch, AppLogsFollower,
-    AppLogsOptions, AppLogsStream, AppService,
+    App, AppCommitInfo, AppCreateOptions, AppCreateResult, AppDeployOptions, AppDeployResult,
+    AppDeploymentInfo, AppGetObjectsOptions, AppInfo, AppLayoutInfo, AppLogEntry, AppLogsBatch,
+    AppLogsFollower, AppLogsOptions, AppLogsStream, AppObjectInfo, AppObjectKind,
+    AppPublishOptions, AppPublishResult, AppPublishWarning, AppPublishWarningType, AppService,
+    AppSetObjectsOptions,
 };
 pub use client::{AppOptions, ModalClient};
 pub use dict::{
     Dict, DictContentsStream, DictCreateOptions, DictDeleteOptions, DictFromNameOptions, DictInfo,
     DictListOptions, DictService,
 };
-pub use environment::{EnvironmentInfo, EnvironmentService};
+pub use environment::{
+    EnvironmentInfo, EnvironmentMetadataInfo, EnvironmentService, EnvironmentUpdateOptions,
+};
 pub use error::{Error, Result};
 pub use function::{Function, FunctionCall, FunctionFromNameOptions, FunctionService};
 pub use image::{Image, ImageDockerfileCommandsOptions, ImageService};
