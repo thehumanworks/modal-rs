@@ -3,17 +3,23 @@
 This snapshot reflects the exported SDK surface from `crates/modal-rs/src/lib.rs` at the time of
 the `0.1.1` publish.
 
+This is a curated surface map, not a mechanically generated symbol dump. When exact re-export
+coverage matters, `crates/modal-rs/src/lib.rs` is authoritative.
+
 ## Service domains
 
 - Auth: `AuthService`, token-flow helpers (`TokenFlow`, `TokenFlowCreateOptions`, `TokenInfo`, `ModalCredentials`)
-- Apps: `App`, `AppService`, lifecycle management (`AppInfo`, deploy/publish/history/layout/object/tag helpers), log streaming (`AppLogs*` types)
+- Apps: `App`, `AppService`, create/deploy/publish helpers (`AppCreate*`, `AppDeploy*`, `AppPublish*`), history/layout/object/tag helpers (`AppCommitInfo`, `AppGetObjectsOptions`, `AppSetObjectsOptions`, `AppObject*`), log streaming (`AppLogs*` types)
+- Agent images: `AgentImageBuilder`, `AgentImageKind`, `BaseImageOptions`
 - Classes: `Cls`, `ClsService`, instance binding (`ClsInstance`, `ClsFromNameOptions`, `ClsParameterValue`)
+- Config: low-level profile/config helpers in the public `config` module (`ModalConfig`, `ModalProfile`, `read_modal_config`, profile activation and selection helpers)
 - Domains: `DomainService`, `DomainInfo`, `DomainCreateResult`, DNS/certificate status helpers
 - Functions: `Function`, `FunctionService`, invocation (`FunctionCall`), control-plane helpers (`FunctionCurrentStats`, `FunctionSchedulingParams`, `FunctionCallGraph*`)
-- Images: `Image`, `ImageService`, Dockerfile command options, authenticated registry constructors
+- Images: `Image`, `ImageService`, `ImageDockerfileCommandsOptions`, authenticated registry constructors
 - Mounts: `Mount`, `MountService`, `MountUploadFile`
 - Network file systems: `NetworkFileSystem`, `NetworkFileSystemService`, file/listing helpers
 - Sandboxes: `Sandbox`, `SandboxService`, exec/log/tunnel APIs
+- Sandbox filesystem: `SandboxFilesystem`, `SandboxFile`
 - Tunnels: `TunnelService`, `TunnelStartOptions`, `TunnelEndpoint`
 - Volumes: `Volume`, `VolumeService`, upload/download/copy/list APIs
 - Secrets: `Secret`, `SecretService`
@@ -24,9 +30,10 @@ the `0.1.1` publish.
 
 ## Cross-cutting SDK APIs
 
-- Client/session: `ModalClient`, `AppOptions`
+- Client/session: `ModalClient`, `AppOptions`, `FileDescriptor`
 - App enums: `AppDeployVisibility`, `AppState`, `AppStopSource`
-- Output gate: `enable_output`, `enable_output_with`, `output_enabled`
+- Low-level enums/types: `SeekWhence`, `SystemErrorCode`, `VolumeFsVersion`
+- Output gate and types: `enable_output`, `enable_output_with`, `output_enabled`, `OutputOptions`, `OutputLogEntry`
 - Error model: `Error`, `Result`
 - Serialization helpers:
   - CBOR in `cbor`
