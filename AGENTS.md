@@ -199,6 +199,7 @@ with explicit status markers.
 - **modalrs CLI SSH helper**
   - `crates/modalrs-cli/src/cli.rs` exposes `modalrs sandbox ssh <sandbox-id>` under the sandbox command family; it starts sandbox `sshd` through the SDK SSH helper and prints `ssh root@HOST -p PORT` on success.
   - When `--pubkey` is omitted, `crates/modalrs-cli/src/ops/mod.rs` loads the first existing default public keys from `~/.ssh/id_ed25519.pub` and `~/.ssh/id_rsa.pub`; if neither exists, the CLI errors and asks for `--pubkey PATH_OR_URL`.
+  - `modalrs sandbox ssh --add-ssh-config` now writes a managed `~/.ssh/config` block with `Host <runtime-host>.modal.host <sandbox-id>.modal.host`, `HostName`, `Port`, `IdentityFile ~/.ssh/id_ed25519`, `StrictHostKeyChecking accept-new`, and `User root`; `modalrs sandbox terminate <sandbox-id>` removes that managed block, and `modalrs sandbox list` removes all managed `.modal.host` blocks when no active sandboxes remain.
 - **Classes and advanced function control**
   - `crates/modal-rs/src/cls.rs` wraps `ClassGet` plus `FunctionBindParams` so deployed classes can be looked up as `Cls` handles and instantiated into `ClsInstance` method `Function`s.
   - Class parameter binding currently supports `PARAM_SERIALIZATION_FORMAT_PROTO` with string/int/bool/bytes values and rejects the legacy pickle-serialized path.

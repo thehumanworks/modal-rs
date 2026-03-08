@@ -164,6 +164,8 @@ struct SshArgs {
     id: String,
     #[arg(long = "pubkey", value_name = "PATH_OR_URL")]
     pubkey_sources: Vec<String>,
+    #[arg(long = "add-ssh-config")]
+    add_ssh_config: bool,
 }
 
 #[derive(Debug, Args)]
@@ -516,6 +518,16 @@ async fn run_sandbox_command(global: &GlobalArgs, command: SandboxCommand) -> Re
             let sandboxes =
                 ops::list_sandboxes(&mut client, &runtime.environment, args.include_finished)
                     .await?;
+            let active_sandbox_count = if args.include_finished {
+                ops::list_sandboxes(&mut client, &runtime.environment, false)
+                    .await?
+                    .len()
+            } else {
+                sandboxes.len()
+            };
+            if active_sandbox_count == 0 {
+                ops::cleanup_modal_sandbox_ssh_entries()?;
+            }
             if args.json {
                 print_json(&sandboxes)?;
             } else {
@@ -553,6 +565,7 @@ async fn run_sandbox_command(global: &GlobalArgs, command: SandboxCommand) -> Re
         }
         SandboxSubcommand::Terminate(args) => {
             ops::terminate_sandbox(&mut client, &args.name).await?;
+            ops::remove_modal_sandbox_ssh_entry(&args.name)?;
             println!("{} {}", "terminated".yellow().bold(), args.name);
         }
         SandboxSubcommand::Tunnels(args) => {
@@ -587,7 +600,7 @@ async fn run_sandbox_command(global: &GlobalArgs, command: SandboxCommand) -> Re
             .await?;
         }
         SandboxSubcommand::Ssh(args) => {
-            let command = ops::sandbox_ssh_command(
+            let ssh_info = ops::sandbox_ssh_info(
                 &mut client,
                 &args.id,
                 ops::SandboxSshInput {
@@ -595,6 +608,10 @@ async fn run_sandbox_command(global: &GlobalArgs, command: SandboxCommand) -> Re
                 },
             )
             .await?;
+            if args.add_ssh_config {
+                ops::upsert_modal_sandbox_ssh_entry(&args.id, &ssh_info)?;
+            }
+            let command = ops::format_ssh_connection_command(&ssh_info);
             println!("{command}");
         }
     }
@@ -1130,6 +1147,20 @@ mod tests {
         };
         assert_eq!(command.id, "sb-123");
         assert_eq!(command.pubkey_sources, vec!["~/.ssh/id_ed25519.pub"]);
+        assert!(!command.add_ssh_config);
+    }
+
+    #[test]
+    fn parses_sandbox_ssh_command_with_add_ssh_config_flag() {
+        let cli = Cli::parse_from(["modalrs", "sandbox", "ssh", "sb-123", "--add-ssh-config"]);
+        let Command::Sandbox(command) = cli.command else {
+            panic!("expected sandbox command");
+        };
+        let SandboxSubcommand::Ssh(command) = command.command else {
+            panic!("expected sandbox ssh command");
+        };
+        assert_eq!(command.id, "sb-123");
+        assert!(command.add_ssh_config);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 pub mod auth_config;
 pub mod shell;
+mod ssh_config;
 
 use std::collections::HashMap;
 use std::fs;
@@ -312,13 +313,36 @@ pub async fn sandbox_ssh_command(
     sandbox_id: &str,
     input: SandboxSshInput,
 ) -> Result<String> {
+    let ssh_info = sandbox_ssh_info(client, sandbox_id, input).await?;
+    Ok(format_ssh_connection_command(&ssh_info))
+}
+
+pub async fn sandbox_ssh_info(
+    client: &mut ModalClient,
+    sandbox_id: &str,
+    input: SandboxSshInput,
+) -> Result<SandboxSshInfo> {
     let sandbox = client.sandbox().from_id(sandbox_id).await?;
     let pubkey_sources = resolve_ssh_pubkey_sources(&input.pubkey_sources)?;
     let ssh_options = SandboxSshOptions::default()
         .with_public_key_sources(&pubkey_sources)
         .await?;
-    let ssh_info = sandbox.start_ssh_tunnel(client, ssh_options).await?;
-    Ok(format_ssh_connection_command(&ssh_info))
+    sandbox
+        .start_ssh_tunnel(client, ssh_options)
+        .await
+        .map_err(Into::into)
+}
+
+pub fn upsert_modal_sandbox_ssh_entry(sandbox_id: &str, ssh_info: &SandboxSshInfo) -> Result<()> {
+    ssh_config::upsert_modal_sandbox_ssh_entry(sandbox_id, ssh_info)
+}
+
+pub fn remove_modal_sandbox_ssh_entry(sandbox_id: &str) -> Result<bool> {
+    ssh_config::remove_modal_sandbox_ssh_entry(sandbox_id)
+}
+
+pub fn cleanup_modal_sandbox_ssh_entries() -> Result<usize> {
+    ssh_config::cleanup_modal_sandbox_ssh_entries()
 }
 
 pub async fn sandbox_logs_batch(
@@ -848,7 +872,7 @@ fn default_ssh_public_key_sources_from_home(home: &Path) -> Vec<String> {
         .collect()
 }
 
-fn format_ssh_connection_command(ssh_info: &SandboxSshInfo) -> String {
+pub fn format_ssh_connection_command(ssh_info: &SandboxSshInfo) -> String {
     format!("ssh root@{} -p {}", ssh_info.host, ssh_info.port)
 }
 
