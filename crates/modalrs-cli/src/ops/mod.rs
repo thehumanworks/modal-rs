@@ -14,8 +14,8 @@ use modal_rs::{
     App, AppLogsOptions, AppOptions, AppStopSource, Image, ModalClient, QueueClearOptions,
     QueueCreateOptions, QueueDeleteOptions, QueueGetOptions, QueueIterateOptions, QueueLenOptions,
     QueueListOptions, QueuePutOptions, SandboxInfo, SandboxListOptions, SandboxLogsOptions,
-    SandboxOptions, SandboxSshInfo, SandboxSshOptions, SecretDeleteOptions, SecretInfo,
-    SecretListOptions, VolumeCopyOptions, VolumeDownloadOptions, VolumeFileEntry,
+    SandboxOptions, SandboxSshInfo, SandboxSshOptions, SecretDeleteOptions, SecretFromNameOptions,
+    SecretInfo, SecretListOptions, VolumeCopyOptions, VolumeDownloadOptions, VolumeFileEntry,
     VolumeListFilesOptions, VolumeListOptions, VolumeRemoveOptions, VolumeUploadFile,
     VolumeUploadOptions,
 };
@@ -23,6 +23,8 @@ use serde::Serialize;
 use serde_json::Value;
 
 const DEFAULT_SSH_PUBKEY_RELATIVE_PATHS: &[&str] = &[".ssh/id_ed25519.pub", ".ssh/id_rsa.pub"];
+const DEFAULT_SSH_IDENTITY_FILE_RELATIVE_PATH: &str = ".ssh/id_ed25519";
+const DEFAULT_SSH_IDENTITY_FILE_DISPLAY_PATH: &str = "~/.ssh/id_ed25519";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AppSummary {
@@ -136,11 +138,16 @@ pub struct SandboxCreateInput {
     pub encrypted_ports: Vec<u32>,
     pub unencrypted_ports: Vec<u32>,
     pub h2_ports: Vec<u32>,
+    pub secret_names: Vec<String>,
+    pub ensure_ssh_port: bool,
 }
 
 #[derive(Debug, Clone)]
 pub struct SandboxSshInput {
     pub pubkey_sources: Vec<String>,
+    pub env_keys: Vec<String>,
+    pub identity_file: Option<String>,
+    pub use_default_pubkey_sources: bool,
 }
 
 pub async fn list_apps(client: &mut ModalClient, environment: &str) -> Result<Vec<AppSummary>> {
@@ -252,27 +259,49 @@ pub async fn create_sandbox(
     environment: &str,
     input: SandboxCreateInput,
 ) -> Result<String> {
+    let SandboxCreateInput {
+        app_name,
+        image_id,
+        name,
+        encrypted_ports,
+        unencrypted_ports,
+        h2_ports,
+        secret_names,
+        ensure_ssh_port,
+    } = input;
     let app = client
         .apps()
-        .from_name(
-            &input.app_name,
-            environment,
-            AppOptions::create_if_missing(),
-        )
+        .from_name(&app_name, environment, AppOptions::create_if_missing())
         .await?;
-    let image = Image::from_id(input.image_id);
+    let image = Image::from_id(image_id);
     let mut options = SandboxOptions::default();
-    if let Some(name) = input.name {
+    if let Some(name) = name {
         options = options.with_name(name);
     }
-    if !input.encrypted_ports.is_empty() {
-        options = options.with_encrypted_ports(input.encrypted_ports);
+    if !encrypted_ports.is_empty() {
+        options = options.with_encrypted_ports(encrypted_ports);
     }
-    if !input.unencrypted_ports.is_empty() {
-        options = options.with_unencrypted_ports(input.unencrypted_ports);
+    if !unencrypted_ports.is_empty() {
+        options = options.with_unencrypted_ports(unencrypted_ports);
     }
-    if !input.h2_ports.is_empty() {
-        options = options.with_h2_ports(input.h2_ports);
+    if !h2_ports.is_empty() {
+        options = options.with_h2_ports(h2_ports);
+    }
+    if ensure_ssh_port {
+        options = options.with_ssh_port();
+    }
+
+    let secret_names = normalize_secret_names(&secret_names);
+    if !secret_names.is_empty() {
+        let mut secrets = Vec::with_capacity(secret_names.len());
+        for secret_name in secret_names {
+            let secret = client
+                .secret()
+                .from_name(&secret_name, environment, SecretFromNameOptions::default())
+                .await?;
+            secrets.push(secret);
+        }
+        options = options.with_secrets(secrets);
     }
     let sandbox = client.sandbox().create(&app, &image, options).await?;
     Ok(sandbox.id().to_string())
@@ -313,8 +342,14 @@ pub async fn sandbox_ssh_command(
     sandbox_id: &str,
     input: SandboxSshInput,
 ) -> Result<String> {
-    let ssh_info = sandbox_ssh_info(client, sandbox_id, input).await?;
-    Ok(format_ssh_connection_command(&ssh_info))
+    let ssh_info = sandbox_ssh_info(client, sandbox_id, input.clone()).await?;
+    let send_env_keys = normalize_send_env_keys(&input.env_keys);
+    let identity_file = resolve_ssh_identity_file(input.identity_file.as_deref());
+    Ok(format_ssh_connection_command_with_options(
+        &ssh_info,
+        &send_env_keys,
+        identity_file.as_deref(),
+    ))
 }
 
 pub async fn sandbox_ssh_info(
@@ -323,18 +358,33 @@ pub async fn sandbox_ssh_info(
     input: SandboxSshInput,
 ) -> Result<SandboxSshInfo> {
     let sandbox = client.sandbox().from_id(sandbox_id).await?;
-    let pubkey_sources = resolve_ssh_pubkey_sources(&input.pubkey_sources)?;
-    let ssh_options = SandboxSshOptions::default()
-        .with_public_key_sources(&pubkey_sources)
-        .await?;
+    let pubkey_sources =
+        resolve_ssh_pubkey_sources(&input.pubkey_sources, input.use_default_pubkey_sources)?;
+    let mut ssh_options = SandboxSshOptions::default();
+    if !pubkey_sources.is_empty() {
+        ssh_options = ssh_options.with_public_key_sources(&pubkey_sources).await?;
+    }
+    let send_env_keys = normalize_send_env_keys(&input.env_keys);
+    if !send_env_keys.is_empty() {
+        ssh_options = ssh_options.with_accept_env_keys(send_env_keys);
+    }
     sandbox
         .start_ssh_tunnel(client, ssh_options)
         .await
         .map_err(Into::into)
 }
 
-pub fn upsert_modal_sandbox_ssh_entry(sandbox_id: &str, ssh_info: &SandboxSshInfo) -> Result<()> {
-    ssh_config::upsert_modal_sandbox_ssh_entry(sandbox_id, ssh_info)
+pub fn upsert_modal_sandbox_ssh_entry(
+    sandbox_id: &str,
+    ssh_info: &SandboxSshInfo,
+    identity_file: Option<&str>,
+    send_env_keys: &[String],
+) -> Result<()> {
+    let options = ssh_config::ModalSshConfigOptions {
+        identity_file: resolve_ssh_identity_file(identity_file),
+        send_env_keys: normalize_send_env_keys(send_env_keys),
+    };
+    ssh_config::upsert_modal_sandbox_ssh_entry_with_options(sandbox_id, ssh_info, &options)
 }
 
 pub fn remove_modal_sandbox_ssh_entry(sandbox_id: &str) -> Result<bool> {
@@ -343,6 +393,10 @@ pub fn remove_modal_sandbox_ssh_entry(sandbox_id: &str) -> Result<bool> {
 
 pub fn cleanup_modal_sandbox_ssh_entries() -> Result<usize> {
     ssh_config::cleanup_modal_sandbox_ssh_entries()
+}
+
+pub fn list_managed_modal_sandbox_ids() -> Result<Vec<String>> {
+    ssh_config::list_managed_modal_sandbox_ids()
 }
 
 pub async fn sandbox_logs_batch(
@@ -836,9 +890,15 @@ async fn resolve_app(
         .map_err(Into::into)
 }
 
-fn resolve_ssh_pubkey_sources(pubkey_sources: &[String]) -> Result<Vec<String>> {
+fn resolve_ssh_pubkey_sources(
+    pubkey_sources: &[String],
+    use_default_pubkeys: bool,
+) -> Result<Vec<String>> {
     if !pubkey_sources.is_empty() {
         return Ok(pubkey_sources.to_vec());
+    }
+    if !use_default_pubkeys {
+        return Ok(Vec::new());
     }
 
     default_ssh_public_key_sources()
@@ -873,7 +933,87 @@ fn default_ssh_public_key_sources_from_home(home: &Path) -> Vec<String> {
 }
 
 pub fn format_ssh_connection_command(ssh_info: &SandboxSshInfo) -> String {
-    format!("ssh root@{} -p {}", ssh_info.host, ssh_info.port)
+    format_ssh_connection_command_with_options(ssh_info, &[], None)
+}
+
+pub fn format_ssh_connection_command_with_options(
+    ssh_info: &SandboxSshInfo,
+    send_env_keys: &[String],
+    identity_file: Option<&str>,
+) -> String {
+    let mut args = Vec::new();
+    if let Some(identity_file) = identity_file
+        && !identity_file.trim().is_empty()
+    {
+        args.push(format!("-i {}", identity_file.trim()));
+    }
+    for key in normalize_send_env_keys(send_env_keys) {
+        args.push(format!("-o SendEnv={key}"));
+    }
+    args.push(format!("root@{}", ssh_info.host));
+    args.push(format!("-p {}", ssh_info.port));
+    format!("ssh {}", args.join(" "))
+}
+
+fn normalize_secret_names(secret_names: &[String]) -> Vec<String> {
+    let mut normalized = Vec::new();
+    for raw_name in secret_names {
+        let trimmed = raw_name.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !normalized
+            .iter()
+            .any(|existing: &String| existing == trimmed)
+        {
+            normalized.push(trimmed.to_string());
+        }
+    }
+    normalized
+}
+
+fn normalize_send_env_keys(keys: &[String]) -> Vec<String> {
+    let mut normalized = Vec::new();
+    for raw_key in keys {
+        let key = raw_key.trim();
+        if key.is_empty() {
+            continue;
+        }
+        if !is_valid_env_key(key) {
+            continue;
+        }
+        if !normalized.iter().any(|existing: &String| existing == key) {
+            normalized.push(key.to_string());
+        }
+    }
+    normalized
+}
+
+fn is_valid_env_key(value: &str) -> bool {
+    let mut chars = value.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !(first == '_' || first.is_ascii_alphabetic()) {
+        return false;
+    }
+    chars.all(|ch| ch == '_' || ch.is_ascii_alphanumeric())
+}
+
+pub fn resolve_ssh_identity_file(identity_file: Option<&str>) -> Option<String> {
+    if let Some(identity_file) = identity_file {
+        let trimmed = identity_file.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+
+    let home = dirs::home_dir()?;
+    let path = home.join(DEFAULT_SSH_IDENTITY_FILE_RELATIVE_PATH);
+    if path.is_file() {
+        return Some(DEFAULT_SSH_IDENTITY_FILE_DISPLAY_PATH.to_string());
+    }
+    None
 }
 
 fn collect_upload_files(local_path: &Path, remote_path: &str) -> Result<Vec<VolumeUploadFile>> {
@@ -960,7 +1100,8 @@ fn write_local_output(path: &Path, bytes: &[u8], overwrite: bool) -> Result<()> 
 mod tests {
     use super::{
         SandboxSshInfo, default_ssh_public_key_sources_from_home, format_ssh_connection_command,
-        join_remote, remote_target_for_file,
+        format_ssh_connection_command_with_options, is_valid_env_key, join_remote,
+        normalize_send_env_keys, remote_target_for_file,
     };
     use std::fs;
     use std::path::Path;
@@ -1011,5 +1152,46 @@ mod tests {
         });
 
         assert_eq!(command, "ssh root@r123.modal.host -p 22000");
+    }
+
+    #[test]
+    fn format_ssh_connection_command_with_identity_and_sendenv() {
+        let command = format_ssh_connection_command_with_options(
+            &SandboxSshInfo {
+                host: "r123.modal.host".to_string(),
+                port: 22000,
+            },
+            &["GITHUB_TOKEN".to_string(), "GH_TOKEN".to_string()],
+            Some("~/.ssh/id_ed25519"),
+        );
+
+        assert_eq!(
+            command,
+            "ssh -i ~/.ssh/id_ed25519 -o SendEnv=GITHUB_TOKEN -o SendEnv=GH_TOKEN root@r123.modal.host -p 22000"
+        );
+    }
+
+    #[test]
+    fn normalize_send_env_keys_dedupes_and_filters_invalid_keys() {
+        let keys = normalize_send_env_keys(&[
+            "GITHUB_TOKEN".to_string(),
+            "GH_TOKEN".to_string(),
+            "GH_TOKEN".to_string(),
+            "1INVALID".to_string(),
+            "".to_string(),
+        ]);
+
+        assert_eq!(
+            keys,
+            vec!["GITHUB_TOKEN".to_string(), "GH_TOKEN".to_string()]
+        );
+    }
+
+    #[test]
+    fn is_valid_env_key_allows_shell_compatible_names() {
+        assert!(is_valid_env_key("ABC"));
+        assert!(is_valid_env_key("A_1"));
+        assert!(!is_valid_env_key("1A"));
+        assert!(!is_valid_env_key("A-B"));
     }
 }

@@ -10,6 +10,7 @@ use uuid::Uuid;
 const TEST_APP_ENV: &str = "MODALRS_CLI_SSH_TEST_APP";
 const TEST_PUBKEY_ENV: &str = "MODALRS_CLI_SSH_TEST_PUBKEY";
 const TEST_IMAGE_ID_ENV: &str = "MODALRS_CLI_SSH_TEST_IMAGE_ID";
+const TEST_SECRET_ENV: &str = "MODALRS_CLI_SSH_TEST_SECRET";
 
 #[tokio::test]
 #[ignore = "requires live Modal credentials, agpy, and an existing app fixture"]
@@ -58,14 +59,98 @@ async fn sandbox_ssh_subcommand_starts_tunnel_and_cleans_up() -> Result<()> {
         )?;
         let ssh_command = ssh_output.trim();
         assert!(
-            ssh_command.starts_with("ssh root@"),
+            ssh_command.starts_with("ssh "),
             "expected ssh command, got {:?}",
+            ssh_output
+        );
+        assert!(
+            ssh_command.contains("root@"),
+            "expected root host target in ssh command, got {:?}",
             ssh_output
         );
         assert!(
             ssh_command.contains(" -p "),
             "expected port in ssh command, got {:?}",
             ssh_output
+        );
+
+        Ok::<(), anyhow::Error>(())
+    }
+    .await;
+
+    if let Some(sandbox_id) = sandbox_id.as_deref() {
+        cleanup_sandbox(&modalrs_bin, sandbox_id).await?;
+    }
+
+    test_result
+}
+
+#[tokio::test]
+#[ignore = "requires live Modal credentials, an existing app fixture, and a resolvable Modal secret"]
+async fn sandbox_create_with_secret_and_tunnels_sendenv_output() -> Result<()> {
+    let modalrs_bin = modalrs_bin()?;
+    let app_name = test_app_name()?;
+    let pubkey = test_pubkey_path()?;
+    let image_id = test_image_id()?;
+    let secret_name = test_secret_name()?;
+    let sandbox_name = format!("modalrs-cli-tunnels-{}", Uuid::new_v4().simple());
+
+    let mut sandbox_id = None;
+    let test_result = async {
+        let create_output = run_modalrs(
+            &modalrs_bin,
+            &[
+                "--color",
+                "never",
+                "sandbox",
+                "create",
+                "--app",
+                app_name.as_str(),
+                "--image-id",
+                image_id.as_str(),
+                "--name",
+                sandbox_name.as_str(),
+                "--secret",
+                secret_name.as_str(),
+                "--pubkey",
+                pubkey
+                    .to_str()
+                    .ok_or_else(|| anyhow!("pubkey path is not valid UTF-8"))?,
+            ],
+        )?;
+        let created_id = parse_created_sandbox_id(&create_output)?;
+        sandbox_id = Some(created_id.clone());
+
+        let tunnels_output = run_modalrs(
+            &modalrs_bin,
+            &[
+                "--color",
+                "never",
+                "sandbox",
+                "tunnels",
+                created_id.as_str(),
+                "--env-key",
+                "GITHUB_TOKEN",
+                "--identity-file",
+                "~/.ssh/id_ed25519",
+                "--no-add-ssh-config",
+            ],
+        )?;
+        let first_line = tunnels_output.lines().next().unwrap_or_default();
+        assert!(
+            first_line.starts_with("ssh "),
+            "expected ssh command first, got {:?}",
+            tunnels_output
+        );
+        assert!(
+            first_line.contains("-o SendEnv=GITHUB_TOKEN"),
+            "expected SendEnv option, got {:?}",
+            first_line
+        );
+        assert!(
+            first_line.contains("-i ~/.ssh/id_ed25519"),
+            "expected identity file option, got {:?}",
+            first_line
         );
 
         Ok::<(), anyhow::Error>(())
@@ -142,6 +227,12 @@ fn test_image_id() -> Result<String> {
         .filter(|value| !value.trim().is_empty())
         .map(ToOwned::to_owned)
         .ok_or_else(|| anyhow!("`agpy i id --codex` JSON did not contain image_id"))
+}
+
+fn test_secret_name() -> Result<String> {
+    env::var(TEST_SECRET_ENV).with_context(|| {
+        format!("{TEST_SECRET_ENV} must name an existing Modal secret in the target environment")
+    })
 }
 
 async fn cleanup_sandbox(modalrs_bin: &PathBuf, sandbox_id: &str) -> Result<()> {

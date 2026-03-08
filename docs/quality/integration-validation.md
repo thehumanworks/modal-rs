@@ -42,6 +42,20 @@ Unit tests, lint, and build checks are still required, but they do not replace a
 7. Clean up all resources created during the test.
 8. Report the validation evidence and cleanup result in the final response.
 
+### Proactive Unblocking Before Declaring a Blocker
+
+If validation initially fails due to missing fixtures or environment variables, do not stop at the first missing input. Agents are expected to try to unblock validation from local context before reporting a blocker.
+
+Required proactive discovery attempts (as applicable):
+
+- verify Modal auth/profile presence (`~/.modal.toml`, `MODAL_PROFILE`, `MODAL_ENVIRONMENT`);
+- resolve an image ID (`agpy i id --codex` or an equivalent known image source);
+- resolve an existing app fixture (`modalrs app list --json`);
+- resolve an existing secret fixture (`modalrs secret list --json`);
+- resolve a public key source (`~/.ssh/id_ed25519.pub`, `~/.ssh/id_rsa.pub`, or explicit test env override).
+
+Only after these attempts fail should validation be reported as blocked. When blocked, include the exact discovery commands tried and the exact blocking error output.
+
 ## Sandbox Validation
 
 For sandbox-based checks:

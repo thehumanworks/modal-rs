@@ -72,6 +72,7 @@ coverage matters, `crates/modal-rs/src/lib.rs` is authoritative.
 - Proxy support intentionally stops at lookup/list even though the proto exposes create/delete/IP administration RPCs; current upstream Go and Python SDKs likewise keep proxy provisioning out of code paths.
 - Sandbox exec streams through Task Command Router (`TaskExecStart`/`TaskExecStdioRead`/`TaskExecWait`).
 - Sandbox lifecycle now includes typed connect-token creation, tag get/set, resource-usage lookup, checkpoint snapshot create/get/poll/wait/restore, filesystem image snapshots, and task-router-backed directory mount/snapshot helpers. Checkpoint snapshot/restore requires `SandboxOptions::with_enable_snapshot(true)` at sandbox creation; filesystem image snapshots do not.
+- `SandboxSshOptions` now exposes a neutral env-forwarding builder `with_accept_env_keys(...)` for SSH `AcceptEnv` handling; `with_secret_keys(...)` remains available as a compatibility alias.
 - `SandboxInfo` now preserves control-plane tags, regions, and requested resource metadata instead of dropping them during list mapping.
 - Explicit `TunnelStart`/`TunnelStop` live under a dedicated `TunnelService` because the proto RPCs are global and do not accept a sandbox ID; sandbox-scoped tunnel listing and SSH helpers remain in `SandboxService`.
 - Workspace utilities now include workspace name lookup plus collected billing-report streaming.

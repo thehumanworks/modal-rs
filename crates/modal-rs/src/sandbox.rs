@@ -401,10 +401,15 @@ impl Default for SandboxSshOptions {
 }
 
 impl SandboxSshOptions {
-    /// Replace the default secret keys.
-    pub fn with_secret_keys(mut self, keys: Vec<String>) -> Self {
+    /// Replace the default SSH `AcceptEnv` keys that should be forwarded into SSH sessions.
+    pub fn with_accept_env_keys(mut self, keys: Vec<String>) -> Self {
         self.secret_keys = keys;
         self
+    }
+
+    /// Replace the default secret keys.
+    pub fn with_secret_keys(self, keys: Vec<String>) -> Self {
+        self.with_accept_env_keys(keys)
     }
 
     /// Load public keys from a local path or http(s) URL.
@@ -3281,6 +3286,16 @@ mod tests {
         let script = build_sshd_start_script(&Vec::new());
         assert!(!script.contains("for key in"));
         assert!(script.contains("export IS_SANDBOX=1"));
+    }
+
+    #[test]
+    fn sandbox_ssh_options_accept_env_builder_sets_keys() {
+        let options =
+            SandboxSshOptions::default().with_accept_env_keys(vec!["FOO".into(), "BAR".into()]);
+        assert_eq!(
+            options.secret_keys,
+            vec!["FOO".to_string(), "BAR".to_string()]
+        );
     }
 
     #[tokio::test]

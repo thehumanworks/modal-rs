@@ -14,10 +14,10 @@ This plan is intentionally critical rather than feature-expansive: it should avo
 
 - [x] (2026-03-08 16:35Z) Compared `agpy` sandbox and SSH behavior (`src/agpy/cli.py`, `src/agpy/sandbox.py`, `src/agpy/ssh.py`) with current `modal-rs` SDK surface (`crates/modal-rs/src/sandbox.rs`).
 - [x] (2026-03-08 16:35Z) Confirmed baseline feasibility: SDK already supports sandbox create from image ID, secret attachment, public-key ingestion from file/URL, and SSH tunnel startup.
-- [ ] Document the final capability matrix in `docs/product-specs/modal-rs-surface.md` (or a dedicated parity note) so future CLI work does not re-run this discovery.
-- [ ] Implement only the SDK deltas that are truly required by the CLI plan.
-- [ ] Add/adjust unit tests and ignored integration validation for any SDK behavior changed by this plan.
-- [ ] Run `cargo fmt --all`, `cargo clippy -p modal-rs -- -D warnings`, `cargo test -p modal-rs`, and `cargo build -p modal-rs --release`.
+- [x] (2026-03-08 19:42Z) Documented the capability update in `docs/product-specs/modal-rs-surface.md` so CLI parity work has a stable SDK reference.
+- [x] (2026-03-08 19:42Z) Implemented the only required SDK delta: additive `SandboxSshOptions::with_accept_env_keys(...)` with `with_secret_keys(...)` preserved as a compatibility alias.
+- [x] (2026-03-08 19:42Z) Added SDK unit-test coverage for the new builder.
+- [x] (2026-03-08 19:42Z) Ran `cargo fmt --all`, `cargo clippy -p modal-rs -- -D warnings`, `cargo test -p modal-rs`, and `cargo build -p modal-rs --release`.
 
 ## Surprises & Discoveries
 
@@ -29,6 +29,8 @@ This plan is intentionally critical rather than feature-expansive: it should avo
   Evidence: `SandboxSshInfo` only includes `host` and `port` in `crates/modal-rs/src/sandbox.rs`.
 - Observation: SSH success still depends on image/runtime prerequisites (port 22 exposure and `sshd` binaries), so live validation remains mandatory even when unit tests pass.
   Evidence: runtime script path usage (`/usr/sbin/sshd`) and tunnel lookup in `sandbox_start_ssh_tunnel_inner`.
+- Observation: The additive env-forwarding rename can be delivered without API churn by forwarding the old method to the new builder.
+  Evidence: `SandboxSshOptions::with_secret_keys(...)` now delegates to `with_accept_env_keys(...)` in `crates/modal-rs/src/sandbox.rs`.
 
 ## Decision Log
 
@@ -46,9 +48,7 @@ This plan is intentionally critical rather than feature-expansive: it should avo
 
 Initial state: the SDK already had substantial sandbox/SSH coverage, but parity assumptions with agpy had not been validated for harness-agnostic CLI behavior.
 
-Target state: the repo has explicit evidence of what SDK support already exists, plus any minimal additive API adjustments needed for CLI parity, with no agent-specific abstractions introduced into `crates/modal-rs`.
-
-Completion retrospective should explicitly say whether this became a no-SDK-change outcome (documentation plus tests) or a small additive API outcome.
+Completed state: this resolved as a small additive API outcome. The SDK now has neutral SSH env-forwarding naming (`with_accept_env_keys`) while preserving compatibility (`with_secret_keys`), and the public-surface docs were updated accordingly. No agent-specific abstractions were introduced.
 
 ## Context and Orientation
 
@@ -119,18 +119,22 @@ If the plan concludes no SDK edits are necessary, update `Progress`, `Outcomes &
 
 ## Artifacts and Notes
 
-Current feasibility snapshot (planning stage):
+Implementation snapshot:
 
-    Already available in SDK:
-    - Sandbox creation from image ID (`Image::from_id` + `SandboxService::create`)
-    - Secret attachment (`SandboxOptions::with_secrets`)
-    - Public key loading from file/URL (`SandboxSshOptions::with_public_key_source(s)`)
-    - SSH bootstrap/tunnel resolution (`Sandbox::start_ssh_tunnel`)
+    SDK change landed:
+    - `SandboxSshOptions::with_accept_env_keys(keys: Vec<String>)`
+    - `SandboxSshOptions::with_secret_keys(...)` now aliases to `with_accept_env_keys(...)`
+    - Unit test: `sandbox::tests::sandbox_ssh_options_accept_env_builder_sets_keys`
 
-    Potential SDK refinement only:
-    - Neutral naming for SSH env-forwarding keys to reflect non-secret usage.
+    Documentation change landed:
+    - `docs/product-specs/modal-rs-surface.md` now records the neutral SSH env-forwarding builder.
 
-No code edits or validation commands have been run yet for this plan.
+Verification commands run successfully:
+
+    cargo fmt --all
+    cargo clippy -p modal-rs -- -D warnings
+    cargo test -p modal-rs
+    cargo build -p modal-rs --release
 
 ## Interfaces and Dependencies
 
@@ -151,4 +155,4 @@ and preserve existing behavior of:
 
 No agent-specific types, terms, or defaults should be introduced into `modal-rs` as part of this plan.
 
-Change note (2026-03-08): Initial ExecPlan created after direct source review of `agpy` and `modal-rs` sandbox/SSH surfaces; marked the SDK track as feasibility-first with conditional additive work only.
+Change note (2026-03-08): Updated after implementation to record the additive SDK env-forwarding builder, compatibility alias strategy, docs update, and successful modal-rs verification results.

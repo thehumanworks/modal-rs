@@ -15,12 +15,13 @@ The outcome is not to copy agpy’s agent-runtime abstractions (`codex/claude/cu
 - [x] (2026-03-08 16:35Z) Reviewed agpy behavior for `up`, `list`, `down sandbox`, and `tunnels` including SSH config management defaults.
 - [x] (2026-03-08 16:35Z) Reviewed current `modalrs` command surface and ops implementations for sandbox create/list/terminate/tunnels/ssh.
 - [x] (2026-03-08 16:35Z) Established feasibility: existing SDK can already support required behavior; most remaining work is in `modalrs-cli` flags, ops wiring, and SSH config rendering.
-- [ ] Extend sandbox create flow to accept secret names and optional SSH bootstrap inputs.
-- [ ] Extend tunnel/SSH flows to support SendEnv keys and optional identity-file selection (default `~/.ssh/id_ed25519` when present).
-- [ ] Update managed SSH config handling so tunnel setup can upsert entries with SendEnv/IdentityFile and listing/deletion keep entries synchronized.
-- [ ] Add richer sandbox deletion surface (`--id` and `--all`) and ensure managed SSH config cleanup tracks deleted sandboxes.
-- [ ] Add/expand unit tests and ignored live integration tests for create/list/delete/tunnel+ssh-config behavior.
-- [ ] Run full verification for `modalrs-cli` and `modal-rs`, then run tight live validation with resource cleanup.
+- [x] (2026-03-08 19:42Z) Extended sandbox create flow to accept repeatable `--secret`, optional `--pubkey`, optional `--env-key`, and optional `--identity-file`, with SSH bootstrap when pubkeys are provided.
+- [x] (2026-03-08 19:42Z) Extended tunnel/SSH flows to support `SendEnv` keys and optional identity-file selection, with default identity fallback to `~/.ssh/id_ed25519` when present.
+- [x] (2026-03-08 19:42Z) Updated managed SSH config rendering and upsert logic to support `SendEnv` and configurable `IdentityFile`, plus managed-entry discovery for stale cleanup.
+- [x] (2026-03-08 19:42Z) Added richer sandbox termination surface (`modalrs sandbox terminate --all` or specific sandbox ID) and synchronized SSH config cleanup in list/terminate flows.
+- [x] (2026-03-08 19:42Z) Expanded unit tests and added a second ignored live integration test for create+secret+tunnel-sendenv behavior.
+- [x] (2026-03-08 19:42Z) Ran full verification for `modalrs-cli` and `modal-rs`.
+- [x] (2026-03-08 19:42Z) Ran both ignored live integration tests successfully with explicit fixture env vars set for app/secret/image inputs.
 
 ## Surprises & Discoveries
 
@@ -34,6 +35,10 @@ The outcome is not to copy agpy’s agent-runtime abstractions (`codex/claude/cu
   Evidence: `run_sandbox_command` list branch in `crates/modalrs-cli/src/cli.rs` and metadata-backed cleanup in `agpy/src/agpy/ssh.py`.
 - Observation: Existing live test infrastructure already covers SSH start and cleanup, and can be extended rather than rebuilt.
   Evidence: `crates/modalrs-cli/tests/sandbox_ssh_live.rs`.
+- Observation: Safe stale-entry reconciliation required managed-block discovery from `~/.ssh/config` instead of blanket cleanup when active sandboxes still exist.
+  Evidence: Added `list_managed_modal_sandbox_ids()` in `crates/modalrs-cli/src/ops/ssh_config.rs` and wired it in `run_sandbox_command` list path.
+- Observation: The first live test assertion needed to tolerate the new SSH command shape that includes default `-i ~/.ssh/id_ed25519`.
+  Evidence: `sandbox_ssh_subcommand_starts_tunnel_and_cleans_up` in `crates/modalrs-cli/tests/sandbox_ssh_live.rs` now validates `ssh ` prefix plus `root@` and `-p` instead of requiring `ssh root@` at the start.
 
 ## Decision Log
 
@@ -54,9 +59,12 @@ The outcome is not to copy agpy’s agent-runtime abstractions (`codex/claude/cu
 
 Initial state: `modalrs` already supports sandbox create/list/terminate/tunnels/ssh at a low level, but misses key agpy-like workflow ergonomics around secrets-on-create, tunnel-time SSH config setup, and env-forwarding customization.
 
-Target state: `modalrs` users can run one coherent sandbox lifecycle workflow with explicit flags for image ID, secrets, SSH keys, SendEnv keys, and SSH config identity handling, while stale managed SSH entries are cleaned up reliably during list/delete paths.
+Completed state: `modalrs` now supports create-time secret attachment, optional SSH bootstrap from pubkey sources, tunnel/ssh env-forwarding and identity-file options, and managed SSH config entries that include `SendEnv` and configurable `IdentityFile`. Listing now reconciles stale managed entries against active sandboxes, and termination supports both specific sandbox IDs and `--all`.
 
-Completion retrospective should report which agpy workflow behaviors were matched exactly, which were intentionally different, and why.
+Intentional differences from agpy:
+
+- `modalrs sandbox tunnels` uses explicit CLI `--env-key` input and does not auto-discover project `.env*` keys.
+- Tunnels bootstrap SSH without forcing default pubkey discovery; explicit `--pubkey` is optional and default key fallback remains on `sandbox ssh`.
 
 ## Context and Orientation
 
@@ -159,20 +167,36 @@ If live validation fails after sandbox creation, terminate sandboxes immediately
 
 ## Artifacts and Notes
 
-Feasibility summary from current code:
+Implementation snapshot:
 
-    Already present:
-    - sandbox create/list/terminate/tunnels/ssh commands
-    - SSH public-key loading defaults (`~/.ssh/id_ed25519.pub`, `~/.ssh/id_rsa.pub`)
-    - managed SSH config block markers and cleanup helpers
+    Landed behavior:
+    - `modalrs sandbox create` accepts `--secret`, `--pubkey`, `--env-key`, and `--identity-file`.
+    - `modalrs sandbox tunnels` now bootstraps SSH, prints an SSH command, supports `--env-key`/`--identity-file`, and writes SSH config by default (disable with `--no-add-ssh-config`).
+    - `modalrs sandbox ssh` now supports `--env-key` and `--identity-file`.
+    - `modalrs sandbox terminate` supports positional sandbox ID and `--all`.
+    - Managed SSH config entries now support `IdentityFile` and `SendEnv`.
+    - List path removes stale managed SSH blocks instead of only cleaning all blocks when zero active sandboxes exist.
 
-    Missing for agpy-like workflow:
-    - create-time secret flags in CLI sandbox create
-    - tunnel-time SSH bootstrap + config upsert behavior
-    - SendEnv and configurable IdentityFile in managed SSH entries
-    - targeted stale-entry reconciliation during list/delete workflows
+Verification commands run successfully:
 
-No implementation edits have been made yet under this plan.
+    cargo fmt --all
+    cargo clippy -p modal-rs -- -D warnings
+    cargo test -p modal-rs
+    cargo build -p modal-rs --release
+    cargo clippy -p modalrs-cli -- -D warnings
+    cargo test -p modalrs-cli
+    cargo build -p modalrs-cli --release
+
+Ignored live validation commands run with explicit fixture env vars:
+
+    MODALRS_CLI_SSH_TEST_APP=modalrs MODALRS_CLI_SSH_TEST_SECRET=github MODALRS_CLI_SSH_TEST_IMAGE_ID=im-1acmWNBnZuWmHwtmMhE1iS cargo test -p modalrs-cli sandbox_ssh_subcommand_starts_tunnel_and_cleans_up -- --ignored --exact
+    MODALRS_CLI_SSH_TEST_APP=modalrs MODALRS_CLI_SSH_TEST_SECRET=github MODALRS_CLI_SSH_TEST_IMAGE_ID=im-1acmWNBnZuWmHwtmMhE1iS cargo test -p modalrs-cli sandbox_create_with_secret_and_tunnels_sendenv_output -- --ignored --exact
+
+Observed live result:
+
+- both tests passed (`ok`)
+- resources created: one sandbox per test run
+- cleanup result: each test terminated its sandbox via `modalrs sandbox terminate` in its cleanup path
 
 ## Interfaces and Dependencies
 
@@ -191,4 +215,4 @@ Primary interfaces to implement or extend:
 
 Required dependencies remain inside the current workspace (`modal-rs`, `modalrs-cli`, and existing test harness). No agpy runtime or metadata abstractions should be imported.
 
-Change note (2026-03-08): Initial ExecPlan created after side-by-side behavior review of agpy and modalrs sandbox/SSH paths, with explicit harness-agnostic scope boundaries.
+Change note (2026-03-08): Updated after running live validation with explicit fixture env vars; both ignored integration tests now pass and cleanup outcomes are recorded.

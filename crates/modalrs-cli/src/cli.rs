@@ -99,7 +99,7 @@ struct SandboxCommand {
 enum SandboxSubcommand {
     List(SandboxListArgs),
     Create(SandboxCreateArgs),
-    Terminate(NameArgs),
+    Terminate(SandboxTerminateArgs),
     Tunnels(SandboxTunnelsArgs),
     Shell(SandboxShellArgs),
     Ssh(SshArgs),
@@ -139,6 +139,22 @@ struct SandboxCreateArgs {
         value_parser = clap::value_parser!(u32).range(1..=65535)
     )]
     h2_ports: Vec<u32>,
+    #[arg(long = "secret", value_name = "NAME")]
+    secret_names: Vec<String>,
+    #[arg(long = "pubkey", value_name = "PATH_OR_URL")]
+    pubkey_sources: Vec<String>,
+    #[arg(long = "env-key", value_name = "KEY")]
+    env_keys: Vec<String>,
+    #[arg(long = "identity-file", value_name = "PATH")]
+    identity_file: Option<String>,
+}
+
+#[derive(Debug, Args)]
+#[command(group(ArgGroup::new("target").required(true).args(["id", "all"])))]
+struct SandboxTerminateArgs {
+    id: Option<String>,
+    #[arg(long)]
+    all: bool,
 }
 
 #[derive(Debug, Args)]
@@ -146,6 +162,14 @@ struct SandboxTunnelsArgs {
     id: String,
     #[arg(long, default_value_t = DEFAULT_TASK_WAIT_TIMEOUT_SECS)]
     timeout_secs: f32,
+    #[arg(long = "pubkey", value_name = "PATH_OR_URL")]
+    pubkey_sources: Vec<String>,
+    #[arg(long = "env-key", value_name = "KEY")]
+    env_keys: Vec<String>,
+    #[arg(long = "identity-file", value_name = "PATH")]
+    identity_file: Option<String>,
+    #[arg(long = "no-add-ssh-config")]
+    no_add_ssh_config: bool,
 }
 
 #[derive(Debug, Args)]
@@ -164,6 +188,10 @@ struct SshArgs {
     id: String,
     #[arg(long = "pubkey", value_name = "PATH_OR_URL")]
     pubkey_sources: Vec<String>,
+    #[arg(long = "env-key", value_name = "KEY")]
+    env_keys: Vec<String>,
+    #[arg(long = "identity-file", value_name = "PATH")]
+    identity_file: Option<String>,
     #[arg(long = "add-ssh-config")]
     add_ssh_config: bool,
 }
@@ -518,15 +546,28 @@ async fn run_sandbox_command(global: &GlobalArgs, command: SandboxCommand) -> Re
             let sandboxes =
                 ops::list_sandboxes(&mut client, &runtime.environment, args.include_finished)
                     .await?;
-            let active_sandbox_count = if args.include_finished {
-                ops::list_sandboxes(&mut client, &runtime.environment, false)
-                    .await?
-                    .len()
+            let active_sandboxes = if args.include_finished {
+                ops::list_sandboxes(&mut client, &runtime.environment, false).await?
             } else {
-                sandboxes.len()
+                sandboxes.clone()
             };
+            let active_sandbox_count = active_sandboxes.len();
+
+            let managed_ids = ops::list_managed_modal_sandbox_ids()?;
             if active_sandbox_count == 0 {
-                ops::cleanup_modal_sandbox_ssh_entries()?;
+                if !managed_ids.is_empty() {
+                    ops::cleanup_modal_sandbox_ssh_entries()?;
+                }
+            } else {
+                let active_ids = active_sandboxes
+                    .iter()
+                    .map(|sandbox| sandbox.id.clone())
+                    .collect::<std::collections::HashSet<_>>();
+                for managed_id in managed_ids {
+                    if !active_ids.contains(&managed_id) {
+                        let _ = ops::remove_modal_sandbox_ssh_entry(&managed_id)?;
+                    }
+                }
             }
             if args.json {
                 print_json(&sandboxes)?;
@@ -558,17 +599,86 @@ async fn run_sandbox_command(global: &GlobalArgs, command: SandboxCommand) -> Re
                     encrypted_ports: args.encrypted_ports,
                     unencrypted_ports: args.unencrypted_ports,
                     h2_ports: args.h2_ports,
+                    secret_names: args.secret_names,
+                    ensure_ssh_port: !args.pubkey_sources.is_empty(),
                 },
             )
             .await?;
             println!("{} {}", "created".green().bold(), sandbox_id);
+
+            if !args.pubkey_sources.is_empty() {
+                let env_keys = args.env_keys.clone();
+                let ssh_info = ops::sandbox_ssh_info(
+                    &mut client,
+                    &sandbox_id,
+                    ops::SandboxSshInput {
+                        pubkey_sources: args.pubkey_sources,
+                        env_keys: env_keys.clone(),
+                        identity_file: args.identity_file.clone(),
+                        use_default_pubkey_sources: false,
+                    },
+                )
+                .await?;
+                let identity_file = ops::resolve_ssh_identity_file(args.identity_file.as_deref());
+                let command = ops::format_ssh_connection_command_with_options(
+                    &ssh_info,
+                    &env_keys,
+                    identity_file.as_deref(),
+                );
+                println!("{command}");
+            }
         }
         SandboxSubcommand::Terminate(args) => {
-            ops::terminate_sandbox(&mut client, &args.name).await?;
-            ops::remove_modal_sandbox_ssh_entry(&args.name)?;
-            println!("{} {}", "terminated".yellow().bold(), args.name);
+            if args.all {
+                let sandboxes =
+                    ops::list_sandboxes(&mut client, &runtime.environment, false).await?;
+                if sandboxes.is_empty() {
+                    println!("{}", "no running sandboxes".dimmed());
+                } else {
+                    let mut terminated = 0usize;
+                    for sandbox in sandboxes {
+                        ops::terminate_sandbox(&mut client, &sandbox.id).await?;
+                        let _ = ops::remove_modal_sandbox_ssh_entry(&sandbox.id)?;
+                        terminated += 1;
+                    }
+                    println!("{} {}", "terminated".yellow().bold(), terminated);
+                }
+            } else if let Some(id) = args.id {
+                ops::terminate_sandbox(&mut client, &id).await?;
+                let _ = ops::remove_modal_sandbox_ssh_entry(&id)?;
+                println!("{} {}", "terminated".yellow().bold(), id);
+            } else {
+                return Err(anyhow!("provide a sandbox id or --all"));
+            }
         }
         SandboxSubcommand::Tunnels(args) => {
+            let ssh_info = ops::sandbox_ssh_info(
+                &mut client,
+                &args.id,
+                ops::SandboxSshInput {
+                    pubkey_sources: args.pubkey_sources,
+                    env_keys: args.env_keys.clone(),
+                    identity_file: args.identity_file.clone(),
+                    use_default_pubkey_sources: false,
+                },
+            )
+            .await?;
+            let identity_file = ops::resolve_ssh_identity_file(args.identity_file.as_deref());
+            if !args.no_add_ssh_config {
+                ops::upsert_modal_sandbox_ssh_entry(
+                    &args.id,
+                    &ssh_info,
+                    identity_file.as_deref(),
+                    &args.env_keys,
+                )?;
+            }
+            let command = ops::format_ssh_connection_command_with_options(
+                &ssh_info,
+                &args.env_keys,
+                identity_file.as_deref(),
+            );
+            println!("{command}");
+
             let tunnels = ops::sandbox_tunnels(&mut client, &args.id, args.timeout_secs).await?;
             print_rows(
                 &["Port", "Socket"],
@@ -605,13 +715,26 @@ async fn run_sandbox_command(global: &GlobalArgs, command: SandboxCommand) -> Re
                 &args.id,
                 ops::SandboxSshInput {
                     pubkey_sources: args.pubkey_sources,
+                    env_keys: args.env_keys.clone(),
+                    identity_file: args.identity_file.clone(),
+                    use_default_pubkey_sources: true,
                 },
             )
             .await?;
+            let identity_file = ops::resolve_ssh_identity_file(args.identity_file.as_deref());
             if args.add_ssh_config {
-                ops::upsert_modal_sandbox_ssh_entry(&args.id, &ssh_info)?;
+                ops::upsert_modal_sandbox_ssh_entry(
+                    &args.id,
+                    &ssh_info,
+                    identity_file.as_deref(),
+                    &args.env_keys,
+                )?;
             }
-            let command = ops::format_ssh_connection_command(&ssh_info);
+            let command = ops::format_ssh_connection_command_with_options(
+                &ssh_info,
+                &args.env_keys,
+                identity_file.as_deref(),
+            );
             println!("{command}");
         }
     }
@@ -1098,7 +1221,7 @@ fn parse_key_values(items: &[String]) -> Result<HashMap<String, String>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Cli, Command, QueueSubcommand, SandboxSubcommand};
+    use super::{Cli, Command, QueueSubcommand, SandboxSubcommand, SandboxTerminateArgs};
     use clap::Parser;
 
     #[test]
@@ -1147,6 +1270,8 @@ mod tests {
         };
         assert_eq!(command.id, "sb-123");
         assert_eq!(command.pubkey_sources, vec!["~/.ssh/id_ed25519.pub"]);
+        assert!(command.env_keys.is_empty());
+        assert!(command.identity_file.is_none());
         assert!(!command.add_ssh_config);
     }
 
@@ -1161,6 +1286,44 @@ mod tests {
         };
         assert_eq!(command.id, "sb-123");
         assert!(command.add_ssh_config);
+    }
+
+    #[test]
+    fn parses_sandbox_tunnels_with_no_add_ssh_config() {
+        let cli = Cli::parse_from([
+            "modalrs",
+            "sandbox",
+            "tunnels",
+            "sb-123",
+            "--env-key",
+            "GITHUB_TOKEN",
+            "--identity-file",
+            "~/.ssh/custom",
+            "--no-add-ssh-config",
+        ]);
+        let Command::Sandbox(command) = cli.command else {
+            panic!("expected sandbox command");
+        };
+        let SandboxSubcommand::Tunnels(command) = command.command else {
+            panic!("expected sandbox tunnels command");
+        };
+        assert_eq!(command.id, "sb-123");
+        assert_eq!(command.env_keys, vec!["GITHUB_TOKEN"]);
+        assert_eq!(command.identity_file.as_deref(), Some("~/.ssh/custom"));
+        assert!(command.no_add_ssh_config);
+    }
+
+    #[test]
+    fn parses_sandbox_terminate_all() {
+        let cli = Cli::parse_from(["modalrs", "sandbox", "terminate", "--all"]);
+        let Command::Sandbox(command) = cli.command else {
+            panic!("expected sandbox command");
+        };
+        let SandboxSubcommand::Terminate(SandboxTerminateArgs { id, all }) = command.command else {
+            panic!("expected sandbox terminate command");
+        };
+        assert!(id.is_none());
+        assert!(all);
     }
 
     #[test]

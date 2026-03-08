@@ -45,6 +45,8 @@ For each task, follow this sequence unless the request explicitly says otherwise
    - prefer an automated integration test when a harness exists;
    - otherwise run a manual integration smoke test against the real workflow;
    - if the change adds a new way to integrate with Modal or a new Modal integration point, add an automated ignored integration test for it and run the full integration suite;
+   - proactive unblocking is required: if a live test is missing fixture inputs (for example app name, image ID, secret name, pubkey path, or env var), do not stop at the first missing variable; first try to discover and set viable fixtures from local context (for example `~/.modal.toml`, `agpy i id --codex`, `modalrs app list --json`, `modalrs secret list --json`, default `~/.ssh/*.pub`) and then rerun the validation;
+   - only report validation as blocked after those discovery attempts fail, and include the exact discovery commands attempted plus the blocking error;
    - do not treat unit tests, lint, or builds as sufficient substitutes when a live execution path exists;
    - for sandbox-based validation, get a Codex-compatible image ID with `agpy i id --codex`;
    - clean up every resource created during validation before finishing, and if cleanup fails, report the exact resource IDs, attempted cleanup, and what remains.
@@ -74,6 +76,7 @@ Treat implementation as incomplete until the tightest meaningful validation has 
   - the resources created,
   - the cleanup result.
 - If meaningful integration validation is not possible, say so explicitly and list the missing validation.
+- Before claiming integration validation is not possible, agents must proactively attempt to unblock missing fixtures/credentials using locally discoverable sources and rerun validation once.
 - See `docs/quality/integration-validation.md` for the repo runbook.
 - Validate this harness contract itself with `python3 scripts/validate-agent-harness.py`.
 - Install the tracked Git hook with `just install-hooks`; the hook runs `just pre-commit` and does not run live integration tests.
@@ -197,11 +200,12 @@ with explicit status markers.
   - `crates/modal-rs/src/sandbox.rs` `SandboxOptions` currently expose timeouts, env, secrets, ports, workdir, volume mounts, and checkpoint-snapshot opt-in, but not the CPU/memory/GPU/cloud/region resource-selection knobs surfaced by official `modal shell` / `modal launch`.
   - `crates/modal-rs/src/image.rs` supports registry images, `apt_install`, `run_commands`, `env`, `workdir`, and Docker exec-form entrypoints/commands, but it does not yet expose Python-style helpers such as `pip_install` or local-directory embedding that the official `modal launch` programs use.
 - **modalrs CLI SSH helper**
-  - `crates/modalrs-cli/src/cli.rs` exposes `modalrs sandbox ssh <sandbox-id>` under the sandbox command family; it starts sandbox `sshd` through the SDK SSH helper and prints `ssh root@HOST -p PORT` on success.
-  - When `--pubkey` is omitted, `crates/modalrs-cli/src/ops/mod.rs` loads the first existing default public keys from `~/.ssh/id_ed25519.pub` and `~/.ssh/id_rsa.pub`; if neither exists, the CLI errors and asks for `--pubkey PATH_OR_URL`.
-  - `modalrs sandbox ssh --add-ssh-config` now writes a managed `~/.ssh/config` block with `Host <runtime-host>.modal.host <sandbox-id>.modal.host`, `HostName`, `Port`, `IdentityFile ~/.ssh/id_ed25519`, `StrictHostKeyChecking accept-new`, and `User root`; `modalrs sandbox terminate <sandbox-id>` removes that managed block, and `modalrs sandbox list` removes all managed `.modal.host` blocks when no active sandboxes remain.
-  - `crates/modalrs-cli/src/ops/ssh_config.rs` currently hardcodes `IdentityFile ~/.ssh/id_ed25519` and does not render `SendEnv`; forwarded SSH env handling must be assembled by the caller when parity work needs it.
-  - `crates/modalrs-cli/src/cli.rs` `sandbox create` currently takes app/image/port inputs only; create-time secret attachment and optional SSH bootstrap wiring are not exposed yet on the CLI surface.
+  - `crates/modalrs-cli/src/cli.rs` `modalrs sandbox ssh <sandbox-id>` supports repeatable `--env-key`, optional `--identity-file`, and optional `--add-ssh-config`; it starts sandbox `sshd` through the SDK and prints an SSH command with `-o SendEnv=...` and `-i ...` when configured.
+  - `crates/modalrs-cli/src/cli.rs` `modalrs sandbox tunnels <sandbox-id>` now bootstraps SSH first, prints the SSH command, then lists exposed tunnels; managed SSH config writing is enabled by default and can be disabled with `--no-add-ssh-config`.
+  - `crates/modalrs-cli/src/cli.rs` `modalrs sandbox create` supports repeatable `--secret` names (resolved in the current Modal environment) plus optional repeatable `--pubkey`; providing pubkeys triggers SSH bootstrap and prints a connection command.
+  - `crates/modalrs-cli/src/ops/mod.rs` defaults SSH pubkey lookup (`~/.ssh/id_ed25519.pub`, `~/.ssh/id_rsa.pub`) only for `sandbox ssh`; `sandbox tunnels` does not force default pubkey resolution when no `--pubkey` is passed.
+  - `crates/modalrs-cli/src/ops/ssh_config.rs` managed entries now support configurable `IdentityFile` and `SendEnv`; `modalrs sandbox list` reconciles stale managed entries against active sandbox IDs instead of only doing full cleanup when no sandboxes are active.
+  - `modalrs sandbox terminate` accepts either a specific sandbox ID (`modalrs sandbox terminate sb-...`) or `--all` for bulk teardown; per-sandbox managed SSH config entries are removed during termination.
 - **Classes and advanced function control**
   - `crates/modal-rs/src/cls.rs` wraps `ClassGet` plus `FunctionBindParams` so deployed classes can be looked up as `Cls` handles and instantiated into `ClsInstance` method `Function`s.
   - Class parameter binding currently supports `PARAM_SERIALIZATION_FORMAT_PROTO` with string/int/bool/bytes values and rejects the legacy pickle-serialized path.
