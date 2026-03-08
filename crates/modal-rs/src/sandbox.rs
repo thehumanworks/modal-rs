@@ -3130,7 +3130,13 @@ fn map_snapshot_wait_result(
     allow_pending: bool,
 ) -> Result<Option<SandboxSnapshotWaitResult>> {
     let status = result.status();
-    if allow_pending && matches!(status, crate::api::generic_result::GenericStatus::Timeout) {
+    if allow_pending
+        && matches!(
+            status,
+            crate::api::generic_result::GenericStatus::Timeout
+                | crate::api::generic_result::GenericStatus::Unspecified
+        )
+    {
         return Ok(None);
     }
 
