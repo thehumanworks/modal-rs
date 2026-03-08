@@ -150,6 +150,9 @@ with explicit status markers.
   - Container/task management used by the official `modal container` commands (`TaskList`, `ContainerExec`, `ContainerStop`) is still proto-only in `crates/modal-rs/src/api.proto`; the public Rust surface exposes sandbox/task-router exec helpers, not first-class container/task list/exec/stop APIs.
   - `crates/modal-rs/src/sandbox.rs` `SandboxOptions` currently expose timeouts, env, secrets, ports, workdir, volume mounts, and checkpoint-snapshot opt-in, but not the CPU/memory/GPU/cloud/region resource-selection knobs surfaced by official `modal shell` / `modal launch`.
   - `crates/modal-rs/src/image.rs` supports registry images, `apt_install`, `run_commands`, `env`, `workdir`, and Docker exec-form entrypoints/commands, but it does not yet expose Python-style helpers such as `pip_install` or local-directory embedding that the official `modal launch` programs use.
+- **modalrs CLI SSH helper**
+  - `crates/modalrs-cli/src/cli.rs` exposes a top-level `modalrs ssh <sandbox-id>` command that starts sandbox `sshd` through the SDK SSH helper and prints `ssh root@HOST -p PORT` on success.
+  - When `--pubkey` is omitted, `crates/modalrs-cli/src/ops/mod.rs` loads the first existing default public keys from `~/.ssh/id_ed25519.pub` and `~/.ssh/id_rsa.pub`; if neither exists, the CLI errors and asks for `--pubkey PATH_OR_URL`.
 - **Classes and advanced function control**
   - `crates/modal-rs/src/cls.rs` wraps `ClassGet` plus `FunctionBindParams` so deployed classes can be looked up as `Cls` handles and instantiated into `ClsInstance` method `Function`s.
   - Class parameter binding currently supports `PARAM_SERIALIZATION_FORMAT_PROTO` with string/int/bool/bytes values and rejects the legacy pickle-serialized path.

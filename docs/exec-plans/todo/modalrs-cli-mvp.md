@@ -6,6 +6,7 @@ Ship a new workspace crate `crates/modalrs-cli` with a `modalrs` binary that cov
 
 - `app`: `list`, `logs`, `history`, `stop`
 - `sandbox`: `list`, `create`, `terminate`, `tunnels`, `shell`
+- `ssh`: start sandbox `sshd` and print the SSH connection command
 - `queue`: `list`, `create`, `delete`, `clear`, `peek`, `len`, `get`, `put`
 - `volume`: `list`, `ls`, `get`, `put`, `rm`, `cp`
 - `secret`: `list`, `create`, `delete`

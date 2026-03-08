@@ -40,6 +40,7 @@ struct GlobalArgs {
 enum Command {
     App(AppCommand),
     Sandbox(SandboxCommand),
+    Ssh(SshArgs),
     Queue(QueueCommand),
     Volume(VolumeCommand),
     Secret(SecretCommand),
@@ -156,6 +157,13 @@ struct SandboxShellArgs {
     pty: bool,
     #[arg(long, default_value_t = DEFAULT_TASK_WAIT_TIMEOUT_SECS)]
     task_wait_timeout_secs: f32,
+}
+
+#[derive(Debug, Args)]
+struct SshArgs {
+    id: String,
+    #[arg(long = "pubkey", value_name = "PATH_OR_URL")]
+    pubkey_sources: Vec<String>,
 }
 
 #[derive(Debug, Args)]
@@ -417,6 +425,7 @@ pub async fn run() -> Result<()> {
     match cli.command {
         Command::App(command) => run_app_command(&cli.global, command).await,
         Command::Sandbox(command) => run_sandbox_command(&cli.global, command).await,
+        Command::Ssh(args) => run_ssh_command(&cli.global, args).await,
         Command::Queue(command) => run_queue_command(&cli.global, command).await,
         Command::Volume(command) => run_volume_command(&cli.global, command).await,
         Command::Secret(command) => run_secret_command(&cli.global, command).await,
@@ -579,6 +588,21 @@ async fn run_sandbox_command(global: &GlobalArgs, command: SandboxCommand) -> Re
             .await?;
         }
     }
+    Ok(())
+}
+
+async fn run_ssh_command(global: &GlobalArgs, args: SshArgs) -> Result<()> {
+    let (mut client, _runtime) =
+        context::connect(global.profile.as_deref(), global.environment.as_deref()).await?;
+    let command = ops::sandbox_ssh_command(
+        &mut client,
+        &args.id,
+        ops::SandboxSshInput {
+            pubkey_sources: args.pubkey_sources,
+        },
+    )
+    .await?;
+    println!("{command}");
     Ok(())
 }
 
@@ -1091,5 +1115,21 @@ mod tests {
             panic!("expected queue command");
         };
         assert!(matches!(command.command, QueueSubcommand::Put(_)));
+    }
+
+    #[test]
+    fn parses_top_level_ssh_command() {
+        let cli = Cli::parse_from([
+            "modalrs",
+            "ssh",
+            "sb-123",
+            "--pubkey",
+            "~/.ssh/id_ed25519.pub",
+        ]);
+        let Command::Ssh(command) = cli.command else {
+            panic!("expected ssh command");
+        };
+        assert_eq!(command.id, "sb-123");
+        assert_eq!(command.pubkey_sources, vec!["~/.ssh/id_ed25519.pub"]);
     }
 }

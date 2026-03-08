@@ -13,12 +13,15 @@ use modal_rs::{
     App, AppLogsOptions, AppOptions, AppStopSource, Image, ModalClient, QueueClearOptions,
     QueueCreateOptions, QueueDeleteOptions, QueueGetOptions, QueueIterateOptions, QueueLenOptions,
     QueueListOptions, QueuePutOptions, SandboxInfo, SandboxListOptions, SandboxLogsOptions,
-    SandboxOptions, SecretDeleteOptions, SecretInfo, SecretListOptions, VolumeCopyOptions,
-    VolumeDownloadOptions, VolumeFileEntry, VolumeListFilesOptions, VolumeListOptions,
-    VolumeRemoveOptions, VolumeUploadFile, VolumeUploadOptions,
+    SandboxOptions, SandboxSshInfo, SandboxSshOptions, SecretDeleteOptions, SecretInfo,
+    SecretListOptions, VolumeCopyOptions, VolumeDownloadOptions, VolumeFileEntry,
+    VolumeListFilesOptions, VolumeListOptions, VolumeRemoveOptions, VolumeUploadFile,
+    VolumeUploadOptions,
 };
 use serde::Serialize;
 use serde_json::Value;
+
+const DEFAULT_SSH_PUBKEY_RELATIVE_PATHS: &[&str] = &[".ssh/id_ed25519.pub", ".ssh/id_rsa.pub"];
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AppSummary {
@@ -132,6 +135,11 @@ pub struct SandboxCreateInput {
     pub encrypted_ports: Vec<u32>,
     pub unencrypted_ports: Vec<u32>,
     pub h2_ports: Vec<u32>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SandboxSshInput {
+    pub pubkey_sources: Vec<String>,
 }
 
 pub async fn list_apps(client: &mut ModalClient, environment: &str) -> Result<Vec<AppSummary>> {
@@ -297,6 +305,20 @@ pub async fn sandbox_tunnels(
             unencrypted_port: tunnel.unencrypted_port,
         })
         .collect())
+}
+
+pub async fn sandbox_ssh_command(
+    client: &mut ModalClient,
+    sandbox_id: &str,
+    input: SandboxSshInput,
+) -> Result<String> {
+    let sandbox = client.sandbox().from_id(sandbox_id).await?;
+    let pubkey_sources = resolve_ssh_pubkey_sources(&input.pubkey_sources)?;
+    let ssh_options = SandboxSshOptions::default()
+        .with_public_key_sources(&pubkey_sources)
+        .await?;
+    let ssh_info = sandbox.start_ssh_tunnel(client, ssh_options).await?;
+    Ok(format_ssh_connection_command(&ssh_info))
 }
 
 pub async fn sandbox_logs_batch(
@@ -790,6 +812,46 @@ async fn resolve_app(
         .map_err(Into::into)
 }
 
+fn resolve_ssh_pubkey_sources(pubkey_sources: &[String]) -> Result<Vec<String>> {
+    if !pubkey_sources.is_empty() {
+        return Ok(pubkey_sources.to_vec());
+    }
+
+    default_ssh_public_key_sources()
+}
+
+fn default_ssh_public_key_sources() -> Result<Vec<String>> {
+    let home = dirs::home_dir().ok_or_else(|| {
+        anyhow!("could not determine HOME directory; pass `--pubkey PATH_OR_URL`")
+    })?;
+    let sources = default_ssh_public_key_sources_from_home(&home);
+    if !sources.is_empty() {
+        return Ok(sources);
+    }
+
+    let expected = DEFAULT_SSH_PUBKEY_RELATIVE_PATHS
+        .iter()
+        .map(|relative| home.join(relative).display().to_string())
+        .collect::<Vec<_>>()
+        .join(" or ");
+    Err(anyhow!(
+        "no SSH public key found at {expected}; pass `--pubkey PATH_OR_URL`"
+    ))
+}
+
+fn default_ssh_public_key_sources_from_home(home: &Path) -> Vec<String> {
+    DEFAULT_SSH_PUBKEY_RELATIVE_PATHS
+        .iter()
+        .map(|relative| home.join(relative))
+        .filter(|path| path.is_file())
+        .map(|path| path.display().to_string())
+        .collect()
+}
+
+fn format_ssh_connection_command(ssh_info: &SandboxSshInfo) -> String {
+    format!("ssh root@{} -p {}", ssh_info.host, ssh_info.port)
+}
+
 fn collect_upload_files(local_path: &Path, remote_path: &str) -> Result<Vec<VolumeUploadFile>> {
     if local_path.is_file() {
         let bytes = fs::read(local_path)
@@ -872,7 +934,11 @@ fn write_local_output(path: &Path, bytes: &[u8], overwrite: bool) -> Result<()> 
 
 #[cfg(test)]
 mod tests {
-    use super::{join_remote, remote_target_for_file};
+    use super::{
+        SandboxSshInfo, default_ssh_public_key_sources_from_home, format_ssh_connection_command,
+        join_remote, remote_target_for_file,
+    };
+    use std::fs;
     use std::path::Path;
 
     #[test]
@@ -891,5 +957,35 @@ mod tests {
         assert_eq!(remote_target_for_file(path, "/"), "/example.txt");
         assert_eq!(remote_target_for_file(path, "/dump/"), "/dump/example.txt");
         assert_eq!(remote_target_for_file(path, "/exact.txt"), "/exact.txt");
+    }
+
+    #[test]
+    fn default_ssh_public_key_sources_include_existing_default_keys() {
+        let root = std::env::temp_dir().join(format!("modalrs-cli-ssh-{}", uuid::Uuid::new_v4()));
+        let ssh_dir = root.join(".ssh");
+        fs::create_dir_all(&ssh_dir).unwrap();
+
+        let ed25519 = ssh_dir.join("id_ed25519.pub");
+        let rsa = ssh_dir.join("id_rsa.pub");
+        fs::write(&ed25519, "ssh-ed25519 AAAATESTKEY user\n").unwrap();
+        fs::write(&rsa, "ssh-rsa BBBATESTKEY user\n").unwrap();
+
+        let sources = default_ssh_public_key_sources_from_home(&root);
+        assert_eq!(
+            sources,
+            vec![ed25519.display().to_string(), rsa.display().to_string()]
+        );
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn format_ssh_connection_command_matches_cli_output_shape() {
+        let command = format_ssh_connection_command(&SandboxSshInfo {
+            host: "r123.modal.host".to_string(),
+            port: 22000,
+        });
+
+        assert_eq!(command, "ssh root@r123.modal.host -p 22000");
     }
 }
