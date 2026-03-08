@@ -40,7 +40,6 @@ struct GlobalArgs {
 enum Command {
     App(AppCommand),
     Sandbox(SandboxCommand),
-    Ssh(SshArgs),
     Queue(QueueCommand),
     Volume(VolumeCommand),
     Secret(SecretCommand),
@@ -103,6 +102,7 @@ enum SandboxSubcommand {
     Terminate(NameArgs),
     Tunnels(SandboxTunnelsArgs),
     Shell(SandboxShellArgs),
+    Ssh(SshArgs),
 }
 
 #[derive(Debug, Args)]
@@ -425,7 +425,6 @@ pub async fn run() -> Result<()> {
     match cli.command {
         Command::App(command) => run_app_command(&cli.global, command).await,
         Command::Sandbox(command) => run_sandbox_command(&cli.global, command).await,
-        Command::Ssh(args) => run_ssh_command(&cli.global, args).await,
         Command::Queue(command) => run_queue_command(&cli.global, command).await,
         Command::Volume(command) => run_volume_command(&cli.global, command).await,
         Command::Secret(command) => run_secret_command(&cli.global, command).await,
@@ -587,22 +586,18 @@ async fn run_sandbox_command(global: &GlobalArgs, command: SandboxCommand) -> Re
             )
             .await?;
         }
+        SandboxSubcommand::Ssh(args) => {
+            let command = ops::sandbox_ssh_command(
+                &mut client,
+                &args.id,
+                ops::SandboxSshInput {
+                    pubkey_sources: args.pubkey_sources,
+                },
+            )
+            .await?;
+            println!("{command}");
+        }
     }
-    Ok(())
-}
-
-async fn run_ssh_command(global: &GlobalArgs, args: SshArgs) -> Result<()> {
-    let (mut client, _runtime) =
-        context::connect(global.profile.as_deref(), global.environment.as_deref()).await?;
-    let command = ops::sandbox_ssh_command(
-        &mut client,
-        &args.id,
-        ops::SandboxSshInput {
-            pubkey_sources: args.pubkey_sources,
-        },
-    )
-    .await?;
-    println!("{command}");
     Ok(())
 }
 
@@ -1118,18 +1113,29 @@ mod tests {
     }
 
     #[test]
-    fn parses_top_level_ssh_command() {
+    fn parses_sandbox_ssh_command() {
         let cli = Cli::parse_from([
             "modalrs",
+            "sandbox",
             "ssh",
             "sb-123",
             "--pubkey",
             "~/.ssh/id_ed25519.pub",
         ]);
-        let Command::Ssh(command) = cli.command else {
-            panic!("expected ssh command");
+        let Command::Sandbox(command) = cli.command else {
+            panic!("expected sandbox command");
+        };
+        let SandboxSubcommand::Ssh(command) = command.command else {
+            panic!("expected sandbox ssh command");
         };
         assert_eq!(command.id, "sb-123");
         assert_eq!(command.pubkey_sources, vec!["~/.ssh/id_ed25519.pub"]);
+    }
+
+    #[test]
+    fn rejects_top_level_ssh_command() {
+        let err = Cli::try_parse_from(["modalrs", "ssh", "sb-123"]).unwrap_err();
+        let rendered = err.to_string();
+        assert!(rendered.contains("unrecognized subcommand 'ssh'"));
     }
 }

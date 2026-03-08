@@ -12,6 +12,7 @@ Treat this file as an index. The system of record for repository knowledge is un
 - Cross-SDK references: `../../docs/references/`
 - Execution plans and debt: `../../docs/exec-plans/`
 - Quality scorecard: `../../docs/quality/QUALITY_SCORE.md`
+- Integration validation runbook: `../../docs/quality/integration-validation.md`
 - ADR history: `adrs/`
 
 ## Crate structure

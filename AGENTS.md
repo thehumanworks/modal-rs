@@ -13,6 +13,7 @@ This repository is a Rust workspace focused on the `modal-rs` SDK crate.
   - `docs/references/`: cross-SDK and external references.
   - `docs/exec-plans/`: active/completed execution plans and tech debt tracking.
   - `docs/quality/QUALITY_SCORE.md`: quality baseline and drift tracking.
+  - `docs/quality/integration-validation.md`: live validation and cleanup runbook.
 - `crates/modal-rs/adrs/`: architecture decision records.
 
 ## Build, test, lint
@@ -22,10 +23,15 @@ otherwise.**
 
 Common commands:
 
+- `just verify`
+- `just pre-commit`
+- `just integration-ssh <existing-app-name>`
+- `just install-hooks`
 - `cargo build -p modal-rs --release`
 - `cargo test -p modal-rs`
 - `cargo fmt --all`
 - `cargo clippy -p modal-rs -- -D warnings`
+- `python3 scripts/validate-agent-harness.py`
 
 ## Standard Agent Workflow
 
@@ -35,7 +41,40 @@ For each task, follow this sequence unless the request explicitly says otherwise
 3) Research/confirm behavior against docs or repo specs as needed.
 4) Write tests and code (prefer tests first when feasible).
 5) Run `cargo fmt --all`, `cargo clippy -p modal-rs -- -D warnings`, `cargo test -p modal-rs`, and `cargo build -p modal-rs --release`.
-6) Update `docs/` indexes/specs/plans and AGENTS guidance when behavior or expectations change.
+6) When a change affects runtime behavior, CLI behavior, auth, networking, sandbox behavior, persistence, or any external integration, run the tightest meaningful end-to-end validation before claiming completion:
+   - prefer an automated integration test when a harness exists;
+   - otherwise run a manual integration smoke test against the real workflow;
+   - do not treat unit tests, lint, or builds as sufficient substitutes when a live execution path exists;
+   - for sandbox-based validation, get a Codex-compatible image ID with `agpy i id --codex`;
+   - clean up every resource created during validation before finishing, and if cleanup fails, report the exact resource IDs, attempted cleanup, and what remains.
+7) Update `docs/` indexes/specs/plans and AGENTS guidance when behavior or expectations change.
+
+Prefer the `justfile` entry points for repeatable local verification and hook installation:
+
+- `just verify`: full local verification sweep, including the agent-harness validation script.
+- `just pre-commit`: formatting check, lints, and tests for commit-time verification; this intentionally does **not** run live integration tests.
+- `just integration-ssh <existing-app-name>`: live ignored integration test for `modalrs sandbox ssh`.
+- `just install-hooks`: configure `core.hooksPath` to use the tracked `.githooks/pre-commit` hook.
+
+## Integration Validation
+
+Treat implementation as incomplete until the tightest meaningful validation has been run.
+
+- If a task changes behavior that can be exercised end to end, agents must run either:
+  - an automated integration test, or
+  - a manual integration smoke test when no automated harness exists.
+- Prefer the smallest practical live fixture.
+- Verify user-visible behavior, not only command exit status.
+- Final responses must state:
+  - whether validation was automated or manual,
+  - the command(s) run,
+  - the observed result,
+  - the resources created,
+  - the cleanup result.
+- If meaningful integration validation is not possible, say so explicitly and list the missing validation.
+- See `docs/quality/integration-validation.md` for the repo runbook.
+- Validate this harness contract itself with `python3 scripts/validate-agent-harness.py`.
+- Install the tracked Git hook with `just install-hooks`; the hook runs `just pre-commit` and does not run live integration tests.
 
 ## Worktrees
 
@@ -93,6 +132,9 @@ active = true
 - Keep tests deterministic and offline when possible.
 - If integration tests requiring real Modal credentials are added, gate them behind an `ignored`
   test or a feature flag.
+- For behavior that depends on real Modal execution, agents should still run an automated ignored
+  integration test or a manual smoke test before claiming completion, then clean up all created
+  resources.
 
 ## Protobuf & gRPC
 
@@ -151,7 +193,7 @@ with explicit status markers.
   - `crates/modal-rs/src/sandbox.rs` `SandboxOptions` currently expose timeouts, env, secrets, ports, workdir, volume mounts, and checkpoint-snapshot opt-in, but not the CPU/memory/GPU/cloud/region resource-selection knobs surfaced by official `modal shell` / `modal launch`.
   - `crates/modal-rs/src/image.rs` supports registry images, `apt_install`, `run_commands`, `env`, `workdir`, and Docker exec-form entrypoints/commands, but it does not yet expose Python-style helpers such as `pip_install` or local-directory embedding that the official `modal launch` programs use.
 - **modalrs CLI SSH helper**
-  - `crates/modalrs-cli/src/cli.rs` exposes a top-level `modalrs ssh <sandbox-id>` command that starts sandbox `sshd` through the SDK SSH helper and prints `ssh root@HOST -p PORT` on success.
+  - `crates/modalrs-cli/src/cli.rs` exposes `modalrs sandbox ssh <sandbox-id>` under the sandbox command family; it starts sandbox `sshd` through the SDK SSH helper and prints `ssh root@HOST -p PORT` on success.
   - When `--pubkey` is omitted, `crates/modalrs-cli/src/ops/mod.rs` loads the first existing default public keys from `~/.ssh/id_ed25519.pub` and `~/.ssh/id_rsa.pub`; if neither exists, the CLI errors and asks for `--pubkey PATH_OR_URL`.
 - **Classes and advanced function control**
   - `crates/modal-rs/src/cls.rs` wraps `ClassGet` plus `FunctionBindParams` so deployed classes can be looked up as `Cls` handles and instantiated into `ClsInstance` method `Function`s.

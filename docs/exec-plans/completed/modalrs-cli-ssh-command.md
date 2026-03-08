@@ -4,7 +4,7 @@ Date: 2026-03-08
 
 ## Scope
 
-Add a top-level `modalrs ssh <sandbox-id>` utility that:
+Add a `modalrs sandbox ssh <sandbox-id>` utility that:
 
 - starts sandbox `sshd`,
 - prints `ssh root@HOST -p PORT` when startup succeeds,
@@ -12,7 +12,7 @@ Add a top-level `modalrs ssh <sandbox-id>` utility that:
 
 ## Changes
 
-- Added `ssh` to the top-level `clap` command tree in `crates/modalrs-cli/src/cli.rs`.
+- Added `ssh` to the `sandbox` `clap` command tree in `crates/modalrs-cli/src/cli.rs`.
 - Added `ops::sandbox_ssh_command` in `crates/modalrs-cli/src/ops/mod.rs` to resolve public-key sources, call `Sandbox::start_ssh_tunnel`, and format the connection string.
 - Added parser and helper unit tests for the new command shape and SSH command formatting/default key discovery.
 - Recorded the new CLI behavior in `AGENTS.md` and updated the CLI MVP scope doc.
