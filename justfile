@@ -37,8 +37,8 @@ pre-commit:
     just clippy
     just test
 
-integration-ssh app:
-    MODALRS_CLI_SSH_TEST_APP='{{app}}' cargo test -p modalrs-cli --test sandbox_ssh_live sandbox_ssh_subcommand_starts_tunnel_and_cleans_up -- --ignored --nocapture
+integration app:
+    MODALRS_CLI_SSH_TEST_APP='{{app}}' cargo test -p modalrs-cli --tests -- --ignored --nocapture
 
 install-hooks:
     git config core.hooksPath .githooks

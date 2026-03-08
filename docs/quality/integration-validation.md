@@ -13,7 +13,7 @@ Common workflow shortcuts live in the repo `justfile`:
 ```bash
 just verify
 just pre-commit
-just integration-ssh <existing-app-name>
+just integration <existing-app-name>
 just install-hooks
 ```
 
@@ -35,10 +35,12 @@ Unit tests, lint, and build checks are still required, but they do not replace a
 
 1. Run the normal local verification ladder first.
 2. Decide whether an automated integration test already exists.
-3. If not, run the smallest practical manual smoke test against the real workflow.
-4. Verify the user-visible result.
-5. Clean up all resources created during the test.
-6. Report the validation evidence and cleanup result in the final response.
+3. If the feature adds a new way to integrate with Modal or a new Modal integration point, add an automated ignored integration test for that path.
+4. Run the full integration suite for the affected area.
+5. If no automated harness exists yet, run the smallest practical manual smoke test against the real workflow.
+6. Verify the user-visible result.
+7. Clean up all resources created during the test.
+8. Report the validation evidence and cleanup result in the final response.
 
 ## Sandbox Validation
 
@@ -55,24 +57,27 @@ agpy i id --codex
 4. Verify the observable result, not just process exit.
 5. Terminate the sandbox and remove any other temporary resources immediately after validation.
 
-### `modalrs sandbox ssh` automated test
+### `modalrs-cli` integration suite
 
-The CLI SSH subcommand has a live ignored integration test:
+The `modalrs-cli` live integration entry point should run the full ignored integration-test suite:
 
 ```bash
 MODALRS_CLI_SSH_TEST_APP=<existing-app-name> \
-cargo test -p modalrs-cli --test sandbox_ssh_live -- --ignored --nocapture
+cargo test -p modalrs-cli --tests -- --ignored --nocapture
 ```
 
 Equivalent `just` entry point:
 
 ```bash
-just integration-ssh <existing-app-name>
+just integration <existing-app-name>
 ```
 
 Notes:
 
-- The test shells out to the real `modalrs` binary.
+- Today this suite contains the live SSH integration test in `crates/modalrs-cli/tests/sandbox_ssh_live.rs`.
+- Future ignored integration tests for `modalrs-cli` should join this suite automatically through the `cargo test -p modalrs-cli --tests -- --ignored --nocapture` command.
+- When a new `modalrs-cli` feature adds a new way to integrate with Modal, add a corresponding ignored integration test in `crates/modalrs-cli/tests/` and make sure it passes through this suite command.
+- The SSH test shells out to the real `modalrs` binary.
 - It uses `agpy i id --codex` unless `MODALRS_CLI_SSH_TEST_IMAGE_ID` is set.
 - It uses `~/.ssh/id_ed25519.pub` or `~/.ssh/id_rsa.pub` unless `MODALRS_CLI_SSH_TEST_PUBKEY` is set.
 - It creates a sandbox, runs `modalrs sandbox ssh <sandbox-id>`, asserts that an SSH command is returned, and terminates the sandbox in cleanup.

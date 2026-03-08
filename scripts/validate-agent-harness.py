@@ -33,9 +33,10 @@ def main() -> int:
                 "python3 scripts/validate-agent-harness.py",
                 "just verify",
                 "just pre-commit",
-                "just integration-ssh <existing-app-name>",
+                "just integration <existing-app-name>",
                 "just install-hooks",
                 "the hook runs `just pre-commit` and does not run live integration tests.",
+                "if the change adds a new way to integrate with Modal or a new Modal integration point, add an automated ignored integration test for it and run the full integration suite;",
             ],
         )
     )
@@ -73,11 +74,13 @@ def main() -> int:
                 "python3 scripts/validate-agent-harness.py",
                 "just verify",
                 "just pre-commit",
-                "just integration-ssh <existing-app-name>",
+                "just integration <existing-app-name>",
                 "## Pre-commit Hooks",
                 "just install-hooks",
                 "The `.githooks/pre-commit` hook runs:",
                 "It does **not** run live integration tests.",
+                "If the feature adds a new way to integrate with Modal or a new Modal integration point, add an automated ignored integration test for that path.",
+                "When a new `modalrs-cli` feature adds a new way to integrate with Modal, add a corresponding ignored integration test in `crates/modalrs-cli/tests/` and make sure it passes through this suite command.",
             ],
         )
     )
@@ -88,9 +91,9 @@ def main() -> int:
             [
                 "verify:",
                 "pre-commit:",
-                "integration-ssh app:",
+                "integration app:",
                 "install-hooks:",
-                "cargo test -p modalrs-cli --test sandbox_ssh_live",
+                "cargo test -p modalrs-cli --tests -- --ignored --nocapture",
                 "git config core.hooksPath .githooks",
             ],
         )

@@ -25,7 +25,7 @@ Common commands:
 
 - `just verify`
 - `just pre-commit`
-- `just integration-ssh <existing-app-name>`
+- `just integration <existing-app-name>`
 - `just install-hooks`
 - `cargo build -p modal-rs --release`
 - `cargo test -p modal-rs`
@@ -44,6 +44,7 @@ For each task, follow this sequence unless the request explicitly says otherwise
 6) When a change affects runtime behavior, CLI behavior, auth, networking, sandbox behavior, persistence, or any external integration, run the tightest meaningful end-to-end validation before claiming completion:
    - prefer an automated integration test when a harness exists;
    - otherwise run a manual integration smoke test against the real workflow;
+   - if the change adds a new way to integrate with Modal or a new Modal integration point, add an automated ignored integration test for it and run the full integration suite;
    - do not treat unit tests, lint, or builds as sufficient substitutes when a live execution path exists;
    - for sandbox-based validation, get a Codex-compatible image ID with `agpy i id --codex`;
    - clean up every resource created during validation before finishing, and if cleanup fails, report the exact resource IDs, attempted cleanup, and what remains.
@@ -53,7 +54,7 @@ Prefer the `justfile` entry points for repeatable local verification and hook in
 
 - `just verify`: full local verification sweep, including the agent-harness validation script.
 - `just pre-commit`: formatting check, lints, and tests for commit-time verification; this intentionally does **not** run live integration tests.
-- `just integration-ssh <existing-app-name>`: live ignored integration test for `modalrs sandbox ssh`.
+- `just integration <existing-app-name>`: full ignored integration-test suite for `modalrs-cli`; the SSH test is the first member of that suite.
 - `just install-hooks`: configure `core.hooksPath` to use the tracked `.githooks/pre-commit` hook.
 
 ## Integration Validation
@@ -64,6 +65,7 @@ Treat implementation as incomplete until the tightest meaningful validation has 
   - an automated integration test, or
   - a manual integration smoke test when no automated harness exists.
 - Prefer the smallest practical live fixture.
+- When a feature introduces a new way to integrate with Modal, add an automated ignored integration test for that integration path and run the full integration suite before claiming completion.
 - Verify user-visible behavior, not only command exit status.
 - Final responses must state:
   - whether validation was automated or manual,
@@ -132,6 +134,8 @@ active = true
 - Keep tests deterministic and offline when possible.
 - If integration tests requiring real Modal credentials are added, gate them behind an `ignored`
   test or a feature flag.
+- If a feature adds a new integration point with Modal, agents are expected to add a matching
+  ignored integration test and run the full integration suite for that area.
 - For behavior that depends on real Modal execution, agents should still run an automated ignored
   integration test or a manual smoke test before claiming completion, then clean up all created
   resources.
@@ -211,6 +215,12 @@ with explicit status markers.
   - `.github/workflows/publish-modal-rs.yml` publishes `modal-rs` automatically when a push to `main` changes `crates/modal-rs/Cargo.toml`'s version and that version is not already on crates.io.
   - The workflow depends on the repository secret `CARGO_REGISTRY_TOKEN`.
   - `scripts/modal-rs-version.sh` is the shared version reader used by the workflow; keep release checks based on the crate manifest version rather than commit messages or tags.
+- **Python image parity constraints**
+  - `modal-labs/modal-client` `py/modal/image.py` handles `Image.from_registry(..., add_python=...)` with builder-version-specific setup plus a standalone-Python mount; do not assume Rust `add_python` parity is a trivial Dockerfile string.
+  - Python `Image.add_local_file()` / `add_local_dir()` default to deferred mount layers and only support later build steps when `copy=True`; Rust image parity work must decide explicitly between deferred mounts, copy-only semantics, or both.
+- **Python CLI shell and storage parity**
+  - `modal-labs/modal-client` `py/modal/cli/shell.py` supports three shell ref modes: attach to running `sb-` / `ta-` targets, launch from an `im-` image ID, or launch from a Python function ref; attach mode rejects image and resource flags.
+  - `modal-labs/modal-client` `py/modal/cli/volume.py` exposes `create`, `list`, `ls`, `get`, `put`, `rm`, `cp`, `delete`, `rename`, and `dashboard`; `py/modal/cli/network_file_system.py` mirrors the file-operation subset under `nfs`.
 
 ## Knowledge
 
