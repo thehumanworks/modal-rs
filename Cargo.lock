@@ -1582,7 +1582,7 @@ dependencies = [
 
 [[package]]
 name = "modal-rs"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "base64",
  "futures-util",
