@@ -72,9 +72,10 @@ crates/modal-rs/
   - Use `output::enable_output` / `enable_output_with` when log output is required.
 - Classes and function control:
   - `src/cls.rs` is the typed home for deployed class lookup/binding (`ClassGet` + `FunctionBindParams`).
-  - `src/function.rs` owns user-facing function stats, scheduling updates, and call-graph helpers; raw `Map*` orchestration RPCs are intentionally not wrapped yet.
-- Authoring metadata:
+  - `src/function.rs` owns user-facing function stats, scheduling updates, call-graph helpers, and high-level map helpers (`map`, `starmap`, `spawn_map`, `spawn_starmap`) while keeping raw `Map*` RPC types internal.
+- Authoring metadata and lifecycle:
   - `src/authoring.rs` owns stable, data-only authoring metadata (`Schedule`, `Retries`, `SchedulerPlacement`) for future builder APIs.
+  - `src/function_authoring.rs` owns typed function/class authoring builders for `FunctionPrecreate`, `FunctionCreate`, and `ClassCreate`.
   - Keep deprecated scheduler-placement proto fields out of the stable Rust surface even if upstream Python still exposes them experimentally.
   - Retry delays serialize through millisecond protobuf fields, so validation must reject sub-millisecond `Duration` values instead of truncating them silently.
 - Queues and proxies:

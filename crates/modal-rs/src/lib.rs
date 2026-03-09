@@ -87,6 +87,7 @@ pub mod domain;
 pub mod environment;
 pub mod error;
 pub mod function;
+pub mod function_authoring;
 pub mod image;
 pub mod mount;
 pub mod network_file_system;
@@ -144,8 +145,16 @@ pub use environment::{
 pub use error::{Error, Result};
 pub use function::{
     Function, FunctionCall, FunctionCallGraph, FunctionCallGraphCall, FunctionCallGraphInput,
-    FunctionCallGraphStatus, FunctionCurrentStats, FunctionFromNameOptions,
+    FunctionCallGraphStatus, FunctionCurrentStats, FunctionFromNameOptions, FunctionMapOutput,
     FunctionSchedulingParams, FunctionService,
+};
+pub use function_authoring::{
+    ClassCreateResult, ClassCreateSpec, ClassHandleInfo, ClassMethodBinding,
+    FunctionCloudBucketMount, FunctionCreateResult, FunctionCreateSpec, FunctionCreateWarning,
+    FunctionCreateWarningType, FunctionDataFormat, FunctionDefinition, FunctionDefinitionType,
+    FunctionHandleInfo, FunctionKind, FunctionMethodDefinition, FunctionPrecreateResult,
+    FunctionPrecreateSpec, FunctionVolumeMount, FunctionWebhook, FunctionWebhookAsyncMode,
+    FunctionWebhookType,
 };
 pub use image::{
     DEFAULT_DEBIAN_SLIM_TAG, Image, ImageDockerfileCommandsOptions, ImageFromRegistryOptions,

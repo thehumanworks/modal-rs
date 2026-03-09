@@ -10,6 +10,8 @@
 //! - [`Function::remote`] performs a call and waits for the result.
 //! - [`Function::spawn`] triggers a call and returns a [`FunctionCall`] handle.
 //! - [`FunctionCall::poll`] checks for completion without blocking.
+//! - [`Function::map`] / [`Function::starmap`] run multi-input invocations.
+//! - [`Function::spawn_map`] / [`Function::spawn_starmap`] start async multi-input invocations.
 
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -20,10 +22,14 @@ use sha2::{Digest, Sha256};
 use crate::api::{
     self, BlobCreateRequest, BlobGetRequest, DataFormat, FunctionCallCancelRequest,
     FunctionCallFromIdRequest, FunctionGetCallGraphRequest, FunctionGetCurrentStatsRequest,
-    FunctionGetOutputsRequest, FunctionGetRequest, FunctionInput,
+    FunctionGetOutputsItem, FunctionGetOutputsRequest, FunctionGetRequest, FunctionInput,
 };
 use crate::client::ModalClient;
 use crate::error::{Error, Result};
+use crate::function_authoring::{
+    ClassCreateResult, ClassCreateSpec, FunctionCreateResult, FunctionCreateSpec,
+    FunctionPrecreateResult, FunctionPrecreateSpec,
+};
 use crate::{cbor, pickle};
 
 use serde::Serialize;
@@ -130,6 +136,16 @@ pub enum FunctionCallGraphStatus {
     InitFailure,
     InternalFailure,
     IdleTimeout,
+}
+
+/// A single decoded map output value.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FunctionMapOutput<T> {
+    pub index: i32,
+    pub input_id: Option<String>,
+    pub task_id: Option<String>,
+    pub retry_count: u32,
+    pub value: T,
 }
 
 /// Represents a deployed Modal Function.
@@ -286,6 +302,76 @@ impl Function {
             .await
     }
 
+    /// Invoke this function over multiple single-argument inputs and return ordered results.
+    pub async fn map<Arg, Ret, I>(&self, client: &mut ModalClient, inputs: I) -> Result<Vec<Ret>>
+    where
+        Arg: Serialize,
+        Ret: DeserializeOwned,
+        I: IntoIterator<Item = Arg>,
+    {
+        let mut calls = Vec::new();
+        for arg in inputs {
+            calls.push(self.spawn(client, (arg,)).await?);
+        }
+
+        let mut outputs = Vec::with_capacity(calls.len());
+        for mut call in calls {
+            outputs.push(call.get(client, None, 0).await?);
+        }
+        Ok(outputs)
+    }
+
+    /// Invoke this function over multiple tuple-style argument payloads and return ordered results.
+    pub async fn starmap<Args, Ret, I>(
+        &self,
+        client: &mut ModalClient,
+        inputs: I,
+    ) -> Result<Vec<Ret>>
+    where
+        Args: Serialize,
+        Ret: DeserializeOwned,
+        I: IntoIterator<Item = Args>,
+    {
+        let mut calls = Vec::new();
+        for args in inputs {
+            calls.push(self.spawn(client, args).await?);
+        }
+
+        let mut outputs = Vec::with_capacity(calls.len());
+        for mut call in calls {
+            outputs.push(call.get(client, None, 0).await?);
+        }
+        Ok(outputs)
+    }
+
+    /// Start an asynchronous map call over multiple single-argument inputs.
+    pub async fn spawn_map<Arg, I>(
+        &self,
+        client: &mut ModalClient,
+        inputs: I,
+    ) -> Result<FunctionCall>
+    where
+        Arg: Serialize,
+        I: IntoIterator<Item = Arg>,
+    {
+        self.invoke_map_single_arg(client, inputs, api::FunctionCallInvocationType::Async, true)
+            .await
+    }
+
+    /// Start an asynchronous map call over multiple tuple-style argument payloads.
+    pub async fn spawn_starmap<Args, I>(
+        &self,
+        client: &mut ModalClient,
+        inputs: I,
+    ) -> Result<FunctionCall>
+    where
+        Args: Serialize,
+        I: IntoIterator<Item = Args>,
+    {
+        self.invoke_map_star(client, inputs, api::FunctionCallInvocationType::Async, true)
+            .await
+    }
+
     async fn invoke_unary<Args, Kwargs>(
         &self,
         client: &mut ModalClient,
@@ -309,10 +395,7 @@ impl Function {
 
         // Prefer CBOR for non-Python clients when supported; fall back to Pickle.
         let data_format = preferred_input_format(self.handle_metadata.as_ref());
-        let packed = match data_format {
-            DataFormat::Cbor => cbor::encode(&(args, kwargs))?,
-            _ => pickle::encode(&(args, kwargs))?,
-        };
+        let packed = encode_invocation_payload(args, kwargs, data_format)?;
 
         let (function_id, method_name) = invocation_target(self.handle_metadata.as_ref(), &self.id);
 
@@ -368,9 +451,177 @@ impl Function {
 
         Ok(FunctionCall::new(response.function_call_id, 1))
     }
+
+    async fn invoke_map_single_arg<Arg, I>(
+        &self,
+        client: &mut ModalClient,
+        inputs: I,
+        invocation_type: api::FunctionCallInvocationType,
+        from_spawn_map: bool,
+    ) -> Result<FunctionCall>
+    where
+        Arg: Serialize,
+        I: IntoIterator<Item = Arg>,
+    {
+        let data_format = preferred_input_format(self.handle_metadata.as_ref());
+        let packed_inputs = inputs
+            .into_iter()
+            .map(|arg| encode_invocation_payload((arg,), HashMap::<String, ()>::new(), data_format))
+            .collect::<Result<Vec<_>>>()?;
+
+        self.invoke_map_packed(
+            client,
+            packed_inputs,
+            data_format,
+            invocation_type,
+            from_spawn_map,
+        )
+        .await
+    }
+
+    async fn invoke_map_star<Args, I>(
+        &self,
+        client: &mut ModalClient,
+        inputs: I,
+        invocation_type: api::FunctionCallInvocationType,
+        from_spawn_map: bool,
+    ) -> Result<FunctionCall>
+    where
+        Args: Serialize,
+        I: IntoIterator<Item = Args>,
+    {
+        let data_format = preferred_input_format(self.handle_metadata.as_ref());
+        let packed_inputs = inputs
+            .into_iter()
+            .map(|args| encode_invocation_payload(args, HashMap::<String, ()>::new(), data_format))
+            .collect::<Result<Vec<_>>>()?;
+
+        self.invoke_map_packed(
+            client,
+            packed_inputs,
+            data_format,
+            invocation_type,
+            from_spawn_map,
+        )
+        .await
+    }
+
+    async fn invoke_map_packed(
+        &self,
+        client: &mut ModalClient,
+        packed_inputs: Vec<Vec<u8>>,
+        data_format: DataFormat,
+        invocation_type: api::FunctionCallInvocationType,
+        from_spawn_map: bool,
+    ) -> Result<FunctionCall> {
+        if packed_inputs.is_empty() {
+            return Err(Error::Invalid(
+                "map invocation requires at least one input".to_string(),
+            ));
+        }
+
+        if let Some(meta) = self.handle_metadata.as_ref()
+            && !meta.web_url.is_empty()
+        {
+            return Err(Error::Invalid(format!(
+                "function '{}' is a webhook and cannot be invoked via map/starmap; call {} instead",
+                self.name, meta.web_url
+            )));
+        }
+
+        let (function_id, method_name) = invocation_target(self.handle_metadata.as_ref(), &self.id);
+        let function_id_for_finish = function_id.clone();
+        let num_inputs = packed_inputs.len();
+        let num_inputs_i32 = i32::try_from(num_inputs).map_err(|_| {
+            Error::Invalid("map invocation has too many inputs for i32 indexing".to_string())
+        })?;
+        let num_inputs_u32 = u32::try_from(num_inputs).map_err(|_| {
+            Error::Invalid("map invocation has too many inputs for u32 counting".to_string())
+        })?;
+
+        let mut put_items = Vec::with_capacity(num_inputs);
+        for (idx, packed) in packed_inputs.into_iter().enumerate() {
+            let idx = i32::try_from(idx)
+                .map_err(|_| Error::Invalid("map input index overflow".to_string()))?;
+            let input = build_function_input(
+                client,
+                self.handle_metadata.as_ref(),
+                packed,
+                data_format,
+                method_name.clone(),
+            )
+            .await?;
+            put_items.push(api::FunctionPutInputsItem {
+                idx,
+                input: Some(input),
+                r2_failed: false,
+                r2_throughput_bytes_s: 0,
+            });
+        }
+
+        let first_batch_len = put_items.len().min(MAX_MAP_PIPELINED_INPUTS);
+        let remaining_inputs = put_items.split_off(first_batch_len);
+        let response = client
+            .inner_mut()
+            .function_map(api::FunctionMapRequest {
+                function_id: function_id.clone(),
+                parent_input_id: String::new(),
+                return_exceptions: false,
+                function_call_type: api::FunctionCallType::Unary as i32,
+                pipelined_inputs: put_items,
+                function_call_invocation_type: invocation_type as i32,
+                from_spawn_map,
+            })
+            .await?
+            .into_inner();
+
+        if !remaining_inputs.is_empty() {
+            client
+                .inner_mut()
+                .function_put_inputs(api::FunctionPutInputsRequest {
+                    function_id: function_id.clone(),
+                    function_call_id: response.function_call_id.clone(),
+                    inputs: remaining_inputs,
+                })
+                .await?;
+        }
+
+        if let Err(status) = client
+            .inner_mut()
+            .function_finish_inputs(api::FunctionFinishInputsRequest {
+                function_id: function_id_for_finish,
+                function_call_id: response.function_call_id.clone(),
+                num_inputs: num_inputs_u32,
+            })
+            .await
+        {
+            match status.code() {
+                tonic::Code::Unimplemented | tonic::Code::InvalidArgument => {}
+                _ => return Err(status.into()),
+            }
+        }
+
+        Ok(FunctionCall::new(response.function_call_id, num_inputs_i32))
+    }
 }
 
 const DEFAULT_MAX_INLINE_ARGS_BYTES: usize = 2 * 1024 * 1024; // 2MiB (matches JS default)
+const MAX_MAP_PIPELINED_INPUTS: usize = 64;
+
+fn encode_invocation_payload<Args, Kwargs>(
+    args: Args,
+    kwargs: Kwargs,
+    data_format: DataFormat,
+) -> Result<Vec<u8>>
+where
+    Args: Serialize,
+    Kwargs: Serialize,
+{
+    match data_format {
+        DataFormat::Cbor => cbor::encode(&(args, kwargs)),
+        _ => pickle::encode(&(args, kwargs)),
+    }
+}
 
 fn preferred_input_format(meta: Option<&api::FunctionHandleMetadata>) -> DataFormat {
     if let Some(meta) = meta {
@@ -556,6 +807,94 @@ impl FunctionCall {
         }
     }
 
+    /// Poll for the next available map output without blocking.
+    ///
+    /// For unary calls this returns the single output as index 0.
+    pub async fn poll_next<Ret>(
+        &mut self,
+        client: &mut ModalClient,
+    ) -> Result<Option<FunctionMapOutput<Ret>>>
+    where
+        Ret: DeserializeOwned,
+    {
+        self.try_get_next_map_output(client, 0.0).await
+    }
+
+    /// Wait for the next available map output.
+    ///
+    /// - If `timeout` is `None`, waits indefinitely.
+    /// - If `timeout` is `Some(d)`, waits up to `d`.
+    pub async fn next_output<Ret>(
+        &mut self,
+        client: &mut ModalClient,
+        timeout: Option<Duration>,
+    ) -> Result<FunctionMapOutput<Ret>>
+    where
+        Ret: DeserializeOwned,
+    {
+        let deadline = timeout.map(|d| tokio::time::Instant::now() + d);
+
+        loop {
+            let request_timeout_secs = match deadline {
+                None => 55.0,
+                Some(dl) => {
+                    let now = tokio::time::Instant::now();
+                    if now >= dl {
+                        0.0
+                    } else {
+                        (dl - now).as_secs_f32().min(55.0)
+                    }
+                }
+            };
+
+            if let Some(output) = self
+                .try_get_next_map_output(client, request_timeout_secs)
+                .await?
+            {
+                return Ok(output);
+            }
+
+            if let Some(dl) = deadline
+                && tokio::time::Instant::now() >= dl
+            {
+                return Err(Error::Remote(format!(
+                    "function call {} has no additional outputs before timeout",
+                    self.id
+                )));
+            }
+
+            if request_timeout_secs == 0.0 {
+                tokio::task::yield_now().await;
+            }
+        }
+    }
+
+    /// Retrieve all outputs in completion order.
+    pub async fn get_all_unordered<Ret>(
+        &mut self,
+        client: &mut ModalClient,
+        per_output_timeout: Option<Duration>,
+    ) -> Result<Vec<FunctionMapOutput<Ret>>>
+    where
+        Ret: DeserializeOwned,
+    {
+        self.collect_map_outputs(client, per_output_timeout).await
+    }
+
+    /// Retrieve all outputs sorted by input index.
+    pub async fn get_all_ordered<Ret>(
+        &mut self,
+        client: &mut ModalClient,
+        per_output_timeout: Option<Duration>,
+    ) -> Result<Vec<Ret>>
+    where
+        Ret: DeserializeOwned,
+    {
+        let mut outputs = self.collect_map_outputs(client, per_output_timeout).await?;
+        outputs.sort_by_key(|output| output.index);
+        Ok(outputs.into_iter().map(|output| output.value).collect())
+    }
+
     /// Cancel a running function call.
     pub async fn cancel(&self, client: &mut ModalClient, terminate_containers: bool) -> Result<()> {
         client
@@ -619,44 +958,158 @@ impl FunctionCall {
             self.last_entry_id = Some(response.last_entry_id);
         }
 
-        let Some(output) = response.outputs.into_iter().find(|o| o.idx == index) else {
+        let Some(output) = response.outputs.into_iter().find(|item| item.idx == index) else {
             return Ok(None);
         };
 
-        let data_format = DataFormat::try_from(output.data_format).unwrap_or(DataFormat::Pickle);
+        let decoded = decode_output_item(client, &output).await?;
+        Ok(Some(decoded))
+    }
 
-        let Some(result) = output.result else {
-            return Err(Error::Remote("missing function output result".to_string()));
-        };
+    async fn try_get_next_map_output<Ret>(
+        &mut self,
+        client: &mut ModalClient,
+        timeout_secs: f32,
+    ) -> Result<Option<FunctionMapOutput<Ret>>>
+    where
+        Ret: DeserializeOwned,
+    {
+        let requested_at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs_f64();
 
-        let status = api::generic_result::GenericStatus::try_from(result.status)
-            .unwrap_or(api::generic_result::GenericStatus::Unspecified);
-        if status != api::generic_result::GenericStatus::Success {
-            let mut msg = String::new();
-            if !result.exception.is_empty() {
-                msg.push_str(&result.exception);
-            } else {
-                msg.push_str(&format!("function call failed with status {:?}", status));
-            }
-            if !result.traceback.is_empty() {
-                msg.push('\n');
-                msg.push_str(&result.traceback);
-            }
-            return Err(Error::Remote(msg));
+        let response = client
+            .inner_mut()
+            .function_get_outputs(FunctionGetOutputsRequest {
+                function_call_id: self.id.clone(),
+                max_values: 1,
+                timeout: timeout_secs,
+                last_entry_id: self
+                    .last_entry_id
+                    .clone()
+                    .unwrap_or_else(|| "0-0".to_string()),
+                clear_on_success: false,
+                requested_at,
+                input_jwts: Vec::new(),
+                start_idx: None,
+                end_idx: None,
+            })
+            .await?
+            .into_inner();
+
+        if !response.last_entry_id.is_empty() {
+            self.last_entry_id = Some(response.last_entry_id);
         }
 
-        let data = read_generic_result_data(client, &result).await?;
-        let decoded: Ret = match data_format {
-            DataFormat::Pickle => pickle::decode(&data)?,
-            DataFormat::Cbor => cbor::decode(&data)?,
-            other => {
-                return Err(Error::Invalid(format!(
-                    "unsupported function output data format: {:?}",
-                    other
+        let Some(output) = response.outputs.into_iter().next() else {
+            return Ok(None);
+        };
+
+        let value = decode_output_item(client, &output).await?;
+        Ok(Some(FunctionMapOutput {
+            index: output.idx,
+            input_id: optional_non_empty(output.input_id),
+            task_id: optional_non_empty(output.task_id),
+            retry_count: output.retry_count,
+            value,
+        }))
+    }
+
+    async fn collect_map_outputs<Ret>(
+        &mut self,
+        client: &mut ModalClient,
+        per_output_timeout: Option<Duration>,
+    ) -> Result<Vec<FunctionMapOutput<Ret>>>
+    where
+        Ret: DeserializeOwned,
+    {
+        let target_count = usize::try_from(self.num_inputs).map_err(|_| {
+            Error::Invalid("function call reports a negative input count".to_string())
+        })?;
+        let end_idx = i32::try_from(target_count)
+            .map_err(|_| Error::Invalid("function call has too many map inputs".to_string()))?;
+
+        let deadline = per_output_timeout.map(|timeout| {
+            tokio::time::Instant::now() + timeout.saturating_mul(target_count as u32)
+        });
+
+        let mut seen = HashMap::<i32, FunctionMapOutput<Ret>>::with_capacity(target_count);
+        while seen.len() < target_count {
+            let request_timeout_secs = match deadline {
+                None => 55.0,
+                Some(dl) => {
+                    let now = tokio::time::Instant::now();
+                    if now >= dl {
+                        0.0
+                    } else {
+                        (dl - now).as_secs_f32().min(55.0)
+                    }
+                }
+            };
+
+            let requested_at = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs_f64();
+            let response = client
+                .inner_mut()
+                .function_get_outputs(FunctionGetOutputsRequest {
+                    function_call_id: self.id.clone(),
+                    max_values: end_idx,
+                    timeout: request_timeout_secs,
+                    last_entry_id: self
+                        .last_entry_id
+                        .clone()
+                        .unwrap_or_else(|| "0-0".to_string()),
+                    clear_on_success: false,
+                    requested_at,
+                    input_jwts: Vec::new(),
+                    start_idx: Some(0),
+                    end_idx: Some(end_idx),
+                })
+                .await?
+                .into_inner();
+
+            if !response.last_entry_id.is_empty() {
+                self.last_entry_id = Some(response.last_entry_id);
+            }
+
+            for output in response.outputs {
+                if seen.contains_key(&output.idx) {
+                    continue;
+                }
+                let value = decode_output_item(client, &output).await?;
+                seen.insert(
+                    output.idx,
+                    FunctionMapOutput {
+                        index: output.idx,
+                        input_id: optional_non_empty(output.input_id),
+                        task_id: optional_non_empty(output.task_id),
+                        retry_count: output.retry_count,
+                        value,
+                    },
+                );
+            }
+
+            if let Some(dl) = deadline
+                && tokio::time::Instant::now() >= dl
+                && seen.len() < target_count
+            {
+                return Err(Error::Remote(format!(
+                    "function call {} returned {}/{} map outputs before timeout",
+                    self.id,
+                    seen.len(),
+                    target_count
                 )));
             }
-        };
-        Ok(Some(decoded))
+
+            if request_timeout_secs == 0.0 && seen.len() < target_count {
+                tokio::task::yield_now().await;
+            }
+        }
+
+        Ok(seen.into_values().collect())
     }
 }
 
@@ -718,6 +1171,42 @@ impl<'a> FunctionService<'a> {
             environment,
             response.handle_metadata,
         ))
+    }
+
+    /// Precreate function metadata for subsequent create/publish operations.
+    pub async fn precreate(
+        &mut self,
+        spec: FunctionPrecreateSpec,
+    ) -> Result<FunctionPrecreateResult> {
+        let response = self
+            .client
+            .inner_mut()
+            .function_precreate(spec.to_request()?)
+            .await?
+            .into_inner();
+        FunctionPrecreateResult::from_proto(response)
+    }
+
+    /// Create or update a function definition using typed authoring payloads.
+    pub async fn create(&mut self, spec: FunctionCreateSpec) -> Result<FunctionCreateResult> {
+        let response = self
+            .client
+            .inner_mut()
+            .function_create(spec.to_request()?)
+            .await?
+            .into_inner();
+        FunctionCreateResult::from_proto(response)
+    }
+
+    /// Create or update a class object from existing method function ids.
+    pub async fn create_class(&mut self, spec: ClassCreateSpec) -> Result<ClassCreateResult> {
+        let response = self
+            .client
+            .inner_mut()
+            .class_create(spec.to_request()?)
+            .await?
+            .into_inner();
+        Ok(ClassCreateResult::from_proto(response))
     }
 }
 
@@ -791,6 +1280,53 @@ fn function_call_graph_status_from_proto(status: i32) -> FunctionCallGraphStatus
 
 fn optional_non_empty(value: String) -> Option<String> {
     if value.is_empty() { None } else { Some(value) }
+}
+
+async fn decode_output_item<Ret>(
+    client: &mut ModalClient,
+    output: &FunctionGetOutputsItem,
+) -> Result<Ret>
+where
+    Ret: DeserializeOwned,
+{
+    let data_format = DataFormat::try_from(output.data_format).unwrap_or(DataFormat::Pickle);
+
+    let Some(result) = output.result.as_ref() else {
+        return Err(Error::Remote("missing function output result".to_string()));
+    };
+
+    let status = api::generic_result::GenericStatus::try_from(result.status)
+        .unwrap_or(api::generic_result::GenericStatus::Unspecified);
+    if status != api::generic_result::GenericStatus::Success {
+        let mut msg = String::new();
+        if !result.exception.is_empty() {
+            msg.push_str(&result.exception);
+        } else {
+            msg.push_str(&format!("function call failed with status {:?}", status));
+        }
+        if !result.traceback.is_empty() {
+            msg.push('\n');
+            msg.push_str(&result.traceback);
+        }
+        return Err(Error::Remote(msg));
+    }
+
+    let data = read_generic_result_data(client, result).await?;
+    decode_output_data(&data, data_format)
+}
+
+fn decode_output_data<Ret>(data: &[u8], data_format: DataFormat) -> Result<Ret>
+where
+    Ret: DeserializeOwned,
+{
+    match data_format {
+        DataFormat::Pickle => pickle::decode(data),
+        DataFormat::Cbor => cbor::decode(data),
+        other => Err(Error::Invalid(format!(
+            "unsupported function output data format: {:?}",
+            other
+        ))),
+    }
 }
 
 async fn read_generic_result_data(
@@ -890,8 +1426,10 @@ async fn download_blob(client: &mut ModalClient, blob_id: &str) -> Result<Vec<u8
 #[cfg(test)]
 mod tests {
     use super::{
-        FunctionCallGraphStatus, FunctionSchedulingParams, function_call_graph_from_response,
+        FunctionCallGraphStatus, FunctionSchedulingParams, decode_output_data,
+        encode_invocation_payload, function_call_graph_from_response,
         function_current_stats_from_proto, function_update_scheduling_request,
+        preferred_input_format,
     };
     use crate::api;
 
@@ -959,5 +1497,86 @@ mod tests {
             Some("train")
         );
         assert_eq!(graph.function_calls[0].module_name, None);
+    }
+
+    #[test]
+    fn preferred_input_format_chooses_cbor_then_pickle() {
+        let metadata = api::FunctionHandleMetadata {
+            supported_input_formats: vec![
+                api::DataFormat::Pickle as i32,
+                api::DataFormat::Cbor as i32,
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            preferred_input_format(Some(&metadata)),
+            api::DataFormat::Cbor
+        );
+
+        let metadata = api::FunctionHandleMetadata {
+            supported_input_formats: vec![api::DataFormat::Pickle as i32],
+            ..Default::default()
+        };
+        assert_eq!(
+            preferred_input_format(Some(&metadata)),
+            api::DataFormat::Pickle
+        );
+    }
+
+    #[test]
+    fn preferred_input_format_defaults_to_pickle() {
+        assert_eq!(preferred_input_format(None), api::DataFormat::Pickle);
+
+        let metadata = api::FunctionHandleMetadata {
+            supported_input_formats: vec![api::DataFormat::Asgi as i32],
+            ..Default::default()
+        };
+        assert_eq!(
+            preferred_input_format(Some(&metadata)),
+            api::DataFormat::Pickle
+        );
+    }
+
+    #[test]
+    fn encode_invocation_payload_uses_selected_format() {
+        let cbor = encode_invocation_payload(
+            (5u32,),
+            std::collections::HashMap::<String, ()>::new(),
+            api::DataFormat::Cbor,
+        )
+        .unwrap();
+        let decoded_cbor: ((u32,), std::collections::HashMap<String, ()>) =
+            crate::cbor::decode(&cbor).unwrap();
+        assert_eq!(decoded_cbor.0.0, 5);
+
+        let pickle = encode_invocation_payload(
+            (7u32,),
+            std::collections::HashMap::<String, ()>::new(),
+            api::DataFormat::Pickle,
+        )
+        .unwrap();
+        let decoded_pickle: ((u32,), std::collections::HashMap<String, ()>) =
+            crate::pickle::decode(&pickle).unwrap();
+        assert_eq!(decoded_pickle.0.0, 7);
+    }
+
+    #[test]
+    fn decode_output_data_supports_pickle_and_cbor() {
+        let pickle_bytes = crate::pickle::encode(&123i64).unwrap();
+        let pickle_value: i64 = decode_output_data(&pickle_bytes, api::DataFormat::Pickle).unwrap();
+        assert_eq!(pickle_value, 123);
+
+        let cbor_bytes = crate::cbor::encode(&456i64).unwrap();
+        let cbor_value: i64 = decode_output_data(&cbor_bytes, api::DataFormat::Cbor).unwrap();
+        assert_eq!(cbor_value, 456);
+    }
+
+    #[test]
+    fn decode_output_data_rejects_unsupported_format() {
+        let err = decode_output_data::<i64>(&[1, 2, 3], api::DataFormat::Asgi).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "invalid input: unsupported function output data format: Asgi"
+        );
     }
 }
