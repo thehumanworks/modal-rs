@@ -15,7 +15,7 @@ coverage matters, `crates/modal-rs/src/lib.rs` is authoritative.
 - Classes: `Cls`, `ClsService`, instance binding (`ClsInstance`, `ClsFromNameOptions`, `ClsParameterValue`)
 - Config: low-level profile/config helpers in the public `config` module (`ModalConfig`, `ModalProfile`, `read_modal_config`, profile activation and selection helpers)
 - Domains: `DomainService`, `DomainInfo`, `DomainCreateResult`, DNS/certificate status helpers
-- Functions: `Function`, `FunctionService`, invocation (`FunctionCall`), control-plane helpers (`FunctionCurrentStats`, `FunctionSchedulingParams`, `FunctionCallGraph*`)
+- Functions: `Function`, `FunctionService`, invocation (`FunctionCall`, `FunctionMapOutput`), authoring (`FunctionPrecreateSpec`, `FunctionCreateSpec`, `ClassCreateSpec`, typed create/precreate results), control-plane helpers (`FunctionCurrentStats`, `FunctionSchedulingParams`, `FunctionCallGraph*`)
 - Images: `Image`, `ImageService`, `ImageDockerfileCommandsOptions`, authenticated registry constructors
 - Mounts: `Mount`, `MountService`, `MountUploadFile`
 - Network file systems: `NetworkFileSystem`, `NetworkFileSystemService`, file/listing helpers
@@ -60,6 +60,11 @@ coverage matters, `crates/modal-rs/src/lib.rs` is authoritative.
 - Domain management now includes create/list/certificate verification helpers with typed DNS/certificate mapping.
 - Environment management now includes create, get-or-create, update, list, and delete helpers.
 - Function calls prefer CBOR when supported by metadata and fall back to Pickle.
+- Function authoring now includes typed wrappers for `FunctionPrecreate`, `FunctionCreate`, and `ClassCreate` via `FunctionService` without exposing raw protobuf request structs.
+- Function invocation now includes high-level map APIs:
+  - `Function::map` and `Function::starmap` return ordered typed results.
+  - `Function::spawn_map` and `Function::spawn_starmap` return async `FunctionCall` handles.
+  - `FunctionCall` exposes `poll_next`, `next_output`, `get_all_unordered`, and `get_all_ordered` for multi-input output retrieval.
 - Function control now includes current stats, scheduling/autoscaler overrides, and server-side function-call graph lookup.
 - Image registry support now includes typed constructors for static credentials, AWS ECR, and GCP Artifact Registry via `ImageRegistryConfig`.
 - Large function payloads move through blob upload (`BlobCreate`) when inline limits are exceeded.
@@ -80,6 +85,6 @@ coverage matters, `crates/modal-rs/src/lib.rs` is authoritative.
 ## Out of scope
 
 - A Rust equivalent of Python's decorator-based app authoring (`App.function`, ASGI/WSGI/FastAPI/web endpoint helpers, batching decorators) remains out of scope until the crate has a coherent function-definition and packaging story.
-- Raw `MapAwait` / `MapCheckInputs` / `MapStartOrContinue` orchestration RPCs remain unwrapped until the SDK grows a higher-level async-map surface.
+- Raw `MapAwait` / `MapCheckInputs` / `MapStartOrContinue` orchestration RPCs remain unwrapped as direct public APIs; users should use the high-level `map`/`starmap`/`spawn_map` wrappers instead.
 - Proxy create/delete/IP attach-remove RPCs remain intentionally unwrapped pending product-policy alignment with the public Modal SDKs.
 - `crates/agi` behavior and CLI APIs are intentionally out of scope for this spec set.

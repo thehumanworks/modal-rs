@@ -174,7 +174,12 @@ with explicit status markers.
   - **Input encoding:** prefer `DATA_FORMAT_CBOR` when advertised in `FunctionHandleMetadata.supported_input_formats`; fall back to `DATA_FORMAT_PICKLE` when CBOR isn't supported.
   - **Large payloads:** if the encoded `(args, kwargs)` exceeds the inline limit (`FunctionHandleMetadata.max_object_size_bytes` when set; otherwise 2MiB), upload via `BlobCreate` and pass `args_blob_id` instead of inline bytes.
   - **Output decoding:** decode based on `FunctionGetOutputsItem.data_format` (CBOR vs Pickle).
+  - `Function::map` / `Function::starmap` now provide ordered typed map semantics by composing existing unary spawn/get behavior, while `Function::spawn_map` / `Function::spawn_starmap` expose explicit async multi-input handles.
+  - `FunctionCall` map helpers (`poll_next`, `next_output`, `get_all_unordered`, `get_all_ordered`) are additive wrappers over output retrieval; direct raw `Map*` RPCs remain intentionally unexposed.
   - **Why this matters:** mismatching Modal's expected invocation/serialization path can route calls through older compatibility plumbing that may fail before user code runs, surfacing runtime errors such as `grpc.experimental` being missing.
+- **Function authoring lifecycle**
+  - `crates/modal-rs/src/function_authoring.rs` owns typed builders/results for `FunctionPrecreate`, `FunctionCreate`, and `ClassCreate` (`FunctionPrecreateSpec`, `FunctionCreateSpec`, `ClassCreateSpec`).
+  - `FunctionCreateSpec` supports sparse update mode (`with_existing_function_id(...)`) for update flows where image/serialized payload fields are intentionally inherited from an existing function.
 - **Agent image `run_commands` + Dockerfile generation**
   - `Image::run_commands` values are rendered into Dockerfile `RUN` lines; literal newlines in Rust command strings can split instructions and cause parse errors.
   - For shell snippets like `printf`, use escaped `\\n` sequences in Rust strings instead of literal `\n`.
@@ -211,7 +216,7 @@ with explicit status markers.
 - **Classes and advanced function control**
   - `crates/modal-rs/src/cls.rs` wraps `ClassGet` plus `FunctionBindParams` so deployed classes can be looked up as `Cls` handles and instantiated into `ClsInstance` method `Function`s.
   - Class parameter binding currently supports `PARAM_SERIALIZATION_FORMAT_PROTO` with string/int/bool/bytes values and rejects the legacy pickle-serialized path.
-  - `crates/modal-rs/src/function.rs` now wraps `FunctionGetCurrentStats`, `FunctionUpdateSchedulingParams`, and `FunctionGetCallGraph` with typed Rust structs; raw `Map*` orchestration RPCs remain intentionally unexposed pending a higher-level API design.
+  - `crates/modal-rs/src/function.rs` wraps `FunctionGetCurrentStats`, `FunctionUpdateSchedulingParams`, and `FunctionGetCallGraph` with typed Rust structs, and now also exposes high-level map/starmap helpers without exposing raw `Map*` orchestration RPCs directly.
 - **Authoring metadata boundary**
   - `crates/modal-rs/src/authoring.rs` is the stable home for proto-backed authoring metadata (`Schedule`, `Cron`, `Period`, `Retries`, `SchedulerPlacement`) before any future Rust-native function/app builder exists.
   - Keep `SchedulerPlacement` limited to stable proto fields (`regions`, `nonpreemptible`); do not expose deprecated placement fields just because Python's experimental helper still accepts them.

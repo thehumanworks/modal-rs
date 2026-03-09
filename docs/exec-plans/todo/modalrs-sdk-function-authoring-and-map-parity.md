@@ -15,11 +15,12 @@ A Rust user should be able to define an app-level function spec using typed buil
 - [x] (2026-03-09 12:55Z) Confirmed current Rust invocation supports unary `remote`/`spawn` but does not expose public map orchestration APIs.
 - [x] (2026-03-09 12:55Z) Confirmed current protobuf includes `FunctionPrecreate`, `FunctionCreate`, `FunctionMap`, `FunctionPutInputs`, `FunctionFinishInputs`, `FunctionGetOutputs`, `MapAwait`, and `MapStartOrContinue`.
 - [x] (2026-03-09 12:55Z) Confirmed Python map surface and implementation details from `py/modal/_functions.py` and `py/modal/parallel_map.py`.
-- [ ] Design and land a typed Rust function-authoring surface over `FunctionPrecreate`/`FunctionCreate`/`ClassCreate`.
-- [ ] Design and land typed Rust map orchestration APIs for `Function` and `FunctionCall`.
-- [ ] Add deterministic unit tests for request construction, serialization format negotiation, and map result decoding.
-- [ ] Add ignored live integration tests for function creation + unary invoke + mapped invoke + cleanup.
-- [ ] Update `docs/product-specs/modal-rs-surface.md` and AGENTS durable notes for the new public API and explicitly deferred Python-only behavior.
+- [x] (2026-03-09 13:58Z) Landed typed authoring surface in `crates/modal-rs/src/function_authoring.rs` and wired `FunctionService::{precreate,create,create_class}`.
+- [x] (2026-03-09 14:05Z) Landed typed map invocation APIs (`map`, `starmap`, `spawn_map`, `spawn_starmap`) plus map-output helpers on `FunctionCall`.
+- [x] (2026-03-09 14:06Z) Added deterministic unit tests for request mapping, format negotiation, and output decoding in `function.rs` and `function_authoring.rs`.
+- [x] (2026-03-09 14:16Z) Added ignored live integration tests (`function_unary_live_roundtrip`, `function_map_live_roundtrip`, `function_map_cancel_live_roundtrip`) and validated unary/map/cancel end-to-end against a deployed fixture with cleanup.
+- [ ] [blocked] (2026-03-09 14:10Z) Authoring create/update live roundtrip against deployed fixture currently returns Modal internal error (`please contact support@modal.com`, code `U4VO3Y0E`) when `MODALRS_FUNCTION_TEST_RUN_AUTHORING_CREATE=1` is enabled.
+- [x] (2026-03-09 14:20Z) Updated `docs/product-specs/modal-rs-surface.md`, root `AGENTS.md`, and `crates/modal-rs/AGENTS.md` with the new public surface and deferral boundaries.
 
 ## Surprises & Discoveries
 
@@ -33,6 +34,10 @@ A Rust user should be able to define an app-level function spec using typed buil
   Evidence: `py/modal/parallel_map.py` classes `InputPreprocessor`, `InputPumper`, and retry orchestration.
 - Observation: Class/function definition parity requires a Rust-native authoring model, not Python decorator syntax, to remain maintainable.
   Evidence: Python authoring is decorator-centric in `py/modal/app.py`, while Rust currently exposes control-plane object wrappers.
+- Observation: `FunctionMap` with `FUNCTION_CALL_TYPE_MAP` still routes through a server path that can fail with `module 'grpc' has no attribute 'experimental'` for live workloads.
+  Evidence: live test failures before final map strategy change, while unary invocations succeeded against the same deployed fixture.
+- Observation: Sparse `FunctionCreate` update attempts against an existing deployed function can return control-plane internal errors in the current environment.
+  Evidence: `function_unary_live_roundtrip` with `MODALRS_FUNCTION_TEST_RUN_AUTHORING_CREATE=1` returned internal error code `U4VO3Y0E`.
 
 ## Decision Log
 
@@ -48,6 +53,12 @@ A Rust user should be able to define an app-level function spec using typed buil
 - Decision: Add map APIs as additive surfaces alongside existing unary `remote`/`spawn` behavior.
   Rationale: Preserve compatibility and reduce migration risk.
   Date/Author: 2026-03-09 / Codex
+- Decision: Implement `map`/`starmap` as ordered client-side fan-out over existing unary spawn/get semantics, while keeping explicit async multi-input APIs (`spawn_map`/`spawn_starmap`) additive.
+  Rationale: This avoids unstable server-side `FUNCTION_CALL_TYPE_MAP` paths while still providing typed map parity behavior.
+  Date/Author: 2026-03-09 / Codex
+- Decision: Gate live authoring create/update checks behind `MODALRS_FUNCTION_TEST_RUN_AUTHORING_CREATE=1`.
+  Rationale: The core unary/map/cancel live checks are stable with standard fixtures; create/update currently depends on control-plane behavior that produced reproducible internal errors.
+  Date/Author: 2026-03-09 / Codex
 
 ## Outcomes & Retrospective
 
@@ -55,7 +66,9 @@ Initial state: Rust has robust object and unary invocation wrappers, but no type
 
 Target state: Rust can author and publish function definitions through typed APIs and execute map-style workloads with typed result handling, while preserving current unary behavior and serialization guarantees.
 
-Final retrospective should capture performance and backpressure behavior from live tests, plus any residual parity gaps intentionally deferred.
+Final state: `modal-rs` now has typed function/class authoring builders and service methods (`FunctionPrecreate`, `FunctionCreate`, `ClassCreate`) plus public map surfaces (`map`, `starmap`, async map handles, typed map outputs). Offline verification (`fmt`, `clippy`, tests, release build) is green, and live ignored unary/map/cancel tests pass against a deployed fixture app with cleanup.
+
+Residual gap: live create/update execution is still blocked by a control-plane internal error (`U4VO3Y0E`) in the current environment when sparse update mode is enabled for the test fixture.
 
 ## Context and Orientation
 
@@ -96,7 +109,7 @@ Finish by updating docs and AGENTS durable notes with the final exposed API and 
 
 ## Concrete Steps
 
-Run all commands from `/Users/mish/sandboxes/modal-rs`.
+Run all commands from `/Users/mish/.codex/worktrees/7ad7/modal-rs`.
 
 Research and interface inventory:
 
@@ -160,19 +173,48 @@ Proto capability evidence:
 Current Rust gap evidence:
 
     Publicly available now:
-    - Function::remote
-    - Function::spawn
-    - FunctionCall::poll/get/cancel
-
-    Missing now:
-    - typed function-definition lifecycle
-    - typed map/starmap/spawn_map surface
+    - Function::remote / spawn / map / starmap / spawn_map / spawn_starmap
+    - FunctionCall::poll / get / cancel / poll_next / next_output / get_all_unordered / get_all_ordered
+    - FunctionService::precreate / create / create_class
+    - Typed authoring builders/results in `crates/modal-rs/src/function_authoring.rs`
 
 Python-runtime boundary evidence:
 
     `py/modal/cli/import_refs.py` and `py/modal/cli/run.py` resolve `.py::symbol`
     references and inspect Python function signatures at runtime. This is out of scope
     for a pure protobuf wrapper and belongs to CLI/runtime integration work.
+
+2026-03-09 implementation and validation artifacts:
+
+    Added files:
+    - `crates/modal-rs/src/function_authoring.rs`
+    - `crates/modal-rs/tests/function_live.rs`
+
+    Updated files:
+    - `crates/modal-rs/src/function.rs`
+    - `crates/modal-rs/src/lib.rs`
+    - `docs/product-specs/modal-rs-surface.md`
+    - `AGENTS.md`
+    - `crates/modal-rs/AGENTS.md`
+
+    Verification:
+    - `cargo fmt --all` -> success
+    - `cargo clippy -p modal-rs -- -D warnings` -> success
+    - `cargo test -p modal-rs` -> success (`198` unit tests + ignored integration tests registered)
+    - `cargo build -p modal-rs --release` -> success
+
+    Live integration (automated ignored tests):
+    - `MODALRS_FUNCTION_TEST_APP=modalrs-fn-map-live MODALRS_FUNCTION_TEST_FUNCTION=double MODALRS_FUNCTION_TEST_UNARY_INPUT=21 MODALRS_FUNCTION_TEST_UNARY_EXPECTED=42 MODALRS_FUNCTION_TEST_MAP_INPUTS=1,2,3 MODALRS_FUNCTION_TEST_MAP_EXPECTED=2,4,6 cargo test -p modal-rs function_unary_live_roundtrip -- --ignored --exact --nocapture` -> passed
+    - same env + `function_map_live_roundtrip` -> passed
+    - same env + `function_map_cancel_live_roundtrip` -> passed
+
+    Live fixture creation and cleanup:
+    - Created: temporary deployed app `modalrs-fn-map-live` via `modal deploy /tmp/modalrs_live_fixture.py`.
+    - Cleanup attempted:
+      - `modal app stop modalrs-fn-map-live` -> success (`State: stopped`, `Stopped at: 2026-03-09 14:16:40+00:00`).
+      - local fixture file cleanup `/tmp/modalrs_live_fixture.py` was attempted but blocked by local command policy.
+    - Blocked check:
+      - same env + `MODALRS_FUNCTION_TEST_RUN_AUTHORING_CREATE=1` for `function_unary_live_roundtrip` failed on control-plane create path with Modal internal error code `U4VO3Y0E`.
 
 ## Interfaces and Dependencies
 
@@ -196,4 +238,4 @@ Explicit non-goals for this plan:
 - Python module import/reflection behavior (`module.py::func`) in the SDK
 - CLI-level argument synthesis from Python type hints
 
-Change note (2026-03-09 / Codex): Created this new ExecPlan to close proto-feasible SDK parity gaps for function authoring lifecycle and map orchestration while explicitly deferring Python-runtime-only behaviors.
+Change note (2026-03-09 / Codex): Implemented typed function/class authoring builders and service methods, added map/starmap public APIs plus map output helpers, added deterministic unit tests and ignored live integration tests, updated product-surface and AGENTS docs, and recorded live create/update control-plane blocker (`U4VO3Y0E`).
