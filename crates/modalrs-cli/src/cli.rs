@@ -39,6 +39,9 @@ struct GlobalArgs {
 #[derive(Debug, Subcommand)]
 enum Command {
     App(AppCommand),
+    Dict(DictCommand),
+    Container(ContainerCommand),
+    Billing(BillingCommand),
     Sandbox(SandboxCommand),
     Queue(QueueCommand),
     Volume(VolumeCommand),
@@ -47,6 +50,8 @@ enum Command {
     Profile(ProfileCommand),
     Config(ConfigCommand),
     Token(TokenCommand),
+    #[command(hide = true)]
+    Cluster(ClusterCommand),
     Tui,
 }
 
@@ -61,6 +66,8 @@ enum AppSubcommand {
     List(JsonArgs),
     Logs(AppLogsArgs),
     History(AppHistoryArgs),
+    Rollback(AppRollbackArgs),
+    Dashboard(AppDashboardArgs),
     Stop(AppStopArgs),
 }
 
@@ -87,6 +94,129 @@ struct AppHistoryArgs {
 #[derive(Debug, Args)]
 struct AppStopArgs {
     app: String,
+}
+
+#[derive(Debug, Args)]
+struct AppRollbackArgs {
+    app: String,
+    version: Option<String>,
+}
+
+#[derive(Debug, Args)]
+struct AppDashboardArgs {
+    app: String,
+    #[arg(long = "no-open")]
+    no_open: bool,
+}
+
+#[derive(Debug, Args)]
+struct DictCommand {
+    #[command(subcommand)]
+    command: DictSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum DictSubcommand {
+    Create(NameArgs),
+    List(JsonArgs),
+    Clear(DictClearArgs),
+    Delete(DictDeleteArgs),
+    Get(DictGetArgs),
+    Items(DictItemsArgs),
+}
+
+#[derive(Debug, Args)]
+struct DictClearArgs {
+    name: String,
+    #[arg(short = 'y', long = "yes")]
+    yes: bool,
+}
+
+#[derive(Debug, Args)]
+struct DictDeleteArgs {
+    name: String,
+    #[arg(long)]
+    allow_missing: bool,
+    #[arg(short = 'y', long = "yes")]
+    yes: bool,
+}
+
+#[derive(Debug, Args)]
+struct DictGetArgs {
+    name: String,
+    key: String,
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Debug, Args)]
+struct DictItemsArgs {
+    name: String,
+    n: Option<usize>,
+    #[arg(short = 'a', long = "all")]
+    all: bool,
+    #[arg(short = 'r', long = "repr")]
+    repr: bool,
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Debug, Args)]
+struct ContainerCommand {
+    #[command(subcommand)]
+    command: ContainerSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum ContainerSubcommand {
+    List(JsonArgs),
+    Logs(ContainerLogsArgs),
+    Exec(ContainerExecArgs),
+    Stop(ContainerStopArgs),
+}
+
+#[derive(Debug, Args)]
+struct ContainerLogsArgs {
+    id: String,
+    #[arg(long, action = ArgAction::Set, default_value_t = true)]
+    follow: bool,
+    #[arg(long)]
+    timestamps: bool,
+}
+
+#[derive(Debug, Args)]
+struct ContainerExecArgs {
+    id: String,
+    #[arg(long, default_value_t = false)]
+    pty: bool,
+    #[arg(required = true, trailing_var_arg = true)]
+    command: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+struct ContainerStopArgs {
+    id: String,
+}
+
+#[derive(Debug, Args)]
+struct BillingCommand {
+    #[command(subcommand)]
+    command: BillingSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum BillingSubcommand {
+    Report(BillingReportArgs),
+}
+
+#[derive(Debug, Args)]
+struct BillingReportArgs {
+    #[arg(long)]
+    resolution: Option<String>,
+    #[arg(long = "tag")]
+    tags: Vec<String>,
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -448,12 +578,38 @@ struct TokenNewArgs {
     source: Option<String>,
 }
 
+#[derive(Debug, Args)]
+struct ClusterCommand {
+    #[command(subcommand)]
+    command: ClusterSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum ClusterSubcommand {
+    List(JsonArgs),
+    Exec(ClusterExecArgs),
+}
+
+#[derive(Debug, Args)]
+struct ClusterExecArgs {
+    cluster_id: String,
+    #[arg(long, default_value_t = 0)]
+    rank: usize,
+    #[arg(long, default_value_t = false)]
+    pty: bool,
+    #[arg(required = true, trailing_var_arg = true)]
+    command: Vec<String>,
+}
+
 pub async fn run() -> Result<()> {
     let cli = Cli::parse();
     configure_color(cli.global.color);
 
     match cli.command {
         Command::App(command) => run_app_command(&cli.global, command).await,
+        Command::Dict(command) => run_dict_command(&cli.global, command).await,
+        Command::Container(command) => run_container_command(&cli.global, command).await,
+        Command::Billing(command) => run_billing_command(&cli.global, command).await,
         Command::Sandbox(command) => run_sandbox_command(&cli.global, command).await,
         Command::Queue(command) => run_queue_command(&cli.global, command).await,
         Command::Volume(command) => run_volume_command(&cli.global, command).await,
@@ -462,6 +618,7 @@ pub async fn run() -> Result<()> {
         Command::Profile(command) => run_profile_command(command).await,
         Command::Config(command) => run_config_command(&cli.global, command).await,
         Command::Token(command) => run_token_command(command).await,
+        Command::Cluster(command) => run_cluster_command(&cli.global, command).await,
         Command::Tui => tui::run(cli.global.profile.clone(), cli.global.environment.clone()).await,
     }
 }
@@ -530,9 +687,329 @@ async fn run_app_command(global: &GlobalArgs, command: AppCommand) -> Result<()>
                 );
             }
         }
+        AppSubcommand::Rollback(args) => {
+            let version = ops::app_rollback(
+                &mut client,
+                &runtime.environment,
+                &args.app,
+                args.version.as_deref(),
+            )
+            .await?;
+            if version < 0 {
+                println!("{} {}", "rolled back".green().bold(), args.app);
+            } else {
+                println!(
+                    "{} {} {}",
+                    "rolled back".green().bold(),
+                    args.app,
+                    format!("v{version}").cyan()
+                );
+            }
+        }
+        AppSubcommand::Dashboard(args) => {
+            let url = ops::app_dashboard_url(&mut client, &runtime.environment, &args.app).await?;
+            if args.no_open {
+                println!("{url}");
+            } else {
+                webbrowser::open(&url).map_err(|err| anyhow!("failed to open browser: {err}"))?;
+                println!("{url}");
+            }
+        }
         AppSubcommand::Stop(args) => {
             ops::app_stop(&mut client, &runtime.environment, &args.app).await?;
             println!("{} {}", "stopped".yellow().bold(), args.app);
+        }
+    }
+    Ok(())
+}
+
+async fn run_dict_command(global: &GlobalArgs, command: DictCommand) -> Result<()> {
+    let (mut client, runtime) =
+        context::connect(global.profile.as_deref(), global.environment.as_deref()).await?;
+    match command.command {
+        DictSubcommand::Create(args) => {
+            let dict_id = ops::create_dict(&mut client, &runtime.environment, &args.name).await?;
+            println!("{} {}", "created".green().bold(), dict_id);
+        }
+        DictSubcommand::List(args) => {
+            let dicts = ops::list_dicts(&mut client, &runtime.environment).await?;
+            if args.json {
+                print_json(&dicts)?;
+            } else {
+                print_rows(
+                    &["Name", "ID", "Created By"],
+                    dicts
+                        .iter()
+                        .map(|dict| {
+                            vec![
+                                dict.name.clone().unwrap_or_default(),
+                                dict.id.clone(),
+                                dict.created_by.clone().unwrap_or_default(),
+                            ]
+                        })
+                        .collect(),
+                );
+            }
+        }
+        DictSubcommand::Clear(args) => {
+            if !args.yes
+                && !confirm_action(&format!(
+                    "Clear all contents of modal.Dict '{}'? [y/N]: ",
+                    args.name
+                ))?
+            {
+                println!("{}", "aborted".dimmed());
+                return Ok(());
+            }
+            ops::clear_dict(&mut client, &runtime.environment, &args.name).await?;
+            println!("{} {}", "cleared".yellow().bold(), args.name);
+        }
+        DictSubcommand::Delete(args) => {
+            if !args.yes
+                && !confirm_action(&format!(
+                    "Delete modal.Dict '{}' and all contents? [y/N]: ",
+                    args.name
+                ))?
+            {
+                println!("{}", "aborted".dimmed());
+                return Ok(());
+            }
+            ops::delete_dict(
+                &mut client,
+                &runtime.environment,
+                &args.name,
+                args.allow_missing,
+            )
+            .await?;
+            println!("{} {}", "deleted".yellow().bold(), args.name);
+        }
+        DictSubcommand::Get(args) => {
+            let value =
+                ops::dict_get(&mut client, &runtime.environment, &args.name, &args.key).await?;
+            if args.json {
+                print_json(&value)?;
+            } else if let Some(value) = value {
+                println!("{}", format_dict_value(&value, false));
+            } else {
+                println!("{}", "null".dimmed());
+            }
+        }
+        DictSubcommand::Items(args) => {
+            let items = ops::dict_items(&mut client, &runtime.environment, &args.name).await?;
+            let limit = if args.all {
+                usize::MAX
+            } else {
+                args.n.unwrap_or(20)
+            };
+            let truncated = !args.all && items.len() > limit;
+            if args.json {
+                let mut selected = items.into_iter().take(limit).collect::<Vec<_>>();
+                if truncated {
+                    selected.push(ops::DictItem {
+                        key: Value::String("...".to_string()),
+                        value: Value::String("...".to_string()),
+                    });
+                }
+                print_json(&selected)?;
+            } else {
+                let mut rows = items
+                    .into_iter()
+                    .take(limit)
+                    .map(|item| {
+                        vec![
+                            format_dict_value(&item.key, args.repr),
+                            format_dict_value(&item.value, args.repr),
+                        ]
+                    })
+                    .collect::<Vec<_>>();
+                if truncated {
+                    rows.push(vec!["...".to_string(), "...".to_string()]);
+                }
+                print_rows(&["Key", "Value"], rows);
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn run_container_command(global: &GlobalArgs, command: ContainerCommand) -> Result<()> {
+    let (mut client, runtime) =
+        context::connect(global.profile.as_deref(), global.environment.as_deref()).await?;
+    match command.command {
+        ContainerSubcommand::List(args) => {
+            let mut containers = ops::list_containers(&mut client, &runtime.environment).await?;
+            containers.sort_by(|a, b| {
+                b.started_at
+                    .unwrap_or_default()
+                    .total_cmp(&a.started_at.unwrap_or_default())
+            });
+            if args.json {
+                print_json(&containers)?;
+            } else {
+                print_rows(
+                    &["Container ID", "App ID", "App Name", "Started At"],
+                    containers
+                        .iter()
+                        .map(|container| {
+                            vec![
+                                container.task_id.clone(),
+                                container.app_id.clone(),
+                                container.app_description.clone().unwrap_or_default(),
+                                container
+                                    .started_at
+                                    .map(|value| format!("{value:.3}"))
+                                    .unwrap_or_else(|| "pending".to_string()),
+                            ]
+                        })
+                        .collect(),
+                );
+            }
+        }
+        ContainerSubcommand::Logs(args) => {
+            let mut cursor = None;
+            loop {
+                let batch = ops::container_logs_batch(
+                    &mut client,
+                    &runtime.environment,
+                    &args.id,
+                    cursor.clone(),
+                )
+                .await?;
+                for entry in batch.entries {
+                    if args.timestamps {
+                        println!("[{:.3}] {}", entry.timestamp, entry.message);
+                    } else {
+                        println!("{}", entry.message);
+                    }
+                }
+                if batch.eof || !args.follow {
+                    break;
+                }
+                cursor = batch.next_cursor;
+            }
+        }
+        ContainerSubcommand::Exec(args) => {
+            let result = ops::container_exec(&mut client, &args.id, args.command, args.pty).await?;
+            for line in result.lines {
+                if line.file_descriptor == "Stderr" {
+                    eprint!("{}", line.message);
+                } else {
+                    print!("{}", line.message);
+                }
+            }
+            if result.exit_code != 0 {
+                return Err(anyhow!(
+                    "container exec exited with status {}",
+                    result.exit_code
+                ));
+            }
+        }
+        ContainerSubcommand::Stop(args) => {
+            ops::stop_container(&mut client, &args.id).await?;
+            println!("{} {}", "stopped".yellow().bold(), args.id);
+        }
+    }
+    Ok(())
+}
+
+async fn run_billing_command(global: &GlobalArgs, command: BillingCommand) -> Result<()> {
+    let (mut client, _runtime) =
+        context::connect(global.profile.as_deref(), global.environment.as_deref()).await?;
+    match command.command {
+        BillingSubcommand::Report(args) => {
+            let report =
+                ops::workspace_billing_report(&mut client, args.resolution.as_deref(), &args.tags)
+                    .await?;
+            if args.json {
+                print_json(&report)?;
+            } else {
+                print_rows(
+                    &[
+                        "Object",
+                        "Description",
+                        "Environment",
+                        "Interval",
+                        "Cost",
+                        "Tags",
+                    ],
+                    report
+                        .iter()
+                        .map(|entry| {
+                            vec![
+                                entry.object_id.clone(),
+                                entry.description.clone(),
+                                entry.environment_name.clone(),
+                                entry
+                                    .interval_unix_secs
+                                    .map(|value| value.to_string())
+                                    .unwrap_or_default(),
+                                entry.cost.clone(),
+                                format_tags(&entry.tags),
+                            ]
+                        })
+                        .collect(),
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn run_cluster_command(global: &GlobalArgs, command: ClusterCommand) -> Result<()> {
+    let (mut client, runtime) =
+        context::connect(global.profile.as_deref(), global.environment.as_deref()).await?;
+    match command.command {
+        ClusterSubcommand::List(args) => {
+            let mut clusters = ops::list_clusters(&mut client, &runtime.environment).await?;
+            clusters.sort_by(|a, b| {
+                b.started_at
+                    .unwrap_or_default()
+                    .total_cmp(&a.started_at.unwrap_or_default())
+            });
+            if args.json {
+                print_json(&clusters)?;
+            } else {
+                print_rows(
+                    &["Cluster ID", "App ID", "Nodes", "Started At"],
+                    clusters
+                        .iter()
+                        .map(|cluster| {
+                            vec![
+                                cluster.cluster_id.clone(),
+                                cluster.app_id.clone(),
+                                cluster.task_ids.len().to_string(),
+                                cluster
+                                    .started_at
+                                    .map(|value| format!("{value:.3}"))
+                                    .unwrap_or_else(|| "pending".to_string()),
+                            ]
+                        })
+                        .collect(),
+                );
+            }
+        }
+        ClusterSubcommand::Exec(args) => {
+            let result = ops::cluster_exec(
+                &mut client,
+                &args.cluster_id,
+                args.rank,
+                args.command,
+                args.pty,
+            )
+            .await?;
+            for line in result.lines {
+                if line.file_descriptor == "Stderr" {
+                    eprint!("{}", line.message);
+                } else {
+                    print!("{}", line.message);
+                }
+            }
+            if result.exit_code != 0 {
+                return Err(anyhow!(
+                    "cluster exec exited with status {}",
+                    result.exit_code
+                ));
+            }
         }
     }
     Ok(())
@@ -1147,6 +1624,55 @@ fn configure_color(mode: ColorMode) {
     colored::control::set_override(enable);
 }
 
+fn confirm_action(label: &str) -> Result<bool> {
+    print!("{label}");
+    io::stdout().flush()?;
+    let mut line = String::new();
+    io::stdin().read_line(&mut line)?;
+    let normalized = line.trim().to_ascii_lowercase();
+    Ok(normalized == "y" || normalized == "yes")
+}
+
+fn format_dict_value(value: &Value, repr: bool) -> String {
+    let rendered = if repr {
+        format!("{value:?}")
+    } else if let Some(text) = value.as_str() {
+        text.to_string()
+    } else {
+        value.to_string()
+    };
+    truncate_for_display(rendered, 80)
+}
+
+fn truncate_for_display(value: String, max_chars: usize) -> String {
+    let mut chars = value.chars();
+    let mut output = String::new();
+    for _ in 0..max_chars {
+        let Some(ch) = chars.next() else {
+            return value;
+        };
+        output.push(ch);
+    }
+    if chars.next().is_some() {
+        output.push_str("...");
+        output
+    } else {
+        value
+    }
+}
+
+fn format_tags(tags: &HashMap<String, String>) -> String {
+    if tags.is_empty() {
+        return String::new();
+    }
+    let mut entries = tags
+        .iter()
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect::<Vec<_>>();
+    entries.sort();
+    entries.join(",")
+}
+
 fn print_rows(headers: &[&str], rows: Vec<Vec<String>>) {
     let mut widths = headers
         .iter()
@@ -1221,7 +1747,10 @@ fn parse_key_values(items: &[String]) -> Result<HashMap<String, String>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Cli, Command, QueueSubcommand, SandboxSubcommand, SandboxTerminateArgs};
+    use super::{
+        AppSubcommand, BillingSubcommand, Cli, ClusterSubcommand, Command, ContainerSubcommand,
+        DictSubcommand, QueueSubcommand, SandboxSubcommand, SandboxTerminateArgs,
+    };
     use clap::Parser;
 
     #[test]
@@ -1250,6 +1779,119 @@ mod tests {
             panic!("expected queue command");
         };
         assert!(matches!(command.command, QueueSubcommand::Put(_)));
+    }
+
+    #[test]
+    fn parses_app_rollback_with_version() {
+        let cli = Cli::parse_from(["modalrs", "app", "rollback", "my-app", "v3"]);
+        let Command::App(command) = cli.command else {
+            panic!("expected app command");
+        };
+        let AppSubcommand::Rollback(command) = command.command else {
+            panic!("expected app rollback command");
+        };
+        assert_eq!(command.app, "my-app");
+        assert_eq!(command.version.as_deref(), Some("v3"));
+    }
+
+    #[test]
+    fn parses_app_dashboard_no_open() {
+        let cli = Cli::parse_from(["modalrs", "app", "dashboard", "my-app", "--no-open"]);
+        let Command::App(command) = cli.command else {
+            panic!("expected app command");
+        };
+        let AppSubcommand::Dashboard(command) = command.command else {
+            panic!("expected app dashboard command");
+        };
+        assert_eq!(command.app, "my-app");
+        assert!(command.no_open);
+    }
+
+    #[test]
+    fn parses_dict_items_with_repr() {
+        let cli = Cli::parse_from(["modalrs", "dict", "items", "cache", "10", "--repr"]);
+        let Command::Dict(command) = cli.command else {
+            panic!("expected dict command");
+        };
+        let DictSubcommand::Items(command) = command.command else {
+            panic!("expected dict items command");
+        };
+        assert_eq!(command.name, "cache");
+        assert_eq!(command.n, Some(10));
+        assert!(command.repr);
+    }
+
+    #[test]
+    fn parses_container_exec_command() {
+        let cli = Cli::parse_from([
+            "modalrs",
+            "container",
+            "exec",
+            "ta-123",
+            "--pty",
+            "--",
+            "/bin/bash",
+            "-lc",
+            "echo hi",
+        ]);
+        let Command::Container(command) = cli.command else {
+            panic!("expected container command");
+        };
+        let ContainerSubcommand::Exec(command) = command.command else {
+            panic!("expected container exec command");
+        };
+        assert_eq!(command.id, "ta-123");
+        assert!(command.pty);
+        assert_eq!(
+            command.command,
+            vec![
+                "/bin/bash".to_string(),
+                "-lc".to_string(),
+                "echo hi".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn parses_billing_report_args() {
+        let cli = Cli::parse_from([
+            "modalrs",
+            "billing",
+            "report",
+            "--resolution",
+            "d",
+            "--tag",
+            "team",
+            "--tag",
+            "project",
+        ]);
+        let Command::Billing(command) = cli.command else {
+            panic!("expected billing command");
+        };
+        let command = match command.command {
+            BillingSubcommand::Report(command) => command,
+        };
+        assert_eq!(command.resolution.as_deref(), Some("d"));
+        assert_eq!(
+            command.tags,
+            vec!["team".to_string(), "project".to_string()]
+        );
+    }
+
+    #[test]
+    fn parses_hidden_cluster_exec() {
+        let cli = Cli::parse_from([
+            "modalrs", "cluster", "exec", "cs-123", "--rank", "1", "--", "hostname",
+        ]);
+        let Command::Cluster(command) = cli.command else {
+            panic!("expected cluster command");
+        };
+        let ClusterSubcommand::Exec(command) = command.command else {
+            panic!("expected cluster exec command");
+        };
+        assert_eq!(command.cluster_id, "cs-123");
+        assert_eq!(command.rank, 1);
+        assert_eq!(command.command, vec!["hostname".to_string()]);
     }
 
     #[test]
