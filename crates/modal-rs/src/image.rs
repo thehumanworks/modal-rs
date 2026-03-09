@@ -3,17 +3,69 @@
 //! Images represent container environments for running Modal functions and sandboxes.
 
 use std::collections::HashMap;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
 
 use crate::api::generic_result::GenericStatus;
 use crate::api::{
-    BaseImage, GpuConfig, Image as ImageProto, ImageDeleteRequest, ImageFromIdRequest,
-    ImageGetOrCreateRequest, ImageJoinStreamingRequest, ImageRegistryConfig, RegistryAuthType,
+    BaseImage, GpuConfig, Image as ImageProto, ImageContextFile, ImageDeleteRequest,
+    ImageFromIdRequest, ImageGetOrCreateRequest, ImageJoinStreamingRequest, ImageRegistryConfig,
+    RegistryAuthType,
 };
 use crate::app::App;
 use crate::client::ModalClient;
 use crate::error::{Error, Result};
 use crate::output::{OutputLogEntry, output_enabled, write_output};
 use crate::secret::{Secret, merge_env_into_secrets};
+use sha2::{Digest, Sha256};
+
+/// Default tag used by [`Image::debian_slim`].
+pub const DEFAULT_DEBIAN_SLIM_TAG: &str = "debian:bookworm-slim";
+
+/// Registry authentication settings for [`Image::from_registry_with_options`].
+#[derive(Debug, Clone)]
+pub enum ImageRegistryAuth {
+    /// Use static registry credentials stored in a Modal Secret.
+    StaticCredentials { secret_id: String },
+    /// Use AWS ECR credentials stored in a Modal Secret.
+    Aws { secret_id: String },
+    /// Use GCP Artifact Registry credentials stored in a Modal Secret.
+    Gcp { secret_id: String },
+}
+
+impl ImageRegistryAuth {
+    /// Construct static registry credentials from a Modal secret handle.
+    pub fn static_credentials(secret: &Secret) -> Self {
+        Self::StaticCredentials {
+            secret_id: secret.id().to_string(),
+        }
+    }
+
+    /// Construct AWS ECR credentials from a Modal secret handle.
+    pub fn aws(secret: &Secret) -> Self {
+        Self::Aws {
+            secret_id: secret.id().to_string(),
+        }
+    }
+
+    /// Construct GCP Artifact Registry credentials from a Modal secret handle.
+    pub fn gcp(secret: &Secret) -> Self {
+        Self::Gcp {
+            secret_id: secret.id().to_string(),
+        }
+    }
+}
+
+/// Options for [`Image::from_registry_with_options`].
+#[derive(Debug, Clone, Default)]
+pub struct ImageFromRegistryOptions {
+    /// Optional registry authentication configuration.
+    pub registry_auth: Option<ImageRegistryAuth>,
+    /// Optional Python version to bootstrap via `apt-get`.
+    ///
+    /// If omitted, installs the distro default `python3`, `python3-pip`, and `python3-venv`.
+    pub add_python: Option<String>,
+}
 
 /// Represents a Modal container image.
 ///
@@ -79,6 +131,29 @@ impl Image {
         }
     }
 
+    /// Create an Image from a Debian slim base tag.
+    pub fn debian_slim() -> Self {
+        Self::from_registry(DEFAULT_DEBIAN_SLIM_TAG)
+    }
+
+    /// Create an Image from a registry tag with optional auth and Python bootstrap settings.
+    pub fn from_registry_with_options(
+        tag: impl Into<String>,
+        options: ImageFromRegistryOptions,
+    ) -> Result<Self> {
+        let mut image = Self {
+            id: None,
+            tag: Some(tag.into()),
+            base_image_id: None,
+            layers: vec![ImageLayer::default()],
+            image_registry_config: options.registry_auth.map(image_registry_config_from_auth),
+        };
+        if let Some(version) = options.add_python {
+            image = image.add_python(Some(version))?;
+        }
+        Ok(image)
+    }
+
     /// Create an Image from a private registry using static credentials stored in a Secret.
     pub fn from_registry_with_static_credentials(tag: impl Into<String>, secret: &Secret) -> Self {
         Self::from_registry_with_auth(tag, secret.id().to_string(), RegistryAuthType::StaticCreds)
@@ -104,6 +179,28 @@ impl Image {
     /// Check if the image has been built.
     pub fn is_built(&self) -> bool {
         self.id.is_some()
+    }
+
+    /// Mark all layers to ignore Modal image cache for this build.
+    pub fn with_force_build(&self) -> Self {
+        let mut image = self.clone();
+        if image.layers.is_empty() {
+            image.layers.push(ImageLayer {
+                force_build: true,
+                ..Default::default()
+            });
+        } else {
+            for layer in &mut image.layers {
+                layer.force_build = true;
+            }
+        }
+        if image.base_image_id.is_none()
+            && image.tag.is_none()
+            && let Some(existing_id) = image.id.take()
+        {
+            image.base_image_id = Some(existing_id);
+        }
+        image
     }
 
     fn from_registry_with_auth(
@@ -184,6 +281,189 @@ impl Image {
             package_args
         )];
         self.append_layer(dockerfile_commands, options)
+    }
+
+    /// Bootstrap Python tooling into the image using `apt-get`.
+    ///
+    /// This helper is intentionally copy/build-context based and does not implement Python's
+    /// deferred mount-layer semantics.
+    pub fn add_python<V>(&self, version: Option<V>) -> Result<Self>
+    where
+        V: Into<String>,
+    {
+        self.add_python_with(version, ImageDockerfileCommandsOptions::default())
+    }
+
+    /// Bootstrap Python tooling into the image with per-layer build options.
+    pub fn add_python_with<V>(
+        &self,
+        version: Option<V>,
+        options: ImageDockerfileCommandsOptions,
+    ) -> Result<Self>
+    where
+        V: Into<String>,
+    {
+        let version = version.map(Into::into);
+        let command = python_bootstrap_command(version.as_deref())?;
+        self.run_commands_with([command], options)
+    }
+
+    /// Install Python packages with `python3 -m pip install`.
+    pub fn pip_install<I, S>(&self, packages: I) -> Result<Self>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.pip_install_with(packages, ImageDockerfileCommandsOptions::default())
+    }
+
+    /// Install Python packages with `python3 -m pip install` and per-layer build options.
+    pub fn pip_install_with<I, S>(
+        &self,
+        packages: I,
+        options: ImageDockerfileCommandsOptions,
+    ) -> Result<Self>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let packages = packages.into_iter().map(Into::into).collect::<Vec<_>>();
+        if packages.is_empty() {
+            return Ok(self.clone());
+        }
+
+        let package_args = shell_join(&packages);
+        let dockerfile_commands = vec![format!("RUN python3 -m pip install {}", package_args)];
+        self.append_layer(dockerfile_commands, options)
+    }
+
+    /// Install Python packages from a local requirements file by copying it into the image build context.
+    pub fn pip_install_from_requirements(&self, path: impl AsRef<Path>) -> Result<Self> {
+        self.pip_install_from_requirements_with(path, ImageDockerfileCommandsOptions::default())
+    }
+
+    /// Install Python packages from a local requirements file with per-layer build options.
+    pub fn pip_install_from_requirements_with(
+        &self,
+        path: impl AsRef<Path>,
+        options: ImageDockerfileCommandsOptions,
+    ) -> Result<Self> {
+        let path = path.as_ref();
+        let bytes = fs::read(path)
+            .map_err(|err| Error::Invalid(format!("failed to read {}: {err}", path.display())))?;
+        let context_file = build_context_file(path, &bytes, "requirements");
+        let requirements_target = format!(
+            "/tmp/modalrs-requirements-{}.txt",
+            context_hash(path, &bytes)
+        );
+        let dockerfile_commands = vec![
+            format_copy_command(&context_file.filename, &requirements_target),
+            format!(
+                "RUN python3 -m pip install -r {}",
+                shell_quote(&requirements_target)
+            ),
+        ];
+        self.append_layer_with_context(dockerfile_commands, vec![context_file], options)
+    }
+
+    /// Copy a local file into the built image.
+    pub fn add_local_file(
+        &self,
+        local_path: impl AsRef<Path>,
+        remote_path: impl Into<String>,
+    ) -> Result<Self> {
+        self.add_local_file_with(
+            local_path,
+            remote_path,
+            ImageDockerfileCommandsOptions::default(),
+        )
+    }
+
+    /// Copy a local file into the built image with per-layer build options.
+    pub fn add_local_file_with(
+        &self,
+        local_path: impl AsRef<Path>,
+        remote_path: impl Into<String>,
+        options: ImageDockerfileCommandsOptions,
+    ) -> Result<Self> {
+        let local_path = local_path.as_ref();
+        if !local_path.is_file() {
+            return Err(Error::Invalid(format!(
+                "local file {} does not exist or is not a file",
+                local_path.display()
+            )));
+        }
+
+        let bytes = fs::read(local_path).map_err(|err| {
+            Error::Invalid(format!(
+                "failed to read local file {}: {err}",
+                local_path.display()
+            ))
+        })?;
+        let context_file = build_context_file(local_path, &bytes, "file");
+        let remote_target = normalize_file_copy_target(local_path, &remote_path.into())?;
+        let dockerfile_commands = vec![format_copy_command(&context_file.filename, &remote_target)];
+        self.append_layer_with_context(dockerfile_commands, vec![context_file], options)
+    }
+
+    /// Copy a local directory into the built image.
+    pub fn add_local_dir(
+        &self,
+        local_dir: impl AsRef<Path>,
+        remote_path: impl Into<String>,
+    ) -> Result<Self> {
+        self.add_local_dir_with(
+            local_dir,
+            remote_path,
+            ImageDockerfileCommandsOptions::default(),
+        )
+    }
+
+    /// Copy a local directory into the built image with per-layer build options.
+    pub fn add_local_dir_with(
+        &self,
+        local_dir: impl AsRef<Path>,
+        remote_path: impl Into<String>,
+        options: ImageDockerfileCommandsOptions,
+    ) -> Result<Self> {
+        let local_dir = local_dir.as_ref();
+        if !local_dir.is_dir() {
+            return Err(Error::Invalid(format!(
+                "local directory {} does not exist or is not a directory",
+                local_dir.display()
+            )));
+        }
+
+        let files = walk_local_files(local_dir)?;
+        if files.is_empty() {
+            return Err(Error::Invalid(format!(
+                "local directory {} does not contain any files",
+                local_dir.display()
+            )));
+        }
+
+        let context_root = format!("modalrs-context/dir-{}", directory_context_hash(&files));
+        let mut context_files = Vec::with_capacity(files.len());
+        for path in files {
+            let bytes = fs::read(&path).map_err(|err| {
+                Error::Invalid(format!(
+                    "failed to read local file {}: {err}",
+                    path.display()
+                ))
+            })?;
+            let relative_path = path.strip_prefix(local_dir).map_err(|err| {
+                Error::Invalid(format!("failed to relativize {}: {err}", path.display()))
+            })?;
+            let relative = normalize_relative_context_path(relative_path)?;
+            context_files.push(ImageContextFile {
+                filename: format!("{context_root}/{relative}"),
+                data: bytes,
+            });
+        }
+        let target = ensure_trailing_slash(&normalize_container_path(&remote_path.into())?);
+        let source = format!("{context_root}/");
+        let dockerfile_commands = vec![format_copy_command(&source, &target)];
+        self.append_layer_with_context(dockerfile_commands, context_files, options)
     }
 
     /// Set environment variables in the image.
@@ -280,10 +560,18 @@ impl Image {
         commands: Vec<String>,
         options: ImageDockerfileCommandsOptions,
     ) -> Result<Self> {
-        if commands.is_empty() {
+        self.append_layer_with_context(commands, Vec::new(), options)
+    }
+
+    fn append_layer_with_context(
+        &self,
+        commands: Vec<String>,
+        context_files: Vec<ImageContextFile>,
+        options: ImageDockerfileCommandsOptions,
+    ) -> Result<Self> {
+        if commands.is_empty() && context_files.is_empty() {
             return Ok(self.clone());
         }
-
         let tag = self.tag.clone();
         let mut base_image_id = self.base_image_id.clone();
 
@@ -298,10 +586,11 @@ impl Image {
             }
         }
 
-        validate_dockerfile_commands(&commands)?;
+        validate_dockerfile_commands(&commands, !context_files.is_empty())?;
 
         let new_layer = ImageLayer {
             commands,
+            context_files,
             env: options.env,
             secrets: options.secrets,
             gpu: options.gpu,
@@ -336,7 +625,7 @@ impl Image {
         }
 
         for layer in &self.layers {
-            validate_dockerfile_commands(&layer.commands)?;
+            validate_dockerfile_commands(&layer.commands, !layer.context_files.is_empty())?;
         }
 
         let mut current_image_id: Option<String> = None;
@@ -396,7 +685,7 @@ impl Image {
                     image: Some(ImageProto {
                         dockerfile_commands,
                         base_images,
-                        context_files: Vec::new(),
+                        context_files: layer.context_files.clone(),
                         secret_ids,
                         gpu_config,
                         image_registry_config: self.image_registry_config.clone(),
@@ -515,6 +804,7 @@ pub struct ImageDockerfileCommandsOptions {
 #[derive(Debug, Clone, Default)]
 struct ImageLayer {
     commands: Vec<String>,
+    context_files: Vec<ImageContextFile>,
     env: HashMap<String, String>,
     secrets: Vec<Secret>,
     gpu: Option<String>,
@@ -563,18 +853,250 @@ impl<'a> ImageService<'a> {
     pub fn from_registry(&mut self, tag: impl Into<String>) -> Image {
         Image::from_registry(tag)
     }
+
+    /// Create an Image from a Debian slim base tag.
+    pub fn debian_slim(&mut self) -> Image {
+        Image::debian_slim()
+    }
+
+    /// Create an Image from a registry tag with optional auth and Python bootstrap settings.
+    pub fn from_registry_with_options(
+        &mut self,
+        tag: impl Into<String>,
+        options: ImageFromRegistryOptions,
+    ) -> Result<Image> {
+        Image::from_registry_with_options(tag, options)
+    }
 }
 
-fn validate_dockerfile_commands(commands: &[String]) -> Result<()> {
+fn image_registry_config_from_auth(auth: ImageRegistryAuth) -> ImageRegistryConfig {
+    match auth {
+        ImageRegistryAuth::StaticCredentials { secret_id } => ImageRegistryConfig {
+            registry_auth_type: RegistryAuthType::StaticCreds as i32,
+            secret_id,
+        },
+        ImageRegistryAuth::Aws { secret_id } => ImageRegistryConfig {
+            registry_auth_type: RegistryAuthType::Aws as i32,
+            secret_id,
+        },
+        ImageRegistryAuth::Gcp { secret_id } => ImageRegistryConfig {
+            registry_auth_type: RegistryAuthType::Gcp as i32,
+            secret_id,
+        },
+    }
+}
+
+fn validate_dockerfile_commands(commands: &[String], allow_local_copy: bool) -> Result<()> {
     for command in commands {
         let trimmed = command.trim().to_uppercase();
-        if trimmed.starts_with("COPY ") && !trimmed.starts_with("COPY --FROM=") {
+        if trimmed.starts_with("COPY ") && !trimmed.starts_with("COPY --FROM=") && !allow_local_copy
+        {
             return Err(Error::Invalid(
                 "COPY commands that copy from local context are not yet supported.".to_string(),
             ));
         }
     }
     Ok(())
+}
+
+fn python_bootstrap_command(version: Option<&str>) -> Result<String> {
+    let version = normalize_python_version(version)?;
+    let install = match version {
+        Some(version) => format!(
+            "apt-get update && (apt-get install -y python{version} python{version}-venv python3-pip || apt-get install -y python3 python3-pip python3-venv) && rm -rf /var/lib/apt/lists/*"
+        ),
+        None => {
+            "apt-get update && apt-get install -y python3 python3-pip python3-venv && rm -rf /var/lib/apt/lists/*".to_string()
+        }
+    };
+    Ok(format!(
+        "{install} && if command -v python3 >/dev/null 2>&1; then ln -sf $(command -v python3) /usr/local/bin/python; fi"
+    ))
+}
+
+fn normalize_python_version(version: Option<&str>) -> Result<Option<String>> {
+    let Some(version) = version else {
+        return Ok(None);
+    };
+    let trimmed = version.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if !trimmed.starts_with('3') || !trimmed.chars().all(|ch| ch.is_ascii_digit() || ch == '.') {
+        return Err(Error::Invalid(format!(
+            "unsupported python version '{trimmed}'; expected a 3.x version string"
+        )));
+    }
+    Ok(Some(trimmed.to_string()))
+}
+
+fn context_hash(path: &Path, bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(path.to_string_lossy().as_bytes());
+    hasher.update([0]);
+    hasher.update(bytes);
+    let digest = hasher.finalize();
+    format!("{digest:x}")[..16].to_string()
+}
+
+fn build_context_file(path: &Path, bytes: &[u8], scope: &str) -> ImageContextFile {
+    let hash = context_hash(path, bytes);
+    let filename = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(sanitize_context_component)
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "input".to_string());
+    ImageContextFile {
+        filename: format!("modalrs-context/{scope}-{hash}-{filename}"),
+        data: bytes.to_vec(),
+    }
+}
+
+fn sanitize_context_component(value: &str) -> String {
+    value
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-') {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+fn normalize_relative_context_path(path: &Path) -> Result<String> {
+    let mut parts = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(part) => {
+                parts.push(part.to_string_lossy().replace('\\', "/"));
+            }
+            Component::CurDir => {}
+            _ => {
+                return Err(Error::Invalid(format!(
+                    "unsupported relative path component in {}",
+                    path.display()
+                )));
+            }
+        }
+    }
+    if parts.is_empty() {
+        return Err(Error::Invalid(
+            "empty relative path is not supported".to_string(),
+        ));
+    }
+    Ok(parts.join("/"))
+}
+
+fn walk_local_files(root: &Path) -> Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(path) = stack.pop() {
+        let mut entries = fs::read_dir(&path)
+            .map_err(|err| Error::Invalid(format!("failed to read {}: {err}", path.display())))?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|err| Error::Invalid(format!("failed to read {}: {err}", path.display())))?;
+        entries.sort_by_key(|entry| entry.path());
+        for entry in entries {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.is_file() {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+fn directory_context_hash(paths: &[PathBuf]) -> String {
+    let mut hasher = Sha256::new();
+    for path in paths {
+        hasher.update(path.to_string_lossy().as_bytes());
+        hasher.update([0]);
+    }
+    let digest = hasher.finalize();
+    format!("{digest:x}")[..16].to_string()
+}
+
+fn normalize_container_path(path: &str) -> Result<String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err(Error::Invalid("container path cannot be empty".to_string()));
+    }
+
+    let mut parts = Vec::new();
+    for part in trimmed.replace('\\', "/").split('/') {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        if part == ".." {
+            return Err(Error::Invalid(format!(
+                "container path '{trimmed}' cannot contain '..'"
+            )));
+        }
+        parts.push(part.to_string());
+    }
+    if parts.is_empty() {
+        return Ok("/".to_string());
+    }
+    Ok(format!("/{}", parts.join("/")))
+}
+
+fn join_container_paths(base: &str, suffix: &str) -> String {
+    let base = if base.trim().is_empty() {
+        "/"
+    } else {
+        base.trim()
+    };
+    if base == "/" {
+        return format!("/{}", suffix.trim_start_matches('/'));
+    }
+    format!(
+        "{}/{}",
+        base.trim_end_matches('/'),
+        suffix.trim_start_matches('/')
+    )
+}
+
+fn normalize_file_copy_target(local_path: &Path, remote_path: &str) -> Result<String> {
+    let normalized_remote = normalize_container_path(remote_path)?;
+    if remote_path.trim().ends_with('/') || normalized_remote == "/" {
+        let file_name = local_path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| {
+                Error::Invalid(format!(
+                    "local file {} does not have a valid UTF-8 filename",
+                    local_path.display()
+                ))
+            })?;
+        return Ok(join_container_paths(&normalized_remote, file_name));
+    }
+    Ok(normalized_remote)
+}
+
+fn ensure_trailing_slash(path: &str) -> String {
+    if path == "/" || path.ends_with('/') {
+        path.to_string()
+    } else {
+        format!("{path}/")
+    }
+}
+
+fn format_copy_command(source: &str, destination: &str) -> String {
+    format!(
+        "COPY [\"{}\", \"{}\"]",
+        json_escape(source),
+        json_escape(destination)
+    )
+}
+
+fn json_escape(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
 fn shell_quote(value: &str) -> String {
@@ -663,11 +1185,13 @@ fn map_image_not_found_error(status: tonic::Status) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
     fn validate_dockerfile_commands_rejects_copy_from_local() {
         let commands = vec!["COPY . /app".to_string()];
-        let err = validate_dockerfile_commands(&commands).unwrap_err();
+        let err = validate_dockerfile_commands(&commands, false).unwrap_err();
         match err {
             Error::Invalid(_) => {}
             _ => panic!("expected invalid error"),
@@ -677,7 +1201,13 @@ mod tests {
     #[test]
     fn validate_dockerfile_commands_allows_copy_from() {
         let commands = vec!["COPY --FROM=base /src /dest".to_string()];
-        validate_dockerfile_commands(&commands).unwrap();
+        validate_dockerfile_commands(&commands, false).unwrap();
+    }
+
+    #[test]
+    fn validate_dockerfile_commands_allows_local_copy_when_context_is_present() {
+        let commands = vec!["COPY [\"ctx/file.txt\", \"/app/file.txt\"]".to_string()];
+        validate_dockerfile_commands(&commands, true).unwrap();
     }
 
     #[test]
@@ -761,6 +1291,40 @@ mod tests {
     }
 
     #[test]
+    fn from_registry_with_options_applies_auth_and_python_bootstrap() {
+        let image = Image::from_registry_with_options(
+            "ubuntu:22.04",
+            ImageFromRegistryOptions {
+                registry_auth: Some(ImageRegistryAuth::StaticCredentials {
+                    secret_id: "st-123".to_string(),
+                }),
+                add_python: Some("3.11".to_string()),
+            },
+        )
+        .unwrap();
+
+        assert_eq!(
+            image.image_registry_config,
+            Some(ImageRegistryConfig {
+                registry_auth_type: RegistryAuthType::StaticCreds as i32,
+                secret_id: "st-123".to_string(),
+            })
+        );
+        let commands = &image.layers.last().unwrap().commands;
+        assert!(
+            commands
+                .iter()
+                .any(|command| command.contains("python3.11"))
+        );
+    }
+
+    #[test]
+    fn debian_slim_uses_default_tag() {
+        let image = Image::debian_slim();
+        assert_eq!(image.tag.as_deref(), Some(DEFAULT_DEBIAN_SLIM_TAG));
+    }
+
+    #[test]
     fn run_commands_adds_run_lines() {
         let image = Image::from_registry("python:3.12")
             .run_commands(["echo hello", "ls -la"])
@@ -797,6 +1361,114 @@ mod tests {
                     .to_string()
             )]
         );
+    }
+
+    #[test]
+    fn pip_install_adds_pip_command() {
+        let image = Image::from_registry("python:3.12")
+            .pip_install(["rich", "httpx"])
+            .unwrap();
+        let commands = &image.layers.last().unwrap().commands;
+        assert_eq!(
+            commands,
+            &vec!["RUN python3 -m pip install rich httpx".to_string()]
+        );
+    }
+
+    #[test]
+    fn pip_install_from_requirements_adds_copy_context_and_run() {
+        let root = unique_temp_dir("modal-rs-image-requirements");
+        let requirements = root.join("requirements.txt");
+        fs::write(&requirements, "rich==13.7.1\n").unwrap();
+
+        let image = Image::from_registry("python:3.12")
+            .pip_install_from_requirements(&requirements)
+            .unwrap();
+        let layer = image.layers.last().unwrap();
+        assert_eq!(layer.context_files.len(), 1);
+        assert_eq!(layer.commands.len(), 2);
+        assert!(layer.commands[0].starts_with("COPY [\"modalrs-context/requirements-"));
+        assert!(layer.commands[1].starts_with("RUN python3 -m pip install -r "));
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn add_local_file_adds_context_file_and_copy_command() {
+        let root = unique_temp_dir("modal-rs-image-file-copy");
+        let local = root.join("config.json");
+        fs::write(&local, "{\"ok\":true}\n").unwrap();
+
+        let image = Image::from_registry("python:3.12")
+            .add_local_file(&local, "/app/")
+            .unwrap();
+        let layer = image.layers.last().unwrap();
+        assert_eq!(layer.context_files.len(), 1);
+        assert_eq!(layer.commands.len(), 1);
+        assert!(layer.commands[0].contains("/app/config.json"));
+        assert!(
+            layer.context_files[0]
+                .filename
+                .starts_with("modalrs-context/file-")
+        );
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn add_local_dir_adds_context_files_and_copy_command() {
+        let root = unique_temp_dir("modal-rs-image-dir-copy");
+        let local_dir = root.join("src");
+        fs::create_dir_all(local_dir.join("nested")).unwrap();
+        fs::write(local_dir.join("main.py"), "print('ok')\n").unwrap();
+        fs::write(local_dir.join("nested/utils.py"), "VALUE = 1\n").unwrap();
+
+        let image = Image::from_registry("python:3.12")
+            .add_local_dir(&local_dir, "/workspace")
+            .unwrap();
+        let layer = image.layers.last().unwrap();
+        assert_eq!(layer.commands.len(), 1);
+        assert!(layer.commands[0].contains("/workspace/"));
+        assert_eq!(layer.context_files.len(), 2);
+        assert!(
+            layer
+                .context_files
+                .iter()
+                .all(|file| file.filename.starts_with("modalrs-context/dir-"))
+        );
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn normalize_container_path_normalizes_and_rejects_parent_segments() {
+        assert_eq!(
+            normalize_container_path("app/config").unwrap(),
+            "/app/config"
+        );
+        assert_eq!(
+            normalize_container_path("/app//nested/").unwrap(),
+            "/app/nested"
+        );
+        assert!(normalize_container_path("../outside").is_err());
+    }
+
+    #[test]
+    fn with_force_build_marks_all_layers() {
+        let image = Image::from_registry("python:3.12")
+            .run_commands(["echo hi"])
+            .unwrap()
+            .with_force_build();
+        assert!(image.layers.iter().all(|layer| layer.force_build));
+    }
+
+    #[test]
+    fn with_force_build_promotes_from_id_to_buildable_layer() {
+        let image = Image::from_id("im-123").with_force_build();
+        assert!(image.id.is_none());
+        assert_eq!(image.base_image_id.as_deref(), Some("im-123"));
+        assert_eq!(image.layers.len(), 1);
+        assert!(image.layers[0].force_build);
     }
 
     #[test]
@@ -861,5 +1533,15 @@ mod tests {
             commands,
             &vec!["SHELL [\"/bin/bash\", \"-lc\"]".to_string()]
         );
+    }
+
+    fn unique_temp_dir(prefix: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("{prefix}-{}-{}", std::process::id(), nanos));
+        fs::create_dir_all(&path).unwrap();
+        path
     }
 }

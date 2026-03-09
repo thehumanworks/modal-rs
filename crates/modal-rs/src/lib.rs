@@ -147,7 +147,10 @@ pub use function::{
     FunctionCallGraphStatus, FunctionCurrentStats, FunctionFromNameOptions,
     FunctionSchedulingParams, FunctionService,
 };
-pub use image::{Image, ImageDockerfileCommandsOptions, ImageService};
+pub use image::{
+    DEFAULT_DEBIAN_SLIM_TAG, Image, ImageDockerfileCommandsOptions, ImageFromRegistryOptions,
+    ImageRegistryAuth, ImageService,
+};
 pub use modal::client::FileDescriptor;
 pub use mount::{Mount, MountCreateOptions, MountFromNameOptions, MountService, MountUploadFile};
 pub use network_file_system::{

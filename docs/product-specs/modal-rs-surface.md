@@ -20,7 +20,7 @@ coverage matters, `crates/modal-rs/src/lib.rs` is authoritative.
 - Functions: `Function`, `FunctionService`, invocation (`FunctionCall`), control-plane helpers (`FunctionCurrentStats`, `FunctionSchedulingParams`, `FunctionCallGraph*`)
 - Containers/tasks: `ContainerService`, `ContainerInfo`, typed exec session (`ContainerExecSession`) with output/input/wait wrappers (`ContainerExecOutput*`, `ContainerExecInput`)
 - Clusters: `ClusterService`, `ClusterInfo`, `ClusterNodeInfo`
-- Images: `Image`, `ImageService`, `ImageDockerfileCommandsOptions`, authenticated registry constructors
+- Images: `Image`, `ImageService`, `ImageDockerfileCommandsOptions`, `ImageFromRegistryOptions`, `ImageRegistryAuth`, Debian slim and authenticated registry constructors, pip/local-copy image helpers
 - Mounts: `Mount`, `MountService`, `MountUploadFile`
 - Network file systems: `NetworkFileSystem`, `NetworkFileSystemService`, file/listing helpers
 - Sandboxes: `Sandbox`, `SandboxSnapshot`, `SandboxService`, exec/log/tunnel APIs, connect-token helpers, tag/resource-usage helpers, snapshot/restore helpers, directory/image snapshot helpers
@@ -67,7 +67,8 @@ coverage matters, `crates/modal-rs/src/lib.rs` is authoritative.
 - Function control now includes current stats, scheduling/autoscaler overrides, and server-side function-call graph lookup.
 - Container/task support now wraps `TaskList`, `ContainerExec`, `ContainerExecGetOutput`, `ContainerExecPutInput`, `ContainerExecWait`, and `ContainerStop` through typed `ContainerService` APIs. Task-targeting accepts both `ta-...` task IDs and `sb-...` sandbox IDs (resolved to task IDs internally).
 - Cluster support now wraps read-only `ClusterList` and `ClusterGet` through typed `ClusterService` APIs.
-- Image registry support now includes typed constructors for static credentials, AWS ECR, and GCP Artifact Registry via `ImageRegistryConfig`.
+- Image registry support now includes typed constructors for static credentials, AWS ECR, and GCP Artifact Registry via `ImageRegistryConfig`, plus `Image::from_registry_with_options`/`ImageFromRegistryOptions` for additive registry auth + Python bootstrap settings.
+- Image authoring now includes `Image::debian_slim()`, `Image::add_python(...)`, `Image::pip_install(...)`, `Image::pip_install_from_requirements(...)`, `Image::add_local_file(...)`, and `Image::add_local_dir(...)` with explicit copy/build-context semantics (`ImageContextFile`), not deferred mount layers.
 - Large function payloads move through blob upload (`BlobCreate`) when inline limits are exceeded.
 - Mount file upload and network-file-system file read/write use blob transfer once payloads exceed 4 MiB, matching Modal's large-file split between gRPC and blob storage.
 - Volume lifecycle management now includes commit, reload, and rename helpers on `VolumeService`; commit returns typed `VolumeCommitResult { skip_reload }`, while rename returns an updated `Volume` handle.

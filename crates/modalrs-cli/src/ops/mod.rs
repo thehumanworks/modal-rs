@@ -1,5 +1,6 @@
 pub mod auth_config;
 mod files;
+pub mod image;
 pub mod shell;
 mod ssh_config;
 

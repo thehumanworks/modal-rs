@@ -10,6 +10,10 @@ use serde_json::Value;
 use crate::context::{self, ColorMode};
 use crate::ops;
 use crate::ops::auth_config;
+use crate::ops::image::{
+    DEFAULT_IMAGE_BUILD_APP_NAME, ImageBuildRecipe, parse_env_assignments, parse_image_build_base,
+    parse_image_copy_spec,
+};
 use crate::ops::shell::{
     ShellFlowRequest, ShellLaunchOptions, parse_shell_command, run_shell_flow,
 };
@@ -44,6 +48,7 @@ enum Command {
     Dict(DictCommand),
     Container(ContainerCommand),
     Billing(BillingCommand),
+    Image(ImageCommand),
     Sandbox(SandboxCommand),
     Shell(ShellArgs),
     Queue(QueueCommand),
@@ -219,6 +224,59 @@ struct BillingReportArgs {
     resolution: Option<String>,
     #[arg(long = "tag")]
     tags: Vec<String>,
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Debug, Args)]
+struct ImageCommand {
+    #[command(subcommand)]
+    command: ImageSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum ImageSubcommand {
+    Build(ImageBuildArgs),
+}
+
+#[derive(Debug, Args)]
+#[command(group(
+    ArgGroup::new("base")
+        .required(false)
+        .args(["from", "debian_slim"])
+))]
+struct ImageBuildArgs {
+    #[arg(long)]
+    from: Option<String>,
+    #[arg(long)]
+    debian_slim: bool,
+    #[arg(long, default_value = DEFAULT_IMAGE_BUILD_APP_NAME)]
+    app: String,
+    #[arg(
+        long = "add-python",
+        value_name = "VERSION",
+        num_args = 0..=1,
+        default_missing_value = "3.11"
+    )]
+    add_python: Option<String>,
+    #[arg(long = "apt-install", value_name = "PACKAGE")]
+    apt_install: Vec<String>,
+    #[arg(long = "pip-install", value_name = "PACKAGE")]
+    pip_install: Vec<String>,
+    #[arg(long = "requirements", value_name = "PATH")]
+    requirements: Option<PathBuf>,
+    #[arg(long = "copy-file", value_name = "LOCAL_PATH:REMOTE_PATH")]
+    copy_file: Vec<String>,
+    #[arg(long = "copy-dir", value_name = "LOCAL_DIR:REMOTE_PATH")]
+    copy_dir: Vec<String>,
+    #[arg(long = "run", value_name = "COMMAND")]
+    run: Vec<String>,
+    #[arg(long = "env", value_name = "KEY=VALUE")]
+    env: Vec<String>,
+    #[arg(long)]
+    workdir: Option<String>,
+    #[arg(long)]
+    force_build: bool,
     #[arg(long)]
     json: bool,
 }
@@ -797,6 +855,7 @@ pub async fn run() -> Result<()> {
         Command::Dict(command) => run_dict_command(&cli.global, command).await,
         Command::Container(command) => run_container_command(&cli.global, command).await,
         Command::Billing(command) => run_billing_command(&cli.global, command).await,
+        Command::Image(command) => run_image_command(&cli.global, command).await,
         Command::Sandbox(command) => run_sandbox_command(&cli.global, command).await,
         Command::Shell(args) => run_shell_command(&cli.global, args).await,
         Command::Queue(command) => run_queue_command(&cli.global, command).await,
@@ -810,6 +869,57 @@ pub async fn run() -> Result<()> {
         Command::Cluster(command) => run_cluster_command(&cli.global, command).await,
         Command::Tui => tui::run(cli.global.profile.clone(), cli.global.environment.clone()).await,
     }
+}
+
+async fn run_image_command(global: &GlobalArgs, command: ImageCommand) -> Result<()> {
+    let (mut client, runtime) =
+        context::connect(global.profile.as_deref(), global.environment.as_deref()).await?;
+    match command.command {
+        ImageSubcommand::Build(args) => {
+            let base = parse_image_build_base(args.from.as_deref(), args.debian_slim)?;
+            let copy_files = args
+                .copy_file
+                .iter()
+                .map(|item| parse_image_copy_spec(item, "--copy-file"))
+                .collect::<Result<Vec<_>>>()?;
+            let copy_dirs = args
+                .copy_dir
+                .iter()
+                .map(|item| parse_image_copy_spec(item, "--copy-dir"))
+                .collect::<Result<Vec<_>>>()?;
+            let env_vars = parse_env_assignments(&args.env)?;
+            let result = ops::image::build_image(
+                &mut client,
+                &runtime.environment,
+                ImageBuildRecipe {
+                    app_name: args.app,
+                    base,
+                    add_python: args.add_python,
+                    apt_packages: args.apt_install,
+                    pip_packages: args.pip_install,
+                    requirements_path: args.requirements,
+                    copy_files,
+                    copy_dirs,
+                    run_commands: args.run,
+                    env_vars,
+                    workdir: args.workdir,
+                    force_build: args.force_build,
+                },
+            )
+            .await?;
+            if args.json {
+                print_json(&serde_json::json!({
+                    "image_id": result.image_id,
+                    "app_id": result.app_id,
+                    "app_name": result.app_name,
+                    "environment": result.environment
+                }))?;
+            } else {
+                println!("{} {}", "built".green().bold(), result.image_id);
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn run_app_command(global: &GlobalArgs, command: AppCommand) -> Result<()> {
@@ -2204,8 +2314,8 @@ fn parse_key_values(items: &[String]) -> Result<HashMap<String, String>> {
 mod tests {
     use super::{
         AppSubcommand, BillingSubcommand, Cli, ClusterSubcommand, Command, ContainerSubcommand,
-        DictSubcommand, NfsSubcommand, QueueSubcommand, SandboxFsSubcommand, SandboxSubcommand,
-        SandboxTerminateArgs, VolumeSubcommand,
+        DictSubcommand, ImageSubcommand, NfsSubcommand, QueueSubcommand, SandboxFsSubcommand,
+        SandboxSubcommand, SandboxTerminateArgs, VolumeSubcommand,
     };
     use clap::Parser;
 
@@ -2392,6 +2502,38 @@ mod tests {
         assert_eq!(command.cluster_id, "cs-123");
         assert_eq!(command.rank, 1);
         assert_eq!(command.command, vec!["hostname".to_string()]);
+    }
+
+    #[test]
+    fn parses_image_build_command() {
+        let cli = Cli::parse_from([
+            "modalrs",
+            "image",
+            "build",
+            "--from",
+            "python:3.12-slim",
+            "--pip-install",
+            "rich",
+            "--run",
+            "python --version",
+        ]);
+        let Command::Image(command) = cli.command else {
+            panic!("expected image command");
+        };
+        let ImageSubcommand::Build(args) = command.command;
+        assert_eq!(args.from.as_deref(), Some("python:3.12-slim"));
+        assert_eq!(args.pip_install, vec!["rich"]);
+        assert_eq!(args.run, vec!["python --version"]);
+    }
+
+    #[test]
+    fn parses_image_build_with_optional_add_python_value() {
+        let cli = Cli::parse_from(["modalrs", "image", "build", "--add-python"]);
+        let Command::Image(command) = cli.command else {
+            panic!("expected image command");
+        };
+        let ImageSubcommand::Build(args) = command.command;
+        assert_eq!(args.add_python.as_deref(), Some("3.11"));
     }
 
     #[test]
