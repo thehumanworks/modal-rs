@@ -53,21 +53,36 @@ jobs:
             exit 0
           fi
 
-          crates_status="$(curl --silent --output /dev/null --write-out "%{http_code}" "https://crates.io/api/v1/crates/modal-rs/${current_version}")"
-          case "$crates_status" in
-            200)
-              echo "should_publish=false" >> "$GITHUB_OUTPUT"
-              echo "reason=modal-rs $current_version is already published on crates.io" >> "$GITHUB_OUTPUT"
-              ;;
-            404)
+          for attempt in 1 2 3; do
+            crates_status="$(curl --silent --output /dev/null --write-out "%{http_code}" \
+              -H "User-Agent: modal-rs-ci (https://github.com/thehumanworks/modal-rs)" \
+              "https://crates.io/api/v1/crates/modal-rs/${current_version}")"
+            case "$crates_status" in
+              200)
+                echo "should_publish=false" >> "$GITHUB_OUTPUT"
+                echo "reason=modal-rs $current_version is already published on crates.io" >> "$GITHUB_OUTPUT"
+                break
+                ;;
+              404)
+                echo "should_publish=true" >> "$GITHUB_OUTPUT"
+                echo "reason=modal-rs version changed from ${previous_version:-<none>} to $current_version" >> "$GITHUB_OUTPUT"
+                break
+                ;;
+              429|403)
+                echo "::warning::crates.io returned $crates_status on attempt $attempt, retrying..."
+                sleep $(( attempt * 5 ))
+                ;;
+              *)
+                echo "::error::Unexpected crates.io response code: $crates_status"
+                exit 1
+                ;;
+            esac
+            if [ "$attempt" -eq 3 ]; then
+              echo "::warning::crates.io check failed after 3 attempts (last status: $crates_status), assuming version is unpublished"
               echo "should_publish=true" >> "$GITHUB_OUTPUT"
-              echo "reason=modal-rs version changed from ${previous_version:-<none>} to $current_version" >> "$GITHUB_OUTPUT"
-              ;;
-            *)
-              echo "::error::Unexpected crates.io response code: $crates_status"
-              exit 1
-              ;;
-          esac
+              echo "reason=crates.io check inconclusive (status $crates_status); proceeding with publish attempt" >> "$GITHUB_OUTPUT"
+            fi
+          done
 
       - name: Record skip reason
         if: steps.check.outputs.should_publish != 'true'
