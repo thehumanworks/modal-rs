@@ -161,10 +161,10 @@ pub use sandbox::{
     SandboxExecResult, SandboxExecStream, SandboxInfo, SandboxListOptions, SandboxLogEntry,
     SandboxLogFileDescriptor, SandboxLogsBatch, SandboxLogsFollower, SandboxLogsOptions,
     SandboxLogsStream, SandboxOptions, SandboxPtyInfo, SandboxPtyType, SandboxResourceInfo,
-    SandboxResourceUsage, SandboxResourceValue, SandboxRestoreNameOverride, SandboxRestoreOptions,
-    SandboxService, SandboxSnapshot, SandboxSnapshotStatus, SandboxSnapshotWaitResult,
-    SandboxSshInfo, SandboxSshOptions, SandboxTag, SandboxTaskInfo, SandboxTunnel,
-    SandboxVolumeMount, SandboxWaitResult,
+    SandboxResourceUsage, SandboxResourceValue, SandboxResources, SandboxRestoreNameOverride,
+    SandboxRestoreOptions, SandboxService, SandboxSnapshot, SandboxSnapshotStatus,
+    SandboxSnapshotWaitResult, SandboxSshInfo, SandboxSshOptions, SandboxTag, SandboxTaskInfo,
+    SandboxTunnel, SandboxVolumeMount, SandboxWaitResult,
 };
 pub use sandbox_filesystem::{SandboxFile, SandboxFilesystem};
 pub use secret::{

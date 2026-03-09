@@ -10,7 +10,9 @@ use serde_json::Value;
 use crate::context::{self, ColorMode};
 use crate::ops;
 use crate::ops::auth_config;
-use crate::ops::shell::{ShellRequest, parse_shell_command, run_shell};
+use crate::ops::shell::{
+    ShellFlowRequest, ShellLaunchOptions, parse_shell_command, run_shell_flow,
+};
 use crate::tui;
 
 const DEFAULT_TASK_WAIT_TIMEOUT_SECS: f32 = 50.0;
@@ -40,6 +42,7 @@ struct GlobalArgs {
 enum Command {
     App(AppCommand),
     Sandbox(SandboxCommand),
+    Shell(ShellArgs),
     Queue(QueueCommand),
     Volume(VolumeCommand),
     Secret(SecretCommand),
@@ -181,6 +184,53 @@ struct SandboxShellArgs {
     pty: bool,
     #[arg(long, default_value_t = DEFAULT_TASK_WAIT_TIMEOUT_SECS)]
     task_wait_timeout_secs: f32,
+}
+
+#[derive(Debug, Args)]
+struct ShellArgs {
+    reference: Option<String>,
+    #[arg(short = 'c', long = "cmd")]
+    cmd: Option<String>,
+    #[arg(long, action = ArgAction::Set, default_value_t = true)]
+    pty: bool,
+    #[arg(long, default_value_t = DEFAULT_TASK_WAIT_TIMEOUT_SECS)]
+    task_wait_timeout_secs: f32,
+    #[arg(long)]
+    app: Option<String>,
+    #[arg(long)]
+    name: Option<String>,
+    #[arg(long = "image-id")]
+    image_id: Option<String>,
+    #[arg(long = "from")]
+    from: Option<String>,
+    #[arg(long = "debian-slim")]
+    debian_slim: bool,
+    #[arg(long = "apt-install", value_name = "PACKAGE[,PACKAGE...]")]
+    apt_packages: Vec<String>,
+    #[arg(long = "run-command", value_name = "CMD")]
+    run_commands: Vec<String>,
+    #[arg(long = "secret", value_name = "NAME")]
+    secret_names: Vec<String>,
+    #[arg(long = "volume", value_name = "NAME[:MOUNT_PATH]")]
+    volume_mounts: Vec<String>,
+    #[arg(long = "env", value_name = "KEY=VALUE")]
+    env: Vec<String>,
+    #[arg(long)]
+    workdir: Option<String>,
+    #[arg(long = "cpu-milli", value_name = "MILLI")]
+    cpu_milli: Option<u32>,
+    #[arg(long = "memory-mb", value_name = "MIB")]
+    memory_mb: Option<u32>,
+    #[arg(long = "gpu", value_name = "GPU_TYPE")]
+    gpu_type: Option<String>,
+    #[arg(long = "cloud", value_name = "PROVIDER")]
+    cloud_provider: Option<String>,
+    #[arg(long = "region", value_name = "REGION")]
+    regions: Vec<String>,
+    #[arg(long = "add-local", value_name = "SRC[:TARGET]")]
+    local_files: Vec<String>,
+    #[arg(long = "local-mount-path", value_name = "PATH")]
+    local_mount_path: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -455,6 +505,7 @@ pub async fn run() -> Result<()> {
     match cli.command {
         Command::App(command) => run_app_command(&cli.global, command).await,
         Command::Sandbox(command) => run_sandbox_command(&cli.global, command).await,
+        Command::Shell(args) => run_shell_command(&cli.global, args).await,
         Command::Queue(command) => run_queue_command(&cli.global, command).await,
         Command::Volume(command) => run_volume_command(&cli.global, command).await,
         Command::Secret(command) => run_secret_command(&cli.global, command).await,
@@ -536,6 +587,57 @@ async fn run_app_command(global: &GlobalArgs, command: AppCommand) -> Result<()>
         }
     }
     Ok(())
+}
+
+async fn run_shell_command(global: &GlobalArgs, args: ShellArgs) -> Result<()> {
+    let (mut client, runtime) =
+        context::connect(global.profile.as_deref(), global.environment.as_deref()).await?;
+    let launch = ShellLaunchOptions {
+        app_name: args.app,
+        sandbox_name: args.name,
+        image_id: args.image_id,
+        from: args.from,
+        debian_slim: args.debian_slim,
+        apt_packages: args.apt_packages,
+        run_commands: args.run_commands,
+        secret_names: args.secret_names,
+        volume_mounts: args.volume_mounts,
+        env: parse_key_values(&args.env)?,
+        workdir: args.workdir,
+        cpu_milli: args.cpu_milli,
+        memory_mb: args.memory_mb,
+        gpu_type: args.gpu_type,
+        cloud_provider: args.cloud_provider,
+        regions: args.regions,
+        local_files: args.local_files,
+        local_mount_path: args.local_mount_path,
+    };
+    let flow = build_shell_flow_request(
+        args.reference,
+        args.cmd,
+        args.pty,
+        args.task_wait_timeout_secs,
+        launch,
+    )?;
+    run_shell_flow(&mut client, &runtime.environment, flow).await
+}
+
+fn build_shell_flow_request(
+    reference: Option<String>,
+    cmd: Option<String>,
+    pty: bool,
+    task_wait_timeout_secs: f32,
+    launch: ShellLaunchOptions,
+) -> Result<ShellFlowRequest> {
+    let (command, cmd_provided) = parse_shell_command(cmd.as_deref())?;
+    Ok(ShellFlowRequest {
+        reference,
+        command,
+        cmd_provided,
+        pty,
+        task_wait_timeout_secs,
+        launch,
+    })
 }
 
 async fn run_sandbox_command(global: &GlobalArgs, command: SandboxCommand) -> Result<()> {
@@ -696,18 +798,14 @@ async fn run_sandbox_command(global: &GlobalArgs, command: SandboxCommand) -> Re
             );
         }
         SandboxSubcommand::Shell(args) => {
-            let (command, cmd_provided) = parse_shell_command(args.cmd.as_deref())?;
-            run_shell(
-                &mut client,
-                ShellRequest {
-                    sandbox_id: args.id,
-                    command,
-                    cmd_provided,
-                    pty: args.pty,
-                    task_wait_timeout_secs: args.task_wait_timeout_secs,
-                },
-            )
-            .await?;
+            let flow = build_shell_flow_request(
+                Some(args.id),
+                args.cmd,
+                args.pty,
+                args.task_wait_timeout_secs,
+                ShellLaunchOptions::default(),
+            )?;
+            run_shell_flow(&mut client, &runtime.environment, flow).await?;
         }
         SandboxSubcommand::Ssh(args) => {
             let ssh_info = ops::sandbox_ssh_info(
@@ -1212,7 +1310,7 @@ fn parse_key_values(items: &[String]) -> Result<HashMap<String, String>> {
             return Err(anyhow!("expected KEY=VALUE, got '{}'", item));
         };
         if key.trim().is_empty() {
-            return Err(anyhow!("secret keys cannot be empty"));
+            return Err(anyhow!("keys cannot be empty"));
         }
         values.insert(key.to_string(), value.to_string());
     }
@@ -1250,6 +1348,50 @@ mod tests {
             panic!("expected queue command");
         };
         assert!(matches!(command.command, QueueSubcommand::Put(_)));
+    }
+
+    #[test]
+    fn parses_top_level_shell_attach() {
+        let cli = Cli::parse_from([
+            "modalrs",
+            "shell",
+            "sb-123",
+            "--cmd",
+            "echo hello",
+            "--pty=false",
+        ]);
+        let Command::Shell(command) = cli.command else {
+            panic!("expected top-level shell command");
+        };
+        assert_eq!(command.reference.as_deref(), Some("sb-123"));
+        assert_eq!(command.cmd.as_deref(), Some("echo hello"));
+        assert!(!command.pty);
+    }
+
+    #[test]
+    fn parses_top_level_shell_launch_flags() {
+        let cli = Cli::parse_from([
+            "modalrs",
+            "shell",
+            "--from",
+            "ubuntu:22.04",
+            "--secret",
+            "runtime-secret",
+            "--volume",
+            "shared:/data",
+            "--add-local",
+            "./README.md:/project/README.md",
+            "--region",
+            "us-east-1",
+        ]);
+        let Command::Shell(command) = cli.command else {
+            panic!("expected top-level shell command");
+        };
+        assert_eq!(command.from.as_deref(), Some("ubuntu:22.04"));
+        assert_eq!(command.secret_names, vec!["runtime-secret"]);
+        assert_eq!(command.volume_mounts, vec!["shared:/data"]);
+        assert_eq!(command.local_files, vec!["./README.md:/project/README.md"]);
+        assert_eq!(command.regions, vec!["us-east-1"]);
     }
 
     #[test]

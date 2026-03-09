@@ -16,11 +16,11 @@ The "complete" target in this repository is direct Modal parity for workflows th
 - [x] (2026-03-08 03:32Z) Confirmed upstream Python shell behavior from `modal-labs/modal-client` `py/modal/cli/shell.py` and `py/test/cli_shell_test.py`.
 - [x] (2026-03-08 03:32Z) Identified the SDK gaps that block a full Rust shell flow: sandbox resource knobs, mounts/local files, and a reusable image recipe parser.
 - [x] (2026-03-08 03:32Z) Drafted the target command model and explicit out-of-scope boundary for Python function-ref imports.
-- [ ] Extend the SDK and/or CLI ops layer so a shell launch can create a new sandbox with image, mounts, secrets, and resource options.
-- [ ] Add a top-level `modalrs shell` command with attach and launch modes.
-- [ ] Keep `modalrs sandbox shell <id>` working as an alias or thin wrapper.
-- [ ] Add parser tests, offline ops tests, and an ignored live integration test for attach and launch flows.
-- [ ] Update docs and AGENTS notes with the final shell contract and remaining parity gaps.
+- [x] (2026-03-09 14:03Z) Extended `SandboxOptions` with typed resources (`SandboxResources`), cloud provider hints, and region placement hints, then mapped them into `SandboxCreateRequest`.
+- [x] (2026-03-09 14:03Z) Added top-level `modalrs shell` command with attach (`sb-`/`ta-`) and launch (`im-`/recipe) modes plus strict mode validation.
+- [x] (2026-03-09 14:03Z) Routed `modalrs sandbox shell <id>` through the shared shell coordinator path so attach behavior stays compatible while using common validation/dispatch.
+- [x] (2026-03-09 14:03Z) Added parser + ops unit tests and ignored live integration tests for attach and launch shell flows (`crates/modalrs-cli/tests/shell_live.rs`).
+- [x] (2026-03-09 14:03Z) Ran full verification and ignored live suite; updated `docs/quality/integration-validation.md` and `AGENTS.md` notes.
 
 ## Surprises & Discoveries
 
@@ -30,10 +30,12 @@ The "complete" target in this repository is direct Modal parity for workflows th
   Evidence: `modal-labs/modal-client` `py/modal/cli/shell.py` and `py/test/cli_shell_test.py`.
 - Observation: The repo-level notes already document that `modal-rs` lacks the Python-side authoring/import layer needed for `modal shell path.py::func`.
   Evidence: `AGENTS.md` "Official CLI parity gaps".
-- Observation: The current Rust `SandboxOptions` do not expose CPU, memory, GPU, cloud, region, mount, or network-file-system knobs that Python shell uses when launching a fresh container.
-  Evidence: `crates/modal-rs/src/sandbox.rs` and `AGENTS.md`.
+- Observation: Local file injection for shell sessions can be implemented without raw proto context files by staging local files into a temporary Volume and mounting it into the launched sandbox.
+  Evidence: `crates/modalrs-cli/src/ops/shell.rs` (`plan_local_volume`, `build_local_uploads`, launch cleanup path).
 - Observation: The current CLI already has a natural place to centralize shell-specific behavior: `crates/modalrs-cli/src/ops/shell.rs`, and it already avoids the older `crates/agi` app-bound shell lookup logic.
   Evidence: `crates/modalrs-cli/src/ops/shell.rs` versus `crates/agi/src/shell.rs`.
+- Observation: Existing ignored CLI integration harness fixtures (`MODALRS_CLI_SSH_TEST_APP`, `agpy i id --codex`) were sufficient to validate both attach and launch shell flows in the same suite run.
+  Evidence: `cargo test -p modalrs-cli --tests -- --ignored --nocapture` run output (2026-03-09).
 
 ## Decision Log
 
@@ -49,26 +51,37 @@ The "complete" target in this repository is direct Modal parity for workflows th
 - Decision: Treat running `sb-` and `ta-` references as attach mode with strict validation that rejects image and resource flags, mirroring the Python CLI.
   Rationale: That behavior is already proven in Python and prevents ambiguous or silently ignored flags.
   Date/Author: 2026-03-08 / Codex
+- Decision: Stage `--add-local` inputs through a temporary Volume mounted into the launched sandbox, then delete that Volume during shell cleanup.
+  Rationale: The current SDK does not expose image-context COPY from local files for shell launches, but Volume upload/mount is typed, supported, and keeps the feature within existing APIs.
+  Date/Author: 2026-03-09 / Codex
+- Decision: Auto-terminate launched shell sandboxes after the shell session exits.
+  Rationale: Launch mode should be safe by default and avoid leaking long-running `sleep infinity` sandboxes from non-interactive shell commands.
+  Date/Author: 2026-03-09 / Codex
 
 ## Outcomes & Retrospective
 
 Initial state: `modalrs-cli` can only exec into an already running sandbox through `modalrs sandbox shell <id>`. There is no top-level shell flow, no launch mode, and no shared image/resource parser.
 
-Target state: `modalrs shell` can:
+Delivered state:
 
-- attach to an existing sandbox ID,
-- attach to a running task ID if that path is implemented cleanly,
-- launch a new shell-ready sandbox from an image ID or inline image recipe,
-- apply volumes, secrets, local files, and resource-selection flags when launching,
-- surface the resulting shell session through the existing PTY-safe exec transport.
+- `modalrs shell <sb-id>` attaches to an existing sandbox using the existing PTY-safe exec stream.
+- `modalrs shell <ta-id>` resolves task ID to a running sandbox in the current environment and attaches.
+- `modalrs shell <im-id>` launches a fresh shell sandbox from an existing image ID, runs shell/command, and cleans up launch resources.
+- Launch mode supports `--from` / `--debian-slim` recipe base, optional `--apt-install`, optional `--run-command`, plus `--secret`, `--volume`, `--env`, `--workdir`, `--cpu-milli`, `--memory-mb`, `--gpu`, `--cloud`, `--region`, and `--add-local`.
+- `modalrs sandbox shell <id>` now delegates through the same coordinator as top-level shell attach mode.
 
-The final retrospective should record whether task-ID attach landed, which launch flags shipped, and which remaining Python-only behaviors still require a future Rust authoring layer.
+Remaining parity gaps after this execution:
+
+- Python function references (`path.py::func`) remain intentionally unsupported.
+- Python-specific image helpers (`--add-python`, pip/requirements convenience wrappers, deferred local mounts) are not part of this shipped shell path.
 
 ## Context and Orientation
 
-The existing shell transport code is in `crates/modalrs-cli/src/ops/shell.rs`. It already handles PTY sizing, batched stdin forwarding, stdout/stderr streaming, and exit-status handling for a running sandbox exec. The current command parser that feeds it lives in `crates/modalrs-cli/src/cli.rs` under `SandboxSubcommand::Shell`.
+The existing shell transport code is in `crates/modalrs-cli/src/ops/shell.rs`. It handles PTY sizing, batched stdin forwarding, stdout/stderr streaming, and exit-status handling for a running sandbox exec. A higher-level shell coordinator in the same module now classifies attach vs launch modes, resolves task IDs, creates launch sandboxes, and then delegates to the transport.
 
-Launching a new shell-ready sandbox requires code outside that transport module. The current sandbox creation logic in `crates/modalrs-cli/src/ops/mod.rs` only supports a named app plus image ID and open-port settings. The SDK side lives in `crates/modal-rs/src/sandbox.rs`, where `SandboxOptions` currently cover timeouts, env, secrets, workdir, ports, snapshot opt-in, and volume mounts, but not the resource knobs or mount families the Python shell flow expects.
+Top-level command parsing now lives in `crates/modalrs-cli/src/cli.rs` as `Command::Shell(ShellArgs)` and reuses `ShellFlowRequest` / `ShellLaunchOptions` from `ops/shell.rs`. `SandboxSubcommand::Shell` is preserved as a compatibility entry point but forwards into the same coordinator.
+
+The SDK side lives in `crates/modal-rs/src/sandbox.rs`, where `SandboxOptions` now include typed resource requests (`SandboxResources`) and cloud/region placement hints used by shell launch mode. Local file injection for shell launch is implemented in CLI ops using temporary Volume upload + mount.
 
 In this plan, an "attach shell" means opening an exec session in a running container. A "launch shell" means creating a fresh sandbox whose entrypoint is shell-compatible, waiting for it to be ready, and then opening the exec session. A "task ID" is a running Modal container ID with the `ta-` prefix. A "sandbox ID" is a sandbox object ID with the `sb-` prefix.
 
@@ -96,7 +109,7 @@ Finally, update the current `sandbox shell` subcommand so it forwards into the n
 
 ## Concrete Steps
 
-Run all commands from `/Users/mish/sandboxes/modal-rs`.
+Run all commands from `/Users/mish/.codex/worktrees/76da/modal-rs`.
 
 Key inspection commands:
 
@@ -111,8 +124,8 @@ Expected user-facing commands after implementation:
     cargo run -p modalrs-cli -- shell sb-123 --cmd 'echo hello'
     cargo run -p modalrs-cli -- shell ta-123 --cmd 'echo hello'
     cargo run -p modalrs-cli -- shell im-123 --cmd 'python -V'
-    cargo run -p modalrs-cli -- shell --debian-slim --pip-install rich --cmd 'python -c "import rich; print(rich.__version__)"'
-    cargo run -p modalrs-cli -- shell --from ubuntu:22.04 --add-python 3.11 --volume my-vol --secret my-secret
+    cargo run -p modalrs-cli -- shell --debian-slim --run-command 'apt-get update'
+    cargo run -p modalrs-cli -- shell --from ubuntu:22.04 --volume my-vol:/data --secret my-secret --add-local ./README.md:/project/README.md --cpu-milli 1000 --memory-mb 2048
 
 Expected behavior:
 
@@ -136,7 +149,7 @@ Live validation commands to add before completion:
     cargo test -p modalrs-cli shell_attach_existing_sandbox -- --ignored --exact
     cargo test -p modalrs-cli shell_launch_new_sandbox -- --ignored --exact
 
-The launch integration test should create a temporary app, build or resolve a tiny shell image, launch a sandbox, run a non-interactive command, assert on stdout, and then terminate and clean up the sandbox and app.
+The launch integration test now reuses an existing app fixture (`MODALRS_CLI_SSH_TEST_APP`), resolves an image id (`MODALRS_CLI_SSH_TEST_IMAGE_ID` or `agpy i id --codex`), launches a sandbox, runs a non-interactive command, asserts on stdout, and then verifies cleanup by terminating any sandbox with the generated test name.
 
 ## Validation and Acceptance
 
@@ -160,43 +173,49 @@ When refactoring the current `sandbox shell` path, keep the low-level transport 
 
 ## Artifacts and Notes
 
-Current local shell snapshot:
+Verification transcript highlights:
 
-    modalrs-cli currently provides:
-    - modalrs sandbox shell <sandbox-id>
-    - PTY-safe streaming transport in ops/shell.rs
-    Missing:
-    - top-level shell command
-    - launch mode from image ID or image recipe
-    - task-ID attach
-    - shared validation for ref modes
+    cargo fmt --all
+    cargo test -p modal-rs
+    cargo clippy -p modal-rs -- -D warnings
+    cargo build -p modal-rs --release
+    cargo test -p modalrs-cli
+    cargo clippy -p modalrs-cli -- -D warnings
+    cargo build -p modalrs-cli --release
+    python3 scripts/validate-agent-harness.py
 
-Current upstream Python shell snapshot:
+Live integration validation (full ignored suite):
 
-    modal shell supports:
-    - running sb-/ta- attach
-    - image-ID launch
-    - Python function-ref launch
-    - validation that forbids incompatible flags per mode
+    MODALRS_CLI_SSH_TEST_APP=codex-sandbox \
+    MODALRS_CLI_SSH_TEST_IMAGE_ID=im-1acmWNBnZuWmHwtmMhE1iS \
+    MODALRS_CLI_SSH_TEST_SECRET=claude-code \
+    cargo test -p modalrs-cli --tests -- --ignored --nocapture
 
-Current implementation status for this plan:
+Observed result:
 
-    Planning only. No code changes or validation commands have been run yet.
+    - sandbox_ssh_live: 2 passed
+    - shell_live: 2 passed (`shell_attach_existing_sandbox`, `shell_launch_new_sandbox`)
+
+Cleanup evidence:
+
+    cargo run -p modalrs-cli -- --color never sandbox list --json | rg "modalrs-cli-(ssh|tunnels|shell)"
+    # no matches
 
 ## Interfaces and Dependencies
 
-The final CLI surface must include:
+Implemented CLI surface:
 
 - A top-level `shell` command in `crates/modalrs-cli/src/cli.rs`.
 - A mode classifier that distinguishes attach-by-sandbox, attach-by-task, and launch-new-shell modes.
-- A reusable image recipe input that is shared with the `modalrs image` command instead of duplicated.
 - A compatibility `sandbox shell` path that delegates to the same attach implementation.
+- Launch-mode flags for image selection (`im-...`, `--image-id`, `--from`, `--debian-slim`), recipe augmentation (`--apt-install`, `--run-command`), mounts/secrets/env/local files, and resource hints.
 
-The final SDK and ops dependencies must include:
+Implemented SDK and ops dependencies:
 
 - The existing exec-stream transport in `crates/modalrs-cli/src/ops/shell.rs`.
 - Typed sandbox creation inputs in `crates/modal-rs/src/sandbox.rs` for every launch flag that ships.
 - Existing secret, volume, and image services rather than raw protobuf calls from the CLI.
+- Ignored live tests in `crates/modalrs-cli/tests/shell_live.rs` covering attach and launch flows.
 
 Prescriptive implementation details:
 
@@ -205,3 +224,4 @@ Prescriptive implementation details:
 - Reuse the same non-interactive and PTY execution path for both attach and launch once a sandbox target exists.
 
 Change note (2026-03-08): Initial ExecPlan created from local shell implementation review and upstream Python shell research.
+Change note (2026-03-09 / Codex): Implemented top-level shell attach/launch flow, task attach resolution, SDK resource/cloud/region sandbox knobs, local-file staging via temporary Volume mounts, parser/offline/live tests, and documentation updates with passing verification evidence.

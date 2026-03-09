@@ -5,14 +5,15 @@
 use crate::api::pty_info::PtyType;
 use crate::api::sandbox::OpenPortsOneof;
 use crate::api::{
-    FileDescriptor, GenericResult, PortSpec, PortSpecs, PtyInfo, ResourceInfo,
-    Sandbox as SandboxProto, SandboxCreateConnectTokenRequest, SandboxCreateRequest,
+    FileDescriptor, GenericResult, GpuConfig, PortSpec, PortSpecs, PtyInfo, ResourceInfo,
+    Resources, Sandbox as SandboxProto, SandboxCreateConnectTokenRequest, SandboxCreateRequest,
     SandboxGetFromNameRequest, SandboxGetLogsRequest, SandboxGetResourceUsageRequest,
     SandboxGetTaskIdRequest, SandboxGetTunnelsRequest, SandboxListRequest, SandboxRestoreRequest,
     SandboxSnapshotFsRequest, SandboxSnapshotGetRequest, SandboxSnapshotRequest,
     SandboxSnapshotWaitRequest, SandboxTag as SandboxTagProto, SandboxTagsGetRequest,
     SandboxTagsSetRequest, SandboxTerminateRequest, SandboxWaitRequest,
-    TaskGetCommandRouterAccessRequest, TaskLogsBatch, TunnelType,
+    SchedulerPlacement as SchedulerPlacementProto, TaskGetCommandRouterAccessRequest,
+    TaskLogsBatch, TunnelType,
 };
 use crate::app::App;
 use crate::client::ModalClient;
@@ -79,6 +80,12 @@ pub struct SandboxOptions {
     pub enable_snapshot: bool,
     /// Volume mounts to attach to the sandbox.
     pub volume_mounts: Vec<SandboxVolumeMount>,
+    /// Optional resource requests for the sandbox task.
+    pub resources: Option<SandboxResources>,
+    /// Optional cloud provider preference (for example `aws`).
+    pub cloud_provider: Option<String>,
+    /// Optional preferred regions for scheduler placement.
+    pub regions: Vec<String>,
 }
 
 impl Default for SandboxOptions {
@@ -96,6 +103,9 @@ impl Default for SandboxOptions {
             idle_timeout_secs: None,
             enable_snapshot: false,
             volume_mounts: Vec::new(),
+            resources: None,
+            cloud_provider: None,
+            regions: Vec::new(),
         }
     }
 }
@@ -193,6 +203,100 @@ impl SandboxOptions {
     /// Set the h2 ports to open in the sandbox.
     pub fn with_h2_ports(mut self, ports: Vec<u32>) -> Self {
         self.h2_ports = Some(ports);
+        self
+    }
+
+    /// Set sandbox resource requests.
+    pub fn with_resources(mut self, resources: SandboxResources) -> Self {
+        self.resources = Some(resources);
+        self
+    }
+
+    /// Request memory in MiB.
+    pub fn with_memory_mb(mut self, memory_mb: u32) -> Self {
+        let mut resources = self.resources.unwrap_or_default();
+        resources.memory_mb = Some(memory_mb);
+        self.resources = Some(resources);
+        self
+    }
+
+    /// Request milli CPU cores.
+    pub fn with_milli_cpu(mut self, milli_cpu: u32) -> Self {
+        let mut resources = self.resources.unwrap_or_default();
+        resources.milli_cpu = Some(milli_cpu);
+        self.resources = Some(resources);
+        self
+    }
+
+    /// Request a GPU type.
+    pub fn with_gpu_type(mut self, gpu_type: impl Into<String>) -> Self {
+        let mut resources = self.resources.unwrap_or_default();
+        resources.gpu_type = Some(gpu_type.into());
+        self.resources = Some(resources);
+        self
+    }
+
+    /// Set cloud provider preference.
+    pub fn with_cloud_provider(mut self, cloud_provider: impl Into<String>) -> Self {
+        let cloud_provider = cloud_provider.into();
+        self.cloud_provider = if cloud_provider.trim().is_empty() {
+            None
+        } else {
+            Some(cloud_provider)
+        };
+        self
+    }
+
+    /// Replace scheduler region preferences.
+    pub fn with_regions(mut self, regions: Vec<String>) -> Self {
+        self.regions = normalize_regions(regions);
+        self
+    }
+
+    /// Add one scheduler region preference.
+    pub fn with_region(mut self, region: impl Into<String>) -> Self {
+        let region = region.into();
+        if region.trim().is_empty() {
+            return self;
+        }
+        if !self
+            .regions
+            .iter()
+            .any(|existing| existing == region.trim())
+        {
+            self.regions.push(region.trim().to_string());
+        }
+        self
+    }
+}
+
+/// Resource requests for sandbox creation.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SandboxResources {
+    /// Requested memory in MiB.
+    pub memory_mb: Option<u32>,
+    /// Requested milli CPU cores.
+    pub milli_cpu: Option<u32>,
+    /// Requested GPU type (for example `A100`).
+    pub gpu_type: Option<String>,
+}
+
+impl SandboxResources {
+    /// Request memory in MiB.
+    pub fn with_memory_mb(mut self, memory_mb: u32) -> Self {
+        self.memory_mb = Some(memory_mb);
+        self
+    }
+
+    /// Request milli CPU cores.
+    pub fn with_milli_cpu(mut self, milli_cpu: u32) -> Self {
+        self.milli_cpu = Some(milli_cpu);
+        self
+    }
+
+    /// Request a GPU type.
+    pub fn with_gpu_type(mut self, gpu_type: impl Into<String>) -> Self {
+        self.gpu_type = Some(gpu_type.into());
         self
     }
 }
@@ -1786,8 +1890,25 @@ fn sandbox_definition(
     secret_ids: Vec<String>,
     options: SandboxOptions,
 ) -> SandboxProto {
-    let volume_mounts = options
-        .volume_mounts
+    let SandboxOptions {
+        timeout_secs,
+        name,
+        entrypoint_args,
+        encrypted_ports,
+        unencrypted_ports,
+        h2_ports,
+        env: _,
+        secrets: _,
+        workdir,
+        idle_timeout_secs,
+        enable_snapshot,
+        volume_mounts,
+        resources,
+        cloud_provider,
+        regions,
+    } = options;
+
+    let volume_mounts = volume_mounts
         .into_iter()
         .map(|mount| crate::api::VolumeMount {
             volume_id: mount.volume_id,
@@ -1798,7 +1919,7 @@ fn sandbox_definition(
         .collect();
 
     let mut open_ports = Vec::new();
-    if let Some(encrypted_ports) = options.encrypted_ports {
+    if let Some(encrypted_ports) = encrypted_ports {
         open_ports.extend(encrypted_ports.iter().map(|port| PortSpec {
             port: *port,
             unencrypted: false,
@@ -1806,7 +1927,7 @@ fn sandbox_definition(
         }));
     }
 
-    if let Some(unencrypted_ports) = options.unencrypted_ports {
+    if let Some(unencrypted_ports) = unencrypted_ports {
         open_ports.extend(unencrypted_ports.iter().map(|port| PortSpec {
             port: *port,
             unencrypted: true,
@@ -1814,7 +1935,7 @@ fn sandbox_definition(
         }));
     }
 
-    if let Some(h2_ports) = options.h2_ports {
+    if let Some(h2_ports) = h2_ports {
         open_ports.extend(h2_ports.iter().map(|port| PortSpec {
             port: *port,
             unencrypted: false,
@@ -1824,14 +1945,24 @@ fn sandbox_definition(
 
     SandboxProto {
         image_id: image_id.to_string(),
-        entrypoint_args: options.entrypoint_args,
-        timeout_secs: options.timeout_secs,
-        name: options.name,
+        entrypoint_args,
+        timeout_secs,
+        name,
         secret_ids,
-        workdir: options.workdir,
-        idle_timeout_secs: options.idle_timeout_secs,
-        enable_snapshot: options.enable_snapshot,
+        workdir,
+        idle_timeout_secs,
+        enable_snapshot,
         volume_mounts,
+        resources: resources.and_then(|value| sandbox_resources_to_proto(&value)),
+        scheduler_placement: if regions.is_empty() {
+            None
+        } else {
+            Some(SchedulerPlacementProto {
+                regions,
+                ..Default::default()
+            })
+        },
+        cloud_provider_str: cloud_provider.unwrap_or_default(),
         open_ports_oneof: if open_ports.is_empty() {
             None
         } else {
@@ -1839,6 +1970,54 @@ fn sandbox_definition(
         },
         ..Default::default()
     }
+}
+
+fn sandbox_resources_to_proto(resources: &SandboxResources) -> Option<Resources> {
+    let memory_mb = resources
+        .memory_mb
+        .filter(|value| *value > 0)
+        .unwrap_or_default();
+    let milli_cpu = resources
+        .milli_cpu
+        .filter(|value| *value > 0)
+        .unwrap_or_default();
+    let gpu_type = resources
+        .gpu_type
+        .as_ref()
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .map(ToOwned::to_owned);
+    if memory_mb == 0 && milli_cpu == 0 && gpu_type.is_none() {
+        return None;
+    }
+
+    Some(Resources {
+        memory_mb,
+        milli_cpu,
+        gpu_config: gpu_type.map(|gpu_type| GpuConfig {
+            gpu_type,
+            count: 1,
+            ..Default::default()
+        }),
+        ..Default::default()
+    })
+}
+
+fn normalize_regions(regions: Vec<String>) -> Vec<String> {
+    let mut normalized = Vec::new();
+    for region in regions {
+        let trimmed = region.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !normalized
+            .iter()
+            .any(|existing: &String| existing == trimmed)
+        {
+            normalized.push(trimmed.to_string());
+        }
+    }
+    normalized
 }
 
 async fn terminate_sandbox_inner(client: &mut ModalClient, sandbox: &Sandbox) -> Result<()> {
@@ -3213,12 +3392,12 @@ fn validated_task_directory_path(path: &str) -> Result<&str> {
 mod tests {
     use super::{
         Sandbox, SandboxLogFileDescriptor, SandboxOptions, SandboxPtyInfo, SandboxPtyType,
-        SandboxRestoreNameOverride, SandboxRestoreOptions, SandboxSnapshot, SandboxSnapshotStatus,
-        SandboxSshOptions, SandboxTag, SandboxVolumeMount, build_sshd_start_script,
-        is_retryable_exec_wait_transport_error, map_poll_response, map_sandbox_poll_result,
-        map_snapshot_wait_result, map_wait_result, normalize_command_router_url,
-        sandbox_resource_info_from_proto, sandbox_restore_request, sandbox_tags_set_request,
-        validated_task_directory_path,
+        SandboxResources, SandboxRestoreNameOverride, SandboxRestoreOptions, SandboxSnapshot,
+        SandboxSnapshotStatus, SandboxSshOptions, SandboxTag, SandboxVolumeMount,
+        build_sshd_start_script, is_retryable_exec_wait_transport_error, map_poll_response,
+        map_sandbox_poll_result, map_snapshot_wait_result, map_wait_result,
+        normalize_command_router_url, sandbox_definition, sandbox_resource_info_from_proto,
+        sandbox_restore_request, sandbox_tags_set_request, validated_task_directory_path,
     };
     use crate::api::VolumeFsVersion;
     use crate::api::pty_info::PtyType;
@@ -3419,6 +3598,45 @@ mod tests {
         assert_eq!(options.volume_mounts.len(), 1);
         assert!(options.volume_mounts[0].read_only);
         assert!(options.volume_mounts[0].allow_background_commits);
+    }
+
+    #[test]
+    fn sandbox_definition_maps_resources_cloud_and_regions() {
+        let options = SandboxOptions::default()
+            .with_resources(
+                SandboxResources::default()
+                    .with_memory_mb(2048)
+                    .with_milli_cpu(1500)
+                    .with_gpu_type("A100"),
+            )
+            .with_cloud_provider("aws")
+            .with_regions(vec!["us-east-1".to_string(), "eu-west-1".to_string()]);
+
+        let definition = sandbox_definition("im-123", vec!["st-1".to_string()], options);
+        let resources = definition.resources.expect("resources should be set");
+        assert_eq!(resources.memory_mb, 2048);
+        assert_eq!(resources.milli_cpu, 1500);
+        let gpu = resources.gpu_config.expect("gpu config should be set");
+        assert_eq!(gpu.gpu_type, "A100");
+        assert_eq!(gpu.count, 1);
+        assert_eq!(definition.cloud_provider_str, "aws");
+        let placement = definition
+            .scheduler_placement
+            .expect("scheduler placement should be set");
+        assert_eq!(placement.regions, vec!["us-east-1", "eu-west-1"]);
+    }
+
+    #[test]
+    fn with_region_trims_and_dedupes() {
+        let options = SandboxOptions::default()
+            .with_regions(vec![
+                "eu-west-1".to_string(),
+                " ".to_string(),
+                "eu-west-1".to_string(),
+            ])
+            .with_region(" us-east-1 ")
+            .with_region("us-east-1");
+        assert_eq!(options.regions, vec!["eu-west-1", "us-east-1"]);
     }
 
     #[test]

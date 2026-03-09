@@ -88,13 +88,14 @@ just integration <existing-app-name>
 
 Notes:
 
-- Today this suite contains the live SSH integration test in `crates/modalrs-cli/tests/sandbox_ssh_live.rs`.
+- Today this suite contains live SSH tests in `crates/modalrs-cli/tests/sandbox_ssh_live.rs` and live shell tests in `crates/modalrs-cli/tests/shell_live.rs`.
 - Future ignored integration tests for `modalrs-cli` should join this suite automatically through the `cargo test -p modalrs-cli --tests -- --ignored --nocapture` command.
 - When a new `modalrs-cli` feature adds a new way to integrate with Modal, add a corresponding ignored integration test in `crates/modalrs-cli/tests/` and make sure it passes through this suite command.
 - The SSH test shells out to the real `modalrs` binary.
 - It uses `agpy i id --codex` unless `MODALRS_CLI_SSH_TEST_IMAGE_ID` is set.
 - It uses `~/.ssh/id_ed25519.pub` or `~/.ssh/id_rsa.pub` unless `MODALRS_CLI_SSH_TEST_PUBKEY` is set.
 - It creates a sandbox, runs `modalrs sandbox ssh <sandbox-id>`, asserts that an SSH command is returned, and terminates the sandbox in cleanup.
+- The shell tests require `MODALRS_CLI_SSH_TEST_APP` and an image id (`MODALRS_CLI_SSH_TEST_IMAGE_ID` or `agpy i id --codex`), then validate both `modalrs shell <sb-id>` attach and `modalrs shell <im-id>` launch flows, including cleanup.
 
 ## Cleanup Requirements
 
