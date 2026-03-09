@@ -15,12 +15,12 @@ Users should be able to list active containers, execute commands in a target tas
 - [x] (2026-03-09 13:05Z) Verified protobuf RPC support for `TaskList`, `ContainerExec`, `ContainerExecGetOutput`, `ContainerExecWait`, `ContainerStop`, `ClusterList`, and `ClusterGet`.
 - [x] (2026-03-09 13:05Z) Verified current `modal-rs` public surface has no container/cluster module exports.
 - [x] (2026-03-09 13:05Z) Verified Python CLI behavior and UX reference in `py/modal/cli/container.py` and `py/modal/cli/cluster.py`.
-- [ ] Add typed SDK module(s) for container/task lifecycle wrappers.
-- [ ] Add typed SDK module for cluster list/get wrappers.
-- [ ] Export the new service namespaces from `ModalClient` and `lib.rs`.
-- [ ] Add unit tests for request/response mapping and ID validation.
+- [x] (2026-03-09 14:14Z) Added typed SDK module for container/task lifecycle wrappers in `crates/modal-rs/src/container.rs`.
+- [x] (2026-03-09 14:14Z) Added typed SDK module for cluster list/get wrappers in `crates/modal-rs/src/cluster.rs`.
+- [x] (2026-03-09 14:14Z) Exported `containers()`/`clusters()` service namespaces from `ModalClient` and re-exported related types from `lib.rs`.
+- [x] (2026-03-09 14:14Z) Added unit tests for request/response mapping and ID validation in new container/cluster modules.
 - [ ] Add ignored live integration tests for container list/exec/stop and cluster list/get (read-only when no cluster fixtures are available).
-- [ ] Update docs and AGENTS durable notes.
+- [x] (2026-03-09 14:14Z) Updated architecture/surface docs and AGENTS durable notes for new container/cluster APIs.
 
 ## Surprises & Discoveries
 
@@ -182,3 +182,4 @@ Explicit scope boundary:
 - No cluster lifecycle creation/termination APIs in this pass due protocol limits.
 
 Change note (2026-03-09 / Codex): Created this ExecPlan to add typed SDK coverage for already-available container/task and cluster RPC surfaces, with explicit read-only cluster scope due protocol constraints.
+Change note (2026-03-09 / Codex): Updated after implementation of `container.rs`/`cluster.rs` wrappers, client/lib exports, and unit coverage; live ignored SDK integration tests remain pending.

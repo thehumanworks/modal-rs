@@ -13,7 +13,9 @@ coverage matters, `crates/modal-rs/src/lib.rs` is authoritative.
 - Auth: `AuthService`, token-flow helpers (`TokenFlow`, `TokenFlowCreateOptions`, `TokenInfo`, `ModalCredentials`)
 - Apps: `App`, `AppService`, create/deploy/publish helpers (`AppCreate*`, `AppDeploy*`, `AppPublish*`), history/layout/object/tag helpers (`AppCommitInfo`, `AppGetObjectsOptions`, `AppSetObjectsOptions`, `AppObject*`), log streaming (`AppLogs*` types)
 - Classes: `Cls`, `ClsService`, instance binding (`ClsInstance`, `ClsFromNameOptions`, `ClsParameterValue`)
+- Clusters: `ClusterService`, `ClusterInfo`
 - Config: low-level profile/config helpers in the public `config` module (`ModalConfig`, `ModalProfile`, `read_modal_config`, profile activation and selection helpers)
+- Containers/tasks: `ContainerService`, `ContainerInfo`, exec/session helpers (`ContainerExecOptions`, `ContainerExecSession`, `ContainerExecOutputStream`)
 - Domains: `DomainService`, `DomainInfo`, `DomainCreateResult`, DNS/certificate status helpers
 - Functions: `Function`, `FunctionService`, invocation (`FunctionCall`), control-plane helpers (`FunctionCurrentStats`, `FunctionSchedulingParams`, `FunctionCallGraph*`)
 - Images: `Image`, `ImageService`, `ImageDockerfileCommandsOptions`, authenticated registry constructors
@@ -76,6 +78,9 @@ coverage matters, `crates/modal-rs/src/lib.rs` is authoritative.
 - `SandboxInfo` now preserves control-plane tags, regions, and requested resource metadata instead of dropping them during list mapping.
 - Explicit `TunnelStart`/`TunnelStop` live under a dedicated `TunnelService` because the proto RPCs are global and do not accept a sandbox ID; sandbox-scoped tunnel listing and SSH helpers remain in `SandboxService`.
 - Workspace utilities now include workspace name lookup plus collected billing-report streaming.
+- Container/task utilities now include typed `TaskList` wrappers plus `ContainerExec` session helpers (`wait`, output streaming, stdin write) and typed `ContainerStop`.
+- `ContainerService::resolve_task_id` accepts either `ta-...` task IDs or `sb-...` sandbox IDs and resolves sandbox targets through `SandboxGetTaskId`.
+- Cluster utilities now include typed `ClusterList` and `ClusterGet` wrappers with read-only `ClusterInfo` mapping.
 
 ## Out of scope
 

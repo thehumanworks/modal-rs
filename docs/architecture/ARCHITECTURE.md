@@ -19,8 +19,10 @@ modal-rs/
 │   │   ├── auth.rs                # auth token + token-flow helpers
 │   │   ├── app.rs                 # app lifecycle + logs
 │   │   ├── authoring.rs           # typed proto-backed authoring metadata
+│   │   ├── cluster.rs             # cluster list/get inspection APIs
 │   │   ├── cls.rs                 # deployed class lookup + binding
 │   │   ├── cloud_bucket_mount.rs  # typed external bucket mount config
+│   │   ├── container.rs           # container/task list/exec/stop APIs
 │   │   ├── domain.rs              # custom-domain management
 │   │   ├── function.rs            # function lookup/invoke/spawn
 │   │   ├── image.rs               # image builder abstractions
@@ -29,7 +31,6 @@ modal-rs/
 │   │   ├── sandbox.rs             # sandbox lifecycle + exec + tunnels + snapshots/connectivity
 │   │   ├── proxy.rs               # proxy lookup/list APIs
 │   │   ├── queue.rs               # queue lifecycle + data operations
-│   │   ├── sandbox.rs             # sandbox lifecycle + exec + tunnels + snapshots/connectivity
 │   │   ├── tunnel.rs              # explicit tunnel start/stop APIs
 │   │   ├── volume.rs              # volume lifecycle, upload/download, and listing helpers
 │   │   ├── dict.rs                # dict APIs + serialization interop

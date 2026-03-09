@@ -5,20 +5,22 @@ mod ssh_config;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow};
 use futures_util::StreamExt;
 use modal_rs::app::AppListOptions;
 use modal_rs::{
-    App, AppLogsOptions, AppOptions, AppStopSource, Image, ModalClient, QueueClearOptions,
-    QueueCreateOptions, QueueDeleteOptions, QueueGetOptions, QueueIterateOptions, QueueLenOptions,
-    QueueListOptions, QueuePutOptions, SandboxInfo, SandboxListOptions, SandboxLogsOptions,
-    SandboxOptions, SandboxSshInfo, SandboxSshOptions, SecretDeleteOptions, SecretFromNameOptions,
-    SecretInfo, SecretListOptions, VolumeCopyOptions, VolumeDownloadOptions, VolumeFileEntry,
-    VolumeListFilesOptions, VolumeListOptions, VolumeRemoveOptions, VolumeUploadFile,
-    VolumeUploadOptions,
+    App, AppLogsOptions, AppOptions, AppStopSource, ContainerExecOptions, ContainerExecOutput,
+    ContainerExecOutputOptions, DictCreateOptions, DictDeleteOptions, DictListOptions, Image,
+    ModalClient, QueueClearOptions, QueueCreateOptions, QueueDeleteOptions, QueueGetOptions,
+    QueueIterateOptions, QueueLenOptions, QueueListOptions, QueuePutOptions, SandboxInfo,
+    SandboxListOptions, SandboxLogsOptions, SandboxOptions, SandboxSshInfo, SandboxSshOptions,
+    SecretDeleteOptions, SecretFromNameOptions, SecretInfo, SecretListOptions, VolumeCopyOptions,
+    VolumeDownloadOptions, VolumeFileEntry, VolumeListFilesOptions, VolumeListOptions,
+    VolumeRemoveOptions, VolumeUploadFile, VolumeUploadOptions, WorkspaceBillingReportOptions,
 };
+use prost_types::Timestamp;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -48,6 +50,20 @@ pub struct AppHistoryEntry {
     pub rollback_version: Option<u32>,
     pub rollback_allowed: bool,
     pub client_version: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DictSummary {
+    pub id: String,
+    pub name: Option<String>,
+    pub created_at: Option<f64>,
+    pub created_by: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DictItem {
+    pub key: Value,
+    pub value: Value,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -96,6 +112,44 @@ pub struct QueueSummary {
     pub created_by: Option<String>,
     pub num_partitions: i32,
     pub total_size: i32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ContainerSummary {
+    pub task_id: String,
+    pub app_id: String,
+    pub app_description: Option<String>,
+    pub started_at: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ContainerExecLine {
+    pub file_descriptor: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ContainerExecResult {
+    pub lines: Vec<ContainerExecLine>,
+    pub exit_code: i32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ClusterSummary {
+    pub cluster_id: String,
+    pub app_id: String,
+    pub task_ids: Vec<String>,
+    pub started_at: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkspaceBillingSummary {
+    pub object_id: String,
+    pub description: String,
+    pub environment_name: String,
+    pub interval_unix_secs: Option<i64>,
+    pub cost: String,
+    pub tags: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -200,6 +254,27 @@ pub async fn app_stop(
     let app = resolve_app(client, environment, app_identifier).await?;
     client.apps().stop(&app, AppStopSource::Cli).await?;
     Ok(())
+}
+
+pub async fn app_rollback(
+    client: &mut ModalClient,
+    environment: &str,
+    app_identifier: &str,
+    version: Option<&str>,
+) -> Result<i32> {
+    let app = resolve_app(client, environment, app_identifier).await?;
+    let version_number = parse_app_rollback_version(version)?;
+    client.apps().rollback(&app, version_number).await?;
+    Ok(version_number)
+}
+
+pub async fn app_dashboard_url(
+    client: &mut ModalClient,
+    environment: &str,
+    app_identifier: &str,
+) -> Result<String> {
+    let app_id = app_id_for_dashboard(client, environment, app_identifier).await?;
+    Ok(format!("https://modal.com/id/{app_id}"))
 }
 
 pub async fn app_logs_batch(
@@ -430,6 +505,284 @@ pub async fn sandbox_logs_batch(
         next_cursor: batch.entry_id,
         eof: batch.eof,
     })
+}
+
+pub async fn list_dicts(client: &mut ModalClient, environment: &str) -> Result<Vec<DictSummary>> {
+    let dicts = client
+        .dict()
+        .list(environment, DictListOptions::default())
+        .await?;
+    Ok(dicts
+        .into_iter()
+        .map(|dict| DictSummary {
+            id: dict.id,
+            name: dict.name,
+            created_at: dict.created_at,
+            created_by: dict.created_by,
+        })
+        .collect())
+}
+
+pub async fn create_dict(
+    client: &mut ModalClient,
+    environment: &str,
+    name: &str,
+) -> Result<String> {
+    let dict = client
+        .dict()
+        .create(name, environment, DictCreateOptions::create_if_missing())
+        .await?;
+    Ok(dict.id().to_string())
+}
+
+pub async fn clear_dict(client: &mut ModalClient, environment: &str, name: &str) -> Result<()> {
+    let mut dict = client
+        .dict()
+        .from_name(name, environment, Default::default())
+        .await?;
+    dict.clear().await?;
+    Ok(())
+}
+
+pub async fn delete_dict(
+    client: &mut ModalClient,
+    environment: &str,
+    name: &str,
+    allow_missing: bool,
+) -> Result<()> {
+    let options = if allow_missing {
+        DictDeleteOptions::allow_missing()
+    } else {
+        DictDeleteOptions::default()
+    };
+    client.dict().delete(name, environment, options).await?;
+    Ok(())
+}
+
+pub async fn dict_get(
+    client: &mut ModalClient,
+    environment: &str,
+    name: &str,
+    key: &str,
+) -> Result<Option<Value>> {
+    let mut dict = client
+        .dict()
+        .from_name(name, environment, Default::default())
+        .await?;
+    let key_bytes = modal_rs::pickle::encode_string_proto4(key)?;
+    let value = dict.get_raw(&key_bytes).await?;
+    Ok(value.map(|bytes| decode_pickle_to_json_value(&bytes)))
+}
+
+pub async fn dict_items(
+    client: &mut ModalClient,
+    environment: &str,
+    name: &str,
+) -> Result<Vec<DictItem>> {
+    let mut dict = client
+        .dict()
+        .from_name(name, environment, Default::default())
+        .await?;
+    let mut stream = dict.contents().await?;
+    let mut items = Vec::new();
+    while let Some(item) = stream.next().await {
+        let (key, value) = item?;
+        items.push(DictItem {
+            key: decode_pickle_to_json_value(&key),
+            value: decode_pickle_to_json_value(&value),
+        });
+    }
+    Ok(items)
+}
+
+pub async fn list_containers(
+    client: &mut ModalClient,
+    environment: &str,
+) -> Result<Vec<ContainerSummary>> {
+    let containers = client.containers().list(environment).await?;
+    Ok(containers
+        .into_iter()
+        .map(|container| ContainerSummary {
+            task_id: container.task_id,
+            app_id: container.app_id,
+            app_description: container.app_description,
+            started_at: container.started_at,
+        })
+        .collect())
+}
+
+pub async fn container_logs_batch(
+    client: &mut ModalClient,
+    environment: &str,
+    container_id: &str,
+    cursor: Option<String>,
+) -> Result<LogBatch> {
+    let target = resolve_container_log_target(client, environment, container_id).await?;
+    let options = AppLogsOptions {
+        last_entry_id: cursor,
+        task_id: target.task_id,
+        sandbox_id: target.sandbox_id,
+        ..Default::default()
+    };
+    let mut stream = client.apps().logs(&target.app, options).await?;
+    let Some(batch) = stream.next_batch().await? else {
+        return Ok(LogBatch {
+            entries: Vec::new(),
+            next_cursor: None,
+            eof: true,
+        });
+    };
+    Ok(LogBatch {
+        entries: batch
+            .entries
+            .into_iter()
+            .map(|entry| LogEntry {
+                message: entry.message,
+                timestamp: entry.timestamp,
+                file_descriptor: format!("{:?}", entry.file_descriptor),
+            })
+            .collect(),
+        next_cursor: batch.entry_id,
+        eof: batch.eof,
+    })
+}
+
+pub async fn container_exec(
+    client: &mut ModalClient,
+    container_id: &str,
+    command: Vec<String>,
+    pty: bool,
+) -> Result<ContainerExecResult> {
+    let mut session = client
+        .containers()
+        .exec(
+            container_id,
+            command,
+            ContainerExecOptions::default()
+                .with_pty(pty)
+                .with_stdout_output(ContainerExecOutput::Pipe)
+                .with_stderr_output(ContainerExecOutput::Pipe),
+        )
+        .await?;
+    let mut output = session
+        .output_stream(ContainerExecOutputOptions::default().with_raw_bytes(true))
+        .await?;
+    let mut lines = Vec::new();
+    let mut exit_code = None;
+    while let Some(batch) = output.next_batch().await? {
+        if batch.exit_code.is_some() {
+            exit_code = batch.exit_code;
+        }
+        for item in batch.items {
+            lines.push(ContainerExecLine {
+                file_descriptor: format!("{:?}", item.file_descriptor),
+                message: output_message_text(item.message, item.message_bytes),
+            });
+        }
+    }
+    let exit_code = if let Some(code) = exit_code {
+        code
+    } else {
+        session.wait_until_complete().await?
+    };
+    Ok(ContainerExecResult { lines, exit_code })
+}
+
+pub async fn stop_container(client: &mut ModalClient, container_id: &str) -> Result<()> {
+    client.containers().stop(container_id).await?;
+    Ok(())
+}
+
+pub async fn list_clusters(
+    client: &mut ModalClient,
+    environment: &str,
+) -> Result<Vec<ClusterSummary>> {
+    let clusters = client.clusters().list(environment).await?;
+    Ok(clusters
+        .into_iter()
+        .map(|cluster| ClusterSummary {
+            cluster_id: cluster.cluster_id,
+            app_id: cluster.app_id,
+            task_ids: cluster.task_ids,
+            started_at: cluster.started_at,
+        })
+        .collect())
+}
+
+pub async fn cluster_exec(
+    client: &mut ModalClient,
+    cluster_id: &str,
+    rank: usize,
+    command: Vec<String>,
+    pty: bool,
+) -> Result<ContainerExecResult> {
+    let cluster = client.clusters().get(cluster_id).await?;
+    if rank >= cluster.task_ids.len() {
+        return Err(anyhow!(
+            "cluster '{}' has {} node(s); rank {} is out of bounds",
+            cluster_id,
+            cluster.task_ids.len(),
+            rank
+        ));
+    }
+    let task_id = cluster.task_ids[rank].clone();
+    container_exec(client, &task_id, command, pty).await
+}
+
+pub async fn workspace_billing_report(
+    client: &mut ModalClient,
+    resolution: Option<&str>,
+    tags: &[String],
+) -> Result<Vec<WorkspaceBillingSummary>> {
+    let mut options = WorkspaceBillingReportOptions::default();
+    options = options.with_resolution(normalize_billing_resolution(resolution));
+    let end_timestamp = current_timestamp();
+    let start_timestamp = Timestamp {
+        seconds: end_timestamp.seconds.saturating_sub(30 * 24 * 60 * 60),
+        nanos: end_timestamp.nanos,
+    };
+    options = options
+        .with_start_timestamp(start_timestamp)
+        .with_end_timestamp(end_timestamp);
+    let normalized_tags = tags
+        .iter()
+        .map(|tag| tag.trim())
+        .filter(|tag| !tag.is_empty())
+        .map(ToOwned::to_owned)
+        .collect::<Vec<_>>();
+    if !normalized_tags.is_empty() {
+        options = options.with_tag_names(normalized_tags);
+    }
+
+    let report = client.workspace().billing_report(options).await?;
+    Ok(report
+        .into_iter()
+        .map(|entry| WorkspaceBillingSummary {
+            object_id: entry.object_id,
+            description: entry.description,
+            environment_name: entry.environment_name,
+            interval_unix_secs: entry.interval.map(|timestamp| timestamp.seconds),
+            cost: entry.cost,
+            tags: entry.tags,
+        })
+        .collect())
+}
+
+fn normalize_billing_resolution(resolution: Option<&str>) -> String {
+    resolution
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "d".to_string())
+}
+
+fn current_timestamp() -> Timestamp {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_else(|_| Duration::from_secs(0));
+    Timestamp {
+        seconds: now.as_secs() as i64,
+        nanos: now.subsec_nanos() as i32,
+    }
 }
 
 pub async fn list_queues(client: &mut ModalClient, environment: &str) -> Result<Vec<QueueSummary>> {
@@ -860,6 +1213,125 @@ fn map_sandbox_info(info: SandboxInfo) -> SandboxSummary {
     }
 }
 
+#[derive(Debug, Clone)]
+struct ContainerLogTarget {
+    app: App,
+    task_id: Option<String>,
+    sandbox_id: Option<String>,
+}
+
+fn parse_app_rollback_version(version: Option<&str>) -> Result<i32> {
+    let Some(version) = version else {
+        return Ok(-1);
+    };
+    let trimmed = version.trim();
+    if trimmed.is_empty() {
+        return Ok(-1);
+    }
+    if let Some(value) = trimmed.strip_prefix('v') {
+        return value
+            .parse::<i32>()
+            .map_err(|_| anyhow!("invalid version specifier '{}'", version));
+    }
+    trimmed
+        .parse::<i32>()
+        .map_err(|_| anyhow!("invalid version specifier '{}'", version))
+}
+
+async fn app_id_for_dashboard(
+    client: &mut ModalClient,
+    environment: &str,
+    app_identifier: &str,
+) -> Result<String> {
+    let trimmed = app_identifier.trim();
+    if trimmed.is_empty() {
+        return Err(anyhow!("app identifier cannot be empty"));
+    }
+    if trimmed.starts_with("ap-") {
+        return Ok(trimmed.to_string());
+    }
+    let app = resolve_app(client, environment, trimmed).await?;
+    Ok(app.id)
+}
+
+async fn resolve_container_log_target(
+    client: &mut ModalClient,
+    environment: &str,
+    container_id: &str,
+) -> Result<ContainerLogTarget> {
+    let container_id = container_id.trim();
+    if container_id.starts_with("ta-") {
+        let containers = list_containers(client, environment).await?;
+        let container = containers
+            .into_iter()
+            .find(|container| container.task_id == container_id)
+            .ok_or_else(|| anyhow!("container '{}' was not found", container_id))?;
+        let app = resolve_app(client, environment, &container.app_id).await?;
+        return Ok(ContainerLogTarget {
+            app,
+            task_id: Some(container_id.to_string()),
+            sandbox_id: None,
+        });
+    }
+    if container_id.starts_with("sb-") {
+        let sandboxes = list_sandboxes(client, environment, true).await?;
+        let sandbox = sandboxes
+            .into_iter()
+            .find(|sandbox| sandbox.id == container_id)
+            .ok_or_else(|| anyhow!("sandbox '{}' was not found", container_id))?;
+        let app_id = sandbox
+            .app_id
+            .ok_or_else(|| anyhow!("sandbox '{}' has no app id", container_id))?;
+        let app = resolve_app(client, environment, &app_id).await?;
+        return Ok(ContainerLogTarget {
+            app,
+            task_id: None,
+            sandbox_id: Some(container_id.to_string()),
+        });
+    }
+
+    Err(anyhow!(
+        "invalid container id '{}': expected prefix 'ta-' or 'sb-'",
+        container_id
+    ))
+}
+
+fn decode_pickle_to_json_value(bytes: &[u8]) -> Value {
+    if let Ok(value) = modal_rs::pickle::decode::<Value>(bytes) {
+        return value;
+    }
+    if let Ok(value) = modal_rs::pickle::decode::<String>(bytes) {
+        return Value::String(value);
+    }
+    if let Ok(value) = modal_rs::pickle::decode::<bool>(bytes) {
+        return Value::Bool(value);
+    }
+    if let Ok(value) = modal_rs::pickle::decode::<i64>(bytes) {
+        return Value::Number(value.into());
+    }
+    if let Ok(value) = modal_rs::pickle::decode::<f64>(bytes)
+        && let Some(number) = serde_json::Number::from_f64(value)
+    {
+        return Value::Number(number);
+    }
+
+    Value::String(format!(
+        "<unprintable pickle payload ({} bytes)>",
+        bytes.len()
+    ))
+}
+
+fn output_message_text(message: String, message_bytes: Vec<u8>) -> String {
+    if !message.is_empty() {
+        return message;
+    }
+    if message_bytes.is_empty() {
+        return String::new();
+    }
+    String::from_utf8(message_bytes)
+        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).to_string())
+}
+
 async fn resolve_app(
     client: &mut ModalClient,
     environment: &str,
@@ -1101,8 +1573,10 @@ mod tests {
     use super::{
         SandboxSshInfo, default_ssh_public_key_sources_from_home, format_ssh_connection_command,
         format_ssh_connection_command_with_options, is_valid_env_key, join_remote,
-        normalize_send_env_keys, remote_target_for_file,
+        normalize_billing_resolution, normalize_send_env_keys, output_message_text,
+        parse_app_rollback_version, remote_target_for_file,
     };
+    use serde_json::Value;
     use std::fs;
     use std::path::Path;
 
@@ -1193,5 +1667,45 @@ mod tests {
         assert!(is_valid_env_key("A_1"));
         assert!(!is_valid_env_key("1A"));
         assert!(!is_valid_env_key("A-B"));
+    }
+
+    #[test]
+    fn parse_app_rollback_version_accepts_default_and_v_prefix() {
+        assert_eq!(parse_app_rollback_version(None).unwrap(), -1);
+        assert_eq!(parse_app_rollback_version(Some("")).unwrap(), -1);
+        assert_eq!(parse_app_rollback_version(Some("v3")).unwrap(), 3);
+        assert_eq!(parse_app_rollback_version(Some("9")).unwrap(), 9);
+    }
+
+    #[test]
+    fn parse_app_rollback_version_rejects_invalid_specifier() {
+        let err = parse_app_rollback_version(Some("vx")).unwrap_err();
+        assert!(err.to_string().contains("invalid version specifier"));
+    }
+
+    #[test]
+    fn output_message_text_prefers_text_and_falls_back_to_bytes() {
+        assert_eq!(
+            output_message_text("hello".to_string(), b"world".to_vec()),
+            "hello"
+        );
+        assert_eq!(
+            output_message_text(String::new(), b"world".to_vec()),
+            "world"
+        );
+    }
+
+    #[test]
+    fn dict_pickle_roundtrip_decodes_into_json_value() {
+        let encoded = modal_rs::pickle::encode(&Value::String("value".to_string())).unwrap();
+        let decoded = super::decode_pickle_to_json_value(&encoded);
+        assert_eq!(decoded, Value::String("value".to_string()));
+    }
+
+    #[test]
+    fn normalize_billing_resolution_defaults_to_daily() {
+        assert_eq!(normalize_billing_resolution(None), "d");
+        assert_eq!(normalize_billing_resolution(Some("  ")), "d");
+        assert_eq!(normalize_billing_resolution(Some("h")), "h");
     }
 }

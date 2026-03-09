@@ -160,6 +160,7 @@ with explicit status markers.
   - `crates/modal-rs/src/auth.rs` wraps `AuthTokenGet`, `TokenFlowCreate`, `TokenFlowWait`, and `TokenInfoGet` with typed Rust structs (`TokenFlow`, `TokenInfo`, `ModalCredentials`) instead of exposing raw request/response protos.
   - `crates/modal-rs/src/domain.rs` wraps `DomainCreate`, `DomainList`, and `DomainCertificateVerify` with typed domain/DNS status structs.
   - `crates/modal-rs/src/workspace.rs` wraps `WorkspaceNameLookup` and collects the streamed `WorkspaceBillingReport` RPC into typed billing entries.
+  - Current control-plane validation for `WorkspaceBillingReport` rejects empty `resolution` and start dates older than the start of the previous month; `modalrs billing report` should send a concrete resolution (default `d`) and bounded recent window.
 - **Image and shared-storage surface**
   - `crates/modal-rs/src/image.rs` supports authenticated registry images through explicit constructors for static credentials, AWS ECR, and GCP Artifact Registry.
   - `crates/modal-rs/src/cloud_bucket_mount.rs` is a typed config wrapper over the protobuf `CloudBucketMount` message; keep validation local (`requester_pays` requires credentials, `key_prefix` must end in `/`).
@@ -193,14 +194,24 @@ with explicit status markers.
   - `crates/modal-rs/src/app.rs` now wraps control-plane app lifecycle RPCs with typed helpers for list, deploy, publish, deployment history, layout, object/tag reads and writes, stop, and rollback.
   - `AppService::get_objects` should default `only_class_function = true` to match newer Modal clients and avoid placeholder method functions in object listings.
   - `crates/modal-rs/src/environment.rs` now supports create, get-or-create, update, list, and delete; generated `EnvironmentUpdateRequest` string wrapper fields map to `Option<String>` in Rust, not `prost_types::StringValue`.
+- **Container and cluster service surface**
+  - `crates/modal-rs/src/container.rs` wraps `TaskList`, `ContainerExec`, `ContainerExecGetOutput`, `ContainerExecPutInput`, `ContainerExecWait`, and `ContainerStop` with typed `ContainerService` and `ContainerExecSession` APIs.
+  - `ContainerService::resolve_task_id` accepts both `ta-...` and `sb-...` identifiers; sandbox IDs resolve through `SandboxGetTaskId`.
+  - `crates/modal-rs/src/cluster.rs` exposes read-only `ClusterService::{list,get}` wrappers over `ClusterList` and `ClusterGet`.
 - **Official CLI parity gaps**
   - The official Python CLI's `deploy`, `serve`, `run`, and function-spec-based `shell` commands import local Python modules/apps and rely on Python-side app/function definition, local entrypoint discovery, and hot-reload/runtime helpers. `crates/modal-rs/src/app.rs` exposes deploy/publish RPCs, but the crate still does not have a Rust-native authoring/packaging layer for those workflows.
   - `modal-labs/modal-client` `py/modal/cli/run.py` dynamically synthesizes CLI options from Python function signatures and type hints via `import_refs.py`; treat this as a Python-runtime behavior, not a protobuf parity item.
   - The Python `modal dashboard` command can request a workspace dashboard URL via `WorkspaceDashboardUrlGet`, but `crates/modal-rs/src/api.proto` currently has no `WorkspaceDashboardUrl*` RPC/messages; Rust CLI parity should rely on object-ID URLs or other documented fallbacks unless the proto surface expands.
   - Queue RPCs are now wrapped in `crates/modal-rs/src/queue.rs`, but higher-level CLI flows such as `modal launch` and other queue-backed orchestration helpers still depend on Python-side authoring/runtime layers that the Rust SDK does not yet expose.
   - Container/task management used by the official `modal container` commands (`TaskList`, `ContainerExec`, `ContainerStop`) is still proto-only in `crates/modal-rs/src/api.proto`; the public Rust surface exposes sandbox/task-router exec helpers, not first-class container/task list/exec/stop APIs.
+  - `modal-labs/modal-client` still exposes hidden `cluster shell` interactive behavior; `modalrs` currently exposes hidden `cluster` with `list` and command-based `exec`, not an interactive shell attach path.
   - `crates/modal-rs/src/sandbox.rs` `SandboxOptions` now expose CPU/memory/GPU type plus cloud/region placement hints for shell/launch-style sandbox creation, but still do not cover the full Python `modal launch` resource matrix (for example cloud-specific presets and broader scheduler controls).
   - `crates/modal-rs/src/image.rs` supports registry images, `apt_install`, `run_commands`, `env`, `workdir`, and Docker exec-form entrypoints/commands, but it does not yet expose Python-style helpers such as `pip_install` or local-directory embedding that the official `modal launch` programs use.
+- **modalrs CLI command surface parity**
+  - `crates/modalrs-cli/src/cli.rs` now includes `app rollback`, `app dashboard`, `dict`, `container`, `billing report`, and hidden `cluster` command families.
+  - `app dashboard` opens object-ID URLs (`https://modal.com/id/<app-id>`), with `--no-open` for automation-friendly URL printing.
+  - `dict clear` / `dict delete` require explicit confirmation unless `--yes` is supplied.
+  - `container` accepts both `ta-...` and `sb-...` identifiers for exec/log/stop flows through `ContainerService` task resolution.
 - **modalrs CLI SSH helper**
   - `crates/modalrs-cli/src/cli.rs` `modalrs sandbox ssh <sandbox-id>` supports repeatable `--env-key`, optional `--identity-file`, and optional `--add-ssh-config`; it starts sandbox `sshd` through the SDK and prints an SSH command with `-o SendEnv=...` and `-i ...` when configured.
   - `crates/modalrs-cli/src/cli.rs` `modalrs sandbox tunnels <sandbox-id>` now bootstraps SSH first, prints the SSH command, then lists exposed tunnels; managed SSH config writing is enabled by default and can be disabled with `--no-add-ssh-config`.
