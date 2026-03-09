@@ -245,6 +245,13 @@ with explicit status markers.
 - **Python CLI shell and storage parity**
   - `modal-labs/modal-client` `py/modal/cli/shell.py` supports three shell ref modes: attach to running `sb-` / `ta-` targets, launch from an `im-` image ID, or launch from a Python function ref; attach mode rejects image and resource flags.
   - `modal-labs/modal-client` `py/modal/cli/volume.py` exposes `create`, `list`, `ls`, `get`, `put`, `rm`, `cp`, `delete`, `rename`, and `dashboard`; `py/modal/cli/network_file_system.py` mirrors the file-operation subset under `nfs`.
+- **modalrs CLI storage management parity**
+  - `crates/modalrs-cli/src/cli.rs` now exposes volume lifecycle (`create`, `rename`, `delete`) in addition to existing content commands, a first-class `nfs` command family (`create`, `list`, `ls`, `get`, `put`, `rm`, `delete`), and `sandbox fs` commands (`ls`, `get`, `put`, `rm`, `mkdir`).
+  - `modalrs volume create` should request `VolumeFsVersion::V2`; V1 volumes fail newer CLI content flows with errors like `volume operation requires VolumeFsVersion::V2`.
+  - Shared local transfer logic lives in `crates/modalrs-cli/src/ops/files.rs`; keep recursive local upload discovery, overwrite guards, atomic file writes, and optional zip packaging centralized there so volume/NFS/sandbox commands stay aligned.
+  - `modalrs ... get` supports `-` as a local destination for single-file stdout streaming; directory downloads require a local path and can be emitted either as a directory tree or zip archive via `--zip`.
+- **Sandbox filesystem transfer limitations**
+  - `crates/modal-rs/src/sandbox_filesystem.rs` now includes whole-file helpers (`read_file`, `write_file`, `copy_file_to_local`, `copy_local_file`), but `ls` still returns path strings only; recursive CLI downloads infer directories by probing `ls` and falling back to `read_file` for leaf files.
 
 ## Knowledge
 

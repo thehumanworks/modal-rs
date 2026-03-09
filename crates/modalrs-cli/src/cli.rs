@@ -48,6 +48,7 @@ enum Command {
     Shell(ShellArgs),
     Queue(QueueCommand),
     Volume(VolumeCommand),
+    Nfs(NfsCommand),
     Secret(SecretCommand),
     Environment(EnvironmentCommand),
     Profile(ProfileCommand),
@@ -236,6 +237,7 @@ enum SandboxSubcommand {
     Tunnels(SandboxTunnelsArgs),
     Shell(SandboxShellArgs),
     Ssh(SshArgs),
+    Fs(SandboxFsCommand),
 }
 
 #[derive(Debug, Args)]
@@ -377,6 +379,65 @@ struct SshArgs {
 }
 
 #[derive(Debug, Args)]
+struct SandboxFsCommand {
+    #[command(subcommand)]
+    command: SandboxFsSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum SandboxFsSubcommand {
+    Ls(SandboxFsLsArgs),
+    Get(SandboxFsGetArgs),
+    Put(SandboxFsPutArgs),
+    Rm(SandboxFsRmArgs),
+    Mkdir(SandboxFsMkdirArgs),
+}
+
+#[derive(Debug, Args)]
+struct SandboxFsLsArgs {
+    sandbox_id: String,
+    path: String,
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Debug, Args)]
+struct SandboxFsGetArgs {
+    sandbox_id: String,
+    remote_path: String,
+    local_destination: PathBuf,
+    #[arg(long)]
+    zip: bool,
+    #[arg(long)]
+    force: bool,
+}
+
+#[derive(Debug, Args)]
+struct SandboxFsPutArgs {
+    sandbox_id: String,
+    local_path: PathBuf,
+    remote_path: String,
+    #[arg(long)]
+    force: bool,
+}
+
+#[derive(Debug, Args)]
+struct SandboxFsRmArgs {
+    sandbox_id: String,
+    remote_path: String,
+    #[arg(long)]
+    recursive: bool,
+}
+
+#[derive(Debug, Args)]
+struct SandboxFsMkdirArgs {
+    sandbox_id: String,
+    remote_path: String,
+    #[arg(long)]
+    parents: bool,
+}
+
+#[derive(Debug, Args)]
 struct QueueCommand {
     #[command(subcommand)]
     command: QueueSubcommand,
@@ -456,12 +517,28 @@ struct VolumeCommand {
 
 #[derive(Debug, Subcommand)]
 enum VolumeSubcommand {
+    Create(VolumeCreateArgs),
+    Delete(NameArgs),
+    Rename(VolumeRenameArgs),
     List(JsonArgs),
     Ls(VolumeLsArgs),
     Get(VolumeGetArgs),
     Put(VolumePutArgs),
     Rm(VolumeRmArgs),
     Cp(VolumeCpArgs),
+}
+
+#[derive(Debug, Args)]
+struct VolumeCreateArgs {
+    name: String,
+    #[arg(long)]
+    allow_existing: bool,
+}
+
+#[derive(Debug, Args)]
+struct VolumeRenameArgs {
+    name: String,
+    new_name: String,
 }
 
 #[derive(Debug, Args)]
@@ -479,6 +556,8 @@ struct VolumeGetArgs {
     name: String,
     remote_path: String,
     local_destination: PathBuf,
+    #[arg(long)]
+    zip: bool,
     #[arg(long)]
     force: bool,
 }
@@ -505,6 +584,64 @@ struct VolumeCpArgs {
     name: String,
     #[arg(required = true, num_args = 2..)]
     paths: Vec<String>,
+    #[arg(long)]
+    recursive: bool,
+}
+
+#[derive(Debug, Args)]
+struct NfsCommand {
+    #[command(subcommand)]
+    command: NfsSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum NfsSubcommand {
+    Create(NfsCreateArgs),
+    Delete(NameArgs),
+    List(JsonArgs),
+    Ls(NfsLsArgs),
+    Get(NfsGetArgs),
+    Put(NfsPutArgs),
+    Rm(NfsRmArgs),
+}
+
+#[derive(Debug, Args)]
+struct NfsCreateArgs {
+    name: String,
+    #[arg(long)]
+    allow_existing: bool,
+}
+
+#[derive(Debug, Args)]
+struct NfsLsArgs {
+    name: String,
+    path: Option<String>,
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Debug, Args)]
+struct NfsGetArgs {
+    name: String,
+    remote_path: String,
+    local_destination: PathBuf,
+    #[arg(long)]
+    zip: bool,
+    #[arg(long)]
+    force: bool,
+}
+
+#[derive(Debug, Args)]
+struct NfsPutArgs {
+    name: String,
+    local_path: PathBuf,
+    remote_path: String,
+}
+
+#[derive(Debug, Args)]
+struct NfsRmArgs {
+    name: String,
+    remote_path: String,
     #[arg(long)]
     recursive: bool,
 }
@@ -664,6 +801,7 @@ pub async fn run() -> Result<()> {
         Command::Shell(args) => run_shell_command(&cli.global, args).await,
         Command::Queue(command) => run_queue_command(&cli.global, command).await,
         Command::Volume(command) => run_volume_command(&cli.global, command).await,
+        Command::Nfs(command) => run_nfs_command(&cli.global, command).await,
         Command::Secret(command) => run_secret_command(&cli.global, command).await,
         Command::Environment(command) => run_environment_command(&cli.global, command).await,
         Command::Profile(command) => run_profile_command(command).await,
@@ -1312,6 +1450,72 @@ async fn run_sandbox_command(global: &GlobalArgs, command: SandboxCommand) -> Re
             );
             println!("{command}");
         }
+        SandboxSubcommand::Fs(command) => match command.command {
+            SandboxFsSubcommand::Ls(args) => {
+                let entries = ops::sandbox_fs_ls(&mut client, &args.sandbox_id, &args.path).await?;
+                if args.json {
+                    print_json(&entries)?;
+                } else {
+                    print_rows(
+                        &["Path"],
+                        entries.into_iter().map(|path| vec![path]).collect(),
+                    );
+                }
+            }
+            SandboxFsSubcommand::Get(args) => {
+                ops::sandbox_fs_get(
+                    &mut client,
+                    &args.sandbox_id,
+                    &args.remote_path,
+                    &args.local_destination,
+                    args.zip,
+                    args.force,
+                )
+                .await?;
+                if args.local_destination.as_os_str() != "-" {
+                    println!(
+                        "{} {}",
+                        "downloaded".green().bold(),
+                        args.local_destination.display()
+                    );
+                }
+            }
+            SandboxFsSubcommand::Put(args) => {
+                ops::sandbox_fs_put(
+                    &mut client,
+                    &args.sandbox_id,
+                    &args.local_path,
+                    &args.remote_path,
+                    args.force,
+                )
+                .await?;
+                println!(
+                    "{} {}",
+                    "uploaded".green().bold(),
+                    args.local_path.display()
+                );
+            }
+            SandboxFsSubcommand::Rm(args) => {
+                ops::sandbox_fs_rm(
+                    &mut client,
+                    &args.sandbox_id,
+                    &args.remote_path,
+                    args.recursive,
+                )
+                .await?;
+                println!("{} {}", "removed".yellow().bold(), args.remote_path);
+            }
+            SandboxFsSubcommand::Mkdir(args) => {
+                ops::sandbox_fs_mkdir(
+                    &mut client,
+                    &args.sandbox_id,
+                    &args.remote_path,
+                    args.parents,
+                )
+                .await?;
+                println!("{} {}", "created".green().bold(), args.remote_path);
+            }
+        },
     }
     Ok(())
 }
@@ -1425,6 +1629,30 @@ async fn run_volume_command(global: &GlobalArgs, command: VolumeCommand) -> Resu
     let (mut client, runtime) =
         context::connect(global.profile.as_deref(), global.environment.as_deref()).await?;
     match command.command {
+        VolumeSubcommand::Create(args) => {
+            let volume_id = ops::create_volume(
+                &mut client,
+                &runtime.environment,
+                &args.name,
+                args.allow_existing,
+            )
+            .await?;
+            println!("{} {}", "created".green().bold(), volume_id);
+        }
+        VolumeSubcommand::Delete(args) => {
+            ops::delete_volume(&mut client, &runtime.environment, &args.name).await?;
+            println!("{} {}", "deleted".yellow().bold(), args.name);
+        }
+        VolumeSubcommand::Rename(args) => {
+            let renamed = ops::rename_volume(
+                &mut client,
+                &runtime.environment,
+                &args.name,
+                &args.new_name,
+            )
+            .await?;
+            println!("{} {}", "renamed".green().bold(), renamed);
+        }
         VolumeSubcommand::List(args) => {
             let volumes = ops::list_volumes(&mut client, &runtime.environment).await?;
             if args.json {
@@ -1491,14 +1719,17 @@ async fn run_volume_command(global: &GlobalArgs, command: VolumeCommand) -> Resu
                 &args.name,
                 &args.remote_path,
                 &args.local_destination,
+                args.zip,
                 args.force,
             )
             .await?;
-            println!(
-                "{} {}",
-                "downloaded".green().bold(),
-                args.local_destination.display()
-            );
+            if args.local_destination.as_os_str() != "-" {
+                println!(
+                    "{} {}",
+                    "downloaded".green().bold(),
+                    args.local_destination.display()
+                );
+            }
         }
         VolumeSubcommand::Put(args) => {
             ops::volume_put(
@@ -1541,6 +1772,132 @@ async fn run_volume_command(global: &GlobalArgs, command: VolumeCommand) -> Resu
             )
             .await?;
             println!("{} {}", "copied".green().bold(), args.name);
+        }
+    }
+    Ok(())
+}
+
+async fn run_nfs_command(global: &GlobalArgs, command: NfsCommand) -> Result<()> {
+    let (mut client, runtime) =
+        context::connect(global.profile.as_deref(), global.environment.as_deref()).await?;
+    match command.command {
+        NfsSubcommand::Create(args) => {
+            let nfs_id = ops::create_network_file_system(
+                &mut client,
+                &runtime.environment,
+                &args.name,
+                args.allow_existing,
+            )
+            .await?;
+            println!("{} {}", "created".green().bold(), nfs_id);
+        }
+        NfsSubcommand::Delete(args) => {
+            ops::delete_network_file_system(&mut client, &runtime.environment, &args.name).await?;
+            println!("{} {}", "deleted".yellow().bold(), args.name);
+        }
+        NfsSubcommand::List(args) => {
+            let file_systems =
+                ops::list_network_file_systems(&mut client, &runtime.environment).await?;
+            if args.json {
+                print_json(&file_systems)?;
+            } else {
+                print_rows(
+                    &["Name", "ID", "Provider"],
+                    file_systems
+                        .iter()
+                        .map(|item| {
+                            vec![
+                                item.name.clone().unwrap_or_default(),
+                                item.id.clone(),
+                                item.cloud_provider.clone(),
+                            ]
+                        })
+                        .collect(),
+                );
+            }
+        }
+        NfsSubcommand::Ls(args) => {
+            let entries = ops::nfs_ls(
+                &mut client,
+                &runtime.environment,
+                &args.name,
+                args.path.as_deref().unwrap_or("/"),
+            )
+            .await?;
+            if args.json {
+                print_json(
+                    &entries
+                        .iter()
+                        .map(|entry| {
+                            serde_json::json!({
+                                "path": entry.path,
+                                "file_type": format!("{:?}", entry.file_type),
+                                "mtime": entry.mtime,
+                                "size": entry.size,
+                            })
+                        })
+                        .collect::<Vec<_>>(),
+                )?;
+            } else {
+                print_rows(
+                    &["Path", "Type", "Size"],
+                    entries
+                        .iter()
+                        .map(|entry| {
+                            vec![
+                                entry.path.clone(),
+                                format!("{:?}", entry.file_type),
+                                entry.size.to_string(),
+                            ]
+                        })
+                        .collect(),
+                );
+            }
+        }
+        NfsSubcommand::Get(args) => {
+            ops::nfs_get(
+                &mut client,
+                &runtime.environment,
+                &args.name,
+                &args.remote_path,
+                &args.local_destination,
+                args.zip,
+                args.force,
+            )
+            .await?;
+            if args.local_destination.as_os_str() != "-" {
+                println!(
+                    "{} {}",
+                    "downloaded".green().bold(),
+                    args.local_destination.display()
+                );
+            }
+        }
+        NfsSubcommand::Put(args) => {
+            ops::nfs_put(
+                &mut client,
+                &runtime.environment,
+                &args.name,
+                &args.local_path,
+                &args.remote_path,
+            )
+            .await?;
+            println!(
+                "{} {}",
+                "uploaded".green().bold(),
+                args.local_path.display()
+            );
+        }
+        NfsSubcommand::Rm(args) => {
+            ops::nfs_rm(
+                &mut client,
+                &runtime.environment,
+                &args.name,
+                &args.remote_path,
+                args.recursive,
+            )
+            .await?;
+            println!("{} {}", "removed".yellow().bold(), args.remote_path);
         }
     }
     Ok(())
@@ -1847,7 +2204,8 @@ fn parse_key_values(items: &[String]) -> Result<HashMap<String, String>> {
 mod tests {
     use super::{
         AppSubcommand, BillingSubcommand, Cli, ClusterSubcommand, Command, ContainerSubcommand,
-        DictSubcommand, QueueSubcommand, SandboxSubcommand, SandboxTerminateArgs,
+        DictSubcommand, NfsSubcommand, QueueSubcommand, SandboxFsSubcommand, SandboxSubcommand,
+        SandboxTerminateArgs, VolumeSubcommand,
     };
     use clap::Parser;
 
@@ -2115,5 +2473,45 @@ mod tests {
         let err = Cli::try_parse_from(["modalrs", "ssh", "sb-123"]).unwrap_err();
         let rendered = err.to_string();
         assert!(rendered.contains("unrecognized subcommand 'ssh'"));
+    }
+
+    #[test]
+    fn parses_volume_create_with_allow_existing() {
+        let cli = Cli::parse_from(["modalrs", "volume", "create", "dataset", "--allow-existing"]);
+        let Command::Volume(command) = cli.command else {
+            panic!("expected volume command");
+        };
+        assert!(matches!(command.command, VolumeSubcommand::Create(_)));
+    }
+
+    #[test]
+    fn parses_nfs_put() {
+        let cli = Cli::parse_from(["modalrs", "nfs", "put", "shared", "./local", "/remote"]);
+        let Command::Nfs(command) = cli.command else {
+            panic!("expected nfs command");
+        };
+        assert!(matches!(command.command, NfsSubcommand::Put(_)));
+    }
+
+    #[test]
+    fn parses_sandbox_fs_get_with_zip_and_force() {
+        let cli = Cli::parse_from([
+            "modalrs",
+            "sandbox",
+            "fs",
+            "get",
+            "sb-123",
+            "/tmp/data",
+            "backup.zip",
+            "--zip",
+            "--force",
+        ]);
+        let Command::Sandbox(command) = cli.command else {
+            panic!("expected sandbox command");
+        };
+        let SandboxSubcommand::Fs(fs_command) = command.command else {
+            panic!("expected sandbox fs command");
+        };
+        assert!(matches!(fs_command.command, SandboxFsSubcommand::Get(_)));
     }
 }

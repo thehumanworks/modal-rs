@@ -24,7 +24,7 @@ coverage matters, `crates/modal-rs/src/lib.rs` is authoritative.
 - Mounts: `Mount`, `MountService`, `MountUploadFile`
 - Network file systems: `NetworkFileSystem`, `NetworkFileSystemService`, file/listing helpers
 - Sandboxes: `Sandbox`, `SandboxSnapshot`, `SandboxService`, exec/log/tunnel APIs, connect-token helpers, tag/resource-usage helpers, snapshot/restore helpers, directory/image snapshot helpers
-- Sandbox filesystem: `SandboxFilesystem`, `SandboxFile`
+- Sandbox filesystem: `SandboxFilesystem`, `SandboxFile`, whole-file read/write and local-copy helpers
 - Tunnels: `TunnelService`, `TunnelStartOptions`, `TunnelEndpoint`
 - Volumes: `Volume`, `VolumeService`, lifecycle/upload/download/copy/list APIs, `VolumeCommitResult`
 - Secrets: `Secret`, `SecretService`
@@ -80,6 +80,7 @@ coverage matters, `crates/modal-rs/src/lib.rs` is authoritative.
 - Sandbox lifecycle now includes typed connect-token creation, tag get/set, resource-usage lookup, checkpoint snapshot create/get/poll/wait/restore, filesystem image snapshots, and task-router-backed directory mount/snapshot helpers. Checkpoint snapshot/restore requires `SandboxOptions::with_enable_snapshot(true)` at sandbox creation; filesystem image snapshots do not.
 - `SandboxSshOptions` now exposes a neutral env-forwarding builder `with_accept_env_keys(...)` for SSH `AcceptEnv` handling; `with_secret_keys(...)` remains available as a compatibility alias.
 - `SandboxInfo` now preserves control-plane tags, regions, and requested resource metadata instead of dropping them during list mapping.
+- `SandboxFilesystem` now includes `read_file`, `write_file`, `copy_file_to_local`, and `copy_local_file` helpers for CLI-friendly full-file transfers while `ls` remains path-only (no typed metadata in the RPC output).
 - Explicit `TunnelStart`/`TunnelStop` live under a dedicated `TunnelService` because the proto RPCs are global and do not accept a sandbox ID; sandbox-scoped tunnel listing and SSH helpers remain in `SandboxService`.
 - Workspace utilities now include workspace name lookup plus collected billing-report streaming.
 - Container/task utilities now include typed `TaskList` wrappers plus `ContainerExec` session helpers (`wait`, output streaming, stdin write) and typed `ContainerStop`.

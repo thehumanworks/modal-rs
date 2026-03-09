@@ -16,12 +16,14 @@ The goal is not just command coverage. The SDK must provide the reusable abstrac
 - [x] (2026-03-08 03:32Z) Read the current `modalrs-cli` storage handlers in `crates/modalrs-cli/src/cli.rs` and `crates/modalrs-cli/src/ops/mod.rs`.
 - [x] (2026-03-08 03:32Z) Confirmed upstream Python CLI and SDK behavior from `modal-labs/modal-client` `py/modal/cli/volume.py`, `py/modal/cli/network_file_system.py`, `py/modal/cli/_download.py`, `py/modal/file_io.py`, and `py/test/sandbox_fs_test.py`.
 - [x] (2026-03-08 03:32Z) Identified the current local gaps: missing volume lifecycle commands, no CLI for network file systems, and a very thin sandbox filesystem wrapper.
-- [ ] Expand the SDK storage abstractions where the CLI currently lacks the needed primitives, especially for sandbox filesystem read/write/copy flows.
-- [ ] Extend `modalrs volume` to cover lifecycle and richer content-management parity.
-- [ ] Add `modalrs nfs` or an equivalent clearly named command family for `NetworkFileSystem`.
-- [ ] Add a sandbox filesystem command family that can list, get, put, mkdir, and remove paths inside a running sandbox, with zip export for directory downloads.
-- [ ] Add offline unit tests plus ignored live integration tests that prove create/upload/list/download/remove flows and clean up all resources.
-- [ ] Update docs and AGENTS notes with the final storage-management contract.
+- [x] (2026-03-09 14:04Z) Expanded SDK sandbox filesystem abstractions with whole-file and local-copy helpers (`read_file`, `write_file`, `copy_file_to_local`, `copy_local_file`) in `crates/modal-rs/src/sandbox_filesystem.rs`.
+- [x] (2026-03-09 14:04Z) Extended `modalrs volume` with `create`, `delete`, and `rename`, and ensured new creates default to `VolumeFsVersion::V2` for file-management compatibility.
+- [x] (2026-03-09 14:04Z) Added `modalrs nfs` (`create`, `delete`, `list`, `ls`, `get`, `put`, `rm`) wired to `NetworkFileSystemService`.
+- [x] (2026-03-09 14:04Z) Added `modalrs sandbox fs` (`ls`, `get`, `put`, `rm`, `mkdir`) with directory download support and optional `--zip`.
+- [x] (2026-03-09 14:04Z) Added shared transfer helpers in `crates/modalrs-cli/src/ops/files.rs` and offline unit tests for path handling, recursive local file discovery, zip output, overwrite protection, and stdout destination handling.
+- [x] (2026-03-09 14:04Z) Added ignored live integration tests `volume_roundtrip_cli`, `nfs_roundtrip_cli`, and `sandbox_fs_roundtrip_cli` in `crates/modalrs-cli/tests/storage_live.rs`.
+- [x] (2026-03-09 14:04Z) Ran full verification and live integration validation, including fixture discovery/unblocking and cleanup checks.
+- [x] (2026-03-09 14:04Z) Updated docs and AGENTS notes with the final storage-management contract.
 
 ## Surprises & Discoveries
 
@@ -37,6 +39,10 @@ The goal is not just command coverage. The SDK must provide the reusable abstrac
   Evidence: `modal-labs/modal-client` `py/modal/cli/_download.py`, `py/modal/cli/volume.py`, and `py/modal/cli/network_file_system.py`.
 - Observation: Python storage UX is intentionally split: `volume` for persistent `modal.Volume`, hidden `nfs` for `modal.NetworkFileSystem`, and generic container/sandbox commands for running filesystem access.
   Evidence: `modal-labs/modal-client` `py/modal/cli/entry_point.py`, `py/modal/cli/volume.py`, `py/modal/cli/network_file_system.py`, and `py/modal/cli/container.py`.
+- Observation: Fresh `volume create` without an explicit filesystem version can produce a V1 volume, and V1 rejects V2-only file-management RPCs (`put`/`list` paths used by the CLI).
+  Evidence: Live integration failure: `invalid input: volume operation requires VolumeFsVersion::V2 (current: V1)` during `volume_roundtrip_cli`.
+- Observation: `ContainerFileLs` still returns path strings only (no file-type metadata), so recursive sandbox directory download must infer directory-vs-file by probing `ls` and then falling back to `read_file`.
+  Evidence: `crates/modal-rs/src/sandbox_filesystem.rs` and working `sandbox_fs_roundtrip_cli` implementation path.
 
 ## Decision Log
 
@@ -55,25 +61,31 @@ The goal is not just command coverage. The SDK must provide the reusable abstrac
 - Decision: Add shared CLI-side download/upload helpers for volume, NFS, and sandbox paths instead of keeping each family's recursion and local-path logic separate.
   Rationale: The current volume logic in `ops/mod.rs` is already close to a reusable helper, and three independent implementations will drift quickly.
   Date/Author: 2026-03-08 / Codex
+- Decision: Default `modalrs volume create` to `VolumeFsVersion::V2`.
+  Rationale: Live validation showed V1 volumes fail modern file-management flows; CLI parity commands should produce volumes that work with `get`/`put`/`ls` immediately.
+  Date/Author: 2026-03-09 / Codex
+- Decision: Support `-` stdout destination for single-file downloads only and reject directory-to-stdout.
+  Rationale: This matches Python-style ergonomics while preventing ambiguous or corrupt directory stream output.
+  Date/Author: 2026-03-09 / Codex
 
 ## Outcomes & Retrospective
 
 Initial state: `modalrs volume` covers only part of the Python CLI surface, `modalrs` has no CLI for network file systems, and the sandbox filesystem wrapper is too low-level for robust file-management commands.
 
-Target state: `modalrs` has:
+Completed state: `modalrs` now has:
 
-- full volume lifecycle and file-management commands,
-- a first-class NFS command family with matching file operations,
-- sandbox filesystem commands suitable for managing mounted-volume contents inside a running sandbox,
-- shared local transfer helpers that can write files, directories, or zip archives safely.
+- full volume lifecycle and file-management commands (`create`, `delete`, `rename`, `list`, `ls`, `get`, `put`, `rm`, `cp`),
+- a first-class `nfs` command family (`create`, `delete`, `list`, `ls`, `get`, `put`, `rm`),
+- `sandbox fs` commands for runtime filesystem management (`ls`, `get`, `put`, `rm`, `mkdir`),
+- shared transfer helpers in `crates/modalrs-cli/src/ops/files.rs` with recursive local upload discovery, overwrite guards, atomic writes, zip packaging, and stdout streaming for single-file `get`.
 
-The final retrospective should call out whether the sandbox filesystem gained metadata-aware listing or remained path-only, and whether stdout streaming for file download shipped for all three storage families.
+Retrospective: sandbox filesystem listing remains path-only (no metadata from the RPC), so recursive directory downloads infer directory-vs-file by probing `ls` and falling back to `read_file`. This shipped with successful live roundtrip tests for volume, NFS, and sandbox filesystem flows, plus the full ignored `modalrs-cli` integration suite.
 
 ## Context and Orientation
 
 Persistent storage objects live in the SDK under `crates/modal-rs/src/volume.rs` and `crates/modal-rs/src/network_file_system.rs`. Those modules already handle remote list/get/put/remove/copy behavior and large-payload blob transfers. The current CLI volume handlers live inline inside `crates/modalrs-cli/src/cli.rs`, while the operational logic lives in the already-large `crates/modalrs-cli/src/ops/mod.rs`.
 
-Running-container filesystem access is different. The Rust SDK surface for that is `crates/modal-rs/src/sandbox_filesystem.rs`, which wraps the `ContainerFilesystemExec` RPC family. Today it is intentionally thin: open a remote file, read/write raw bytes through a file descriptor, list directory paths, create directories, and remove paths. It does not yet provide the higher-level helpers the CLI needs for direct file copy, text reads, or recursive download/upload.
+Running-container filesystem access is different. The Rust SDK surface for that is `crates/modal-rs/src/sandbox_filesystem.rs`, which wraps the `ContainerFilesystemExec` RPC family. It now exposes both low-level descriptor operations and higher-level whole-file helpers (`read_file`, `write_file`, `copy_file_to_local`, `copy_local_file`). The backend `ls` response still provides paths only, so recursive CLI downloads infer directories at runtime.
 
 In this plan, "volume" means a named `modal.Volume` object. "NFS" means the product-facing `NetworkFileSystem` object backed by `SharedVolume*` protobufs. "Sandbox filesystem" means the live filesystem inside a running sandbox, which includes any volumes mounted into that sandbox.
 
@@ -103,7 +115,7 @@ Finally, add a sandbox filesystem command family, preferably nested under `modal
 
 ## Concrete Steps
 
-Run all commands from `/Users/mish/sandboxes/modal-rs`.
+Run all commands from `/Users/mish/.codex/worktrees/84c2/modal-rs`.
 
 Key inspection commands:
 
@@ -175,27 +187,42 @@ For sandbox filesystem uploads and downloads, keep local overwrite behavior expl
 
 ## Artifacts and Notes
 
-Current local storage snapshot:
+Verification commands run (all from `/Users/mish/.codex/worktrees/84c2/modal-rs`):
 
-    modalrs volume currently has:
-    - list / ls / get / put / rm / cp
-    Missing:
-    - create / delete / rename
-    - NFS CLI family
-    - sandbox filesystem CLI family
+    cargo fmt --all
+    cargo clippy -p modal-rs -- -D warnings
+    cargo test -p modal-rs
+    cargo build -p modal-rs --release
+    cargo clippy -p modalrs-cli -- -D warnings
+    cargo test -p modalrs-cli
+    cargo build -p modalrs-cli --release
 
-Current local SDK snapshot:
+Live fixture discovery/unblocking commands run:
 
-    VolumeService already has:
-    - create / list / get_file / upload / remove / copy / commit / reload / rename
-    NetworkFileSystemService already has:
-    - create / list / list_files / write_file / read_file / remove_file / delete
-    SandboxFilesystem currently has only:
-    - open / ls / mkdir / rm
+    test -f ~/.modal.toml
+    agpy i id --codex
+    cargo run -p modalrs-cli -- --color never app list --json
+    cargo run -p modalrs-cli -- --color never secret list --json
 
-Current implementation status for this plan:
+Initial live failure and fix:
 
-    Planning only. No code changes or validation commands have been run yet.
+    volume_roundtrip_cli initially failed with:
+    "invalid input: volume operation requires VolumeFsVersion::V2 (current: V1)"
+    Fix: `create_volume` now sets `VolumeCreateOptions::with_version(VolumeFsVersion::V2)`.
+
+Live integration commands run (all passed):
+
+    MODALRS_CLI_STORAGE_TEST_APP=modalrs MODALRS_CLI_STORAGE_TEST_IMAGE_ID=im-1acmWNBnZuWmHwtmMhE1iS cargo test -p modalrs-cli volume_roundtrip_cli -- --ignored --exact --nocapture
+    MODALRS_CLI_STORAGE_TEST_APP=modalrs MODALRS_CLI_STORAGE_TEST_IMAGE_ID=im-1acmWNBnZuWmHwtmMhE1iS cargo test -p modalrs-cli nfs_roundtrip_cli -- --ignored --exact --nocapture
+    MODALRS_CLI_STORAGE_TEST_APP=modalrs MODALRS_CLI_STORAGE_TEST_IMAGE_ID=im-1acmWNBnZuWmHwtmMhE1iS cargo test -p modalrs-cli sandbox_fs_roundtrip_cli -- --ignored --exact --nocapture
+    MODALRS_CLI_SSH_TEST_APP=modalrs MODALRS_CLI_SSH_TEST_SECRET=claude-code MODALRS_CLI_SSH_TEST_IMAGE_ID=im-1acmWNBnZuWmHwtmMhE1iS MODALRS_CLI_STORAGE_TEST_APP=modalrs MODALRS_CLI_STORAGE_TEST_IMAGE_ID=im-1acmWNBnZuWmHwtmMhE1iS cargo test -p modalrs-cli --tests -- --ignored --nocapture
+
+Created resources and cleanup behavior during live tests:
+
+    `volume_roundtrip_cli`: creates a temporary named volume and deletes it in test cleanup.
+    `nfs_roundtrip_cli`: creates a temporary named network file system and deletes it in test cleanup.
+    `sandbox_fs_roundtrip_cli`: creates a temporary sandbox and terminates it in test cleanup.
+    Existing `sandbox_ssh_live` tests: create temporary sandboxes and terminate them in cleanup.
 
 ## Interfaces and Dependencies
 
@@ -219,3 +246,4 @@ Prescriptive implementation details:
 - Prefer path arguments that are explicit and absolute for sandbox filesystem commands to avoid ambiguity with local paths.
 
 Change note (2026-03-08): Initial ExecPlan created from local storage-surface review and upstream Python volume/NFS/sandbox-filesystem research.
+Change note (2026-03-09 / Codex): Marked implementation complete after adding SDK sandbox-file helpers, volume lifecycle + `nfs` + `sandbox fs` CLI families, shared transfer helpers, offline and live integration tests, fixture-unblocked full ignored suite validation, and docs/AGENTS updates.
