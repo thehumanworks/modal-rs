@@ -16,7 +16,7 @@ coverage matters, `crates/modal-rs/src/lib.rs` is authoritative.
 - Config: low-level profile/config helpers in the public `config` module (`ModalConfig`, `ModalProfile`, `read_modal_config`, profile activation and selection helpers)
 - Domains: `DomainService`, `DomainInfo`, `DomainCreateResult`, DNS/certificate status helpers
 - Functions: `Function`, `FunctionService`, invocation (`FunctionCall`), control-plane helpers (`FunctionCurrentStats`, `FunctionSchedulingParams`, `FunctionCallGraph*`)
-- Images: `Image`, `ImageService`, `ImageDockerfileCommandsOptions`, authenticated registry constructors
+- Images: `Image`, `ImageService`, `ImageDockerfileCommandsOptions`, `ImageFromRegistryOptions`, `ImageRegistryAuth`, Debian slim and authenticated registry constructors, pip/local-copy image helpers
 - Mounts: `Mount`, `MountService`, `MountUploadFile`
 - Network file systems: `NetworkFileSystem`, `NetworkFileSystemService`, file/listing helpers
 - Sandboxes: `Sandbox`, `SandboxSnapshot`, `SandboxService`, exec/log/tunnel APIs, connect-token helpers, tag/resource-usage helpers, snapshot/restore helpers, directory/image snapshot helpers
@@ -61,7 +61,8 @@ coverage matters, `crates/modal-rs/src/lib.rs` is authoritative.
 - Environment management now includes create, get-or-create, update, list, and delete helpers.
 - Function calls prefer CBOR when supported by metadata and fall back to Pickle.
 - Function control now includes current stats, scheduling/autoscaler overrides, and server-side function-call graph lookup.
-- Image registry support now includes typed constructors for static credentials, AWS ECR, and GCP Artifact Registry via `ImageRegistryConfig`.
+- Image registry support now includes typed constructors for static credentials, AWS ECR, and GCP Artifact Registry via `ImageRegistryConfig`, plus `Image::from_registry_with_options`/`ImageFromRegistryOptions` for additive registry auth + Python bootstrap settings.
+- Image authoring now includes `Image::debian_slim()`, `Image::add_python(...)`, `Image::pip_install(...)`, `Image::pip_install_from_requirements(...)`, `Image::add_local_file(...)`, and `Image::add_local_dir(...)` with explicit copy/build-context semantics (`ImageContextFile`), not deferred mount layers.
 - Large function payloads move through blob upload (`BlobCreate`) when inline limits are exceeded.
 - Mount file upload and network-file-system file read/write use blob transfer once payloads exceed 4 MiB, matching Modal's large-file split between gRPC and blob storage.
 - Volume lifecycle management now includes commit, reload, and rename helpers on `VolumeService`; commit returns typed `VolumeCommitResult { skip_reload }`, while rename returns an updated `Volume` handle.

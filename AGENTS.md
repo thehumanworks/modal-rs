@@ -162,6 +162,7 @@ with explicit status markers.
   - `crates/modal-rs/src/workspace.rs` wraps `WorkspaceNameLookup` and collects the streamed `WorkspaceBillingReport` RPC into typed billing entries.
 - **Image and shared-storage surface**
   - `crates/modal-rs/src/image.rs` supports authenticated registry images through explicit constructors for static credentials, AWS ECR, and GCP Artifact Registry.
+  - `crates/modal-rs/src/image.rs` now includes `Image::debian_slim`, `Image::from_registry_with_options`, `Image::add_python`, `Image::pip_install`, `Image::pip_install_from_requirements`, and copy-based `Image::add_local_file` / `Image::add_local_dir` helpers backed by `ImageContextFile`.
   - `crates/modal-rs/src/cloud_bucket_mount.rs` is a typed config wrapper over the protobuf `CloudBucketMount` message; keep validation local (`requester_pays` requires credentials, `key_prefix` must end in `/`).
   - `crates/modal-rs/src/mount.rs` owns explicit immutable mount objects and uploads files by checksum via `MountPutFile`.
   - `crates/modal-rs/src/network_file_system.rs` is the public Rust wrapper for the `SharedVolume*` protobuf family; keep product-facing naming aligned with `NetworkFileSystem`.
@@ -200,7 +201,7 @@ with explicit status markers.
   - Queue RPCs are now wrapped in `crates/modal-rs/src/queue.rs`, but higher-level CLI flows such as `modal launch` and other queue-backed orchestration helpers still depend on Python-side authoring/runtime layers that the Rust SDK does not yet expose.
   - Container/task management used by the official `modal container` commands (`TaskList`, `ContainerExec`, `ContainerStop`) is still proto-only in `crates/modal-rs/src/api.proto`; the public Rust surface exposes sandbox/task-router exec helpers, not first-class container/task list/exec/stop APIs.
   - `crates/modal-rs/src/sandbox.rs` `SandboxOptions` currently expose timeouts, env, secrets, ports, workdir, volume mounts, and checkpoint-snapshot opt-in, but not the CPU/memory/GPU/cloud/region resource-selection knobs surfaced by official `modal shell` / `modal launch`.
-  - `crates/modal-rs/src/image.rs` supports registry images, `apt_install`, `run_commands`, `env`, `workdir`, and Docker exec-form entrypoints/commands, but it does not yet expose Python-style helpers such as `pip_install` or local-directory embedding that the official `modal launch` programs use.
+  - `crates/modal-rs/src/image.rs` now covers `pip_install`, requirements-file install, and local file/directory copy embedding, but Python-style deferred mount-layer image composition and `pip_install_from_pyproject` parity remain unimplemented.
 - **modalrs CLI SSH helper**
   - `crates/modalrs-cli/src/cli.rs` `modalrs sandbox ssh <sandbox-id>` supports repeatable `--env-key`, optional `--identity-file`, and optional `--add-ssh-config`; it starts sandbox `sshd` through the SDK and prints an SSH command with `-o SendEnv=...` and `-i ...` when configured.
   - `crates/modalrs-cli/src/cli.rs` `modalrs sandbox tunnels <sandbox-id>` now bootstraps SSH first, prints the SSH command, then lists exposed tunnels; managed SSH config writing is enabled by default and can be disabled with `--no-add-ssh-config`.
@@ -208,6 +209,9 @@ with explicit status markers.
   - `crates/modalrs-cli/src/ops/mod.rs` defaults SSH pubkey lookup (`~/.ssh/id_ed25519.pub`, `~/.ssh/id_rsa.pub`) only for `sandbox ssh`; `sandbox tunnels` does not force default pubkey resolution when no `--pubkey` is passed.
   - `crates/modalrs-cli/src/ops/ssh_config.rs` managed entries now support configurable `IdentityFile` and `SendEnv`; `modalrs sandbox list` reconciles stale managed entries against active sandbox IDs instead of only doing full cleanup when no sandboxes are active.
   - `modalrs sandbox terminate` accepts either a specific sandbox ID (`modalrs sandbox terminate sb-...`) or `--all` for bulk teardown; per-sandbox managed SSH config entries are removed during termination.
+- **modalrs CLI image helper**
+  - `crates/modalrs-cli/src/cli.rs` now exposes `modalrs image build` with Debian/registry/image-ID bases, optional `--add-python`, package installs, requirements-file installs, local file/directory copy, env/workdir/run directives, and `--force-build`.
+  - `crates/modalrs-cli/src/ops/image.rs` owns the structured `ImageBuildRecipe` parser/executor path so image build wiring stays out of `ops/mod.rs`.
 - **Classes and advanced function control**
   - `crates/modal-rs/src/cls.rs` wraps `ClassGet` plus `FunctionBindParams` so deployed classes can be looked up as `Cls` handles and instantiated into `ClsInstance` method `Function`s.
   - Class parameter binding currently supports `PARAM_SERIALIZATION_FORMAT_PROTO` with string/int/bool/bytes values and rejects the legacy pickle-serialized path.
