@@ -32,3 +32,4 @@ tokio = { workspace = true, features = ["full"] }
 toml.workspace = true
 uuid = { version = "1.21.0", features = ["v4"] }
 webbrowser = "1.0.6"
+zip = "2.2.0"

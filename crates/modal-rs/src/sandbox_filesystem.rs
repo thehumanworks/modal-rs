@@ -14,6 +14,8 @@ use crate::client::ModalClient;
 use crate::error::{Error, Result};
 use crate::sandbox::{Sandbox, sandbox_task_id};
 use serde::Deserialize;
+use std::path::Path;
+use tokio::fs as tokio_fs;
 use tokio::time::{Duration, sleep};
 use tonic::Streaming;
 
@@ -21,6 +23,8 @@ const DEFAULT_FILESYSTEM_TIMEOUT_SECS: f32 = 55.0;
 const DEFAULT_FILESYSTEM_OUTPUT_RETRIES: usize = 10;
 const DEFAULT_FILESYSTEM_OUTPUT_RETRY_BACKOFF_SECS: f32 = 0.5;
 const DEFAULT_FILESYSTEM_OUTPUT_MAX_BACKOFF_SECS: f32 = 4.0;
+const DEFAULT_SANDBOX_FILE_READ_CHUNK_BYTES: u32 = 1024 * 1024;
+const DEFAULT_SANDBOX_FILE_WRITE_CHUNK_BYTES: usize = 1024 * 1024;
 
 /// Filesystem access wrapper for a running sandbox.
 #[derive(Debug, Clone)]
@@ -117,6 +121,107 @@ impl SandboxFilesystem {
         )
         .await?;
         Ok(())
+    }
+
+    /// Read an entire file from the sandbox filesystem.
+    pub async fn read_file(&mut self, path: &str) -> Result<Vec<u8>> {
+        let mut file = self.open(path, "rb").await?;
+        let read_result = async {
+            let mut output = Vec::new();
+            loop {
+                let chunk = file
+                    .read(Some(DEFAULT_SANDBOX_FILE_READ_CHUNK_BYTES))
+                    .await?;
+                if chunk.is_empty() {
+                    break;
+                }
+                output.extend_from_slice(&chunk);
+            }
+            Ok(output)
+        }
+        .await;
+
+        let close_result = file.close().await;
+        match (read_result, close_result) {
+            (Ok(bytes), Ok(())) => Ok(bytes),
+            (Err(err), _) => Err(err),
+            (Ok(_), Err(err)) => Err(err),
+        }
+    }
+
+    /// Write an entire file in the sandbox filesystem.
+    pub async fn write_file(&mut self, path: &str, data: &[u8], overwrite: bool) -> Result<()> {
+        if path.trim().is_empty() {
+            return Err(Error::Invalid("path cannot be empty".to_string()));
+        }
+
+        if !overwrite {
+            match self.open(path, "rb").await {
+                Ok(mut file) => {
+                    let _ = file.close().await;
+                    return Err(Error::Invalid(format!("{path} already exists")));
+                }
+                Err(Error::SandboxFilesystem {
+                    code: SystemErrorCode::Noent,
+                    ..
+                }) => {}
+                Err(err) => return Err(err),
+            }
+        }
+
+        let mut file = self.open(path, "wb").await?;
+        let write_result = async {
+            for chunk in data.chunks(DEFAULT_SANDBOX_FILE_WRITE_CHUNK_BYTES) {
+                file.write(chunk).await?;
+            }
+            file.flush().await
+        }
+        .await;
+
+        let close_result = file.close().await;
+        match (write_result, close_result) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Err(err), _) => Err(err),
+            (Ok(()), Err(err)) => Err(err),
+        }
+    }
+
+    /// Copy a file from the sandbox filesystem to a local path.
+    pub async fn copy_file_to_local(
+        &mut self,
+        remote_path: &str,
+        local_path: &Path,
+        overwrite: bool,
+    ) -> Result<()> {
+        let bytes = self.read_file(remote_path).await?;
+        if local_path.exists() && !overwrite {
+            return Err(Error::Invalid(format!(
+                "{} already exists",
+                local_path.display()
+            )));
+        }
+        if let Some(parent) = local_path.parent() {
+            tokio_fs::create_dir_all(parent)
+                .await
+                .map_err(|err| Error::Config(err.to_string()))?;
+        }
+        tokio_fs::write(local_path, bytes)
+            .await
+            .map_err(|err| Error::Config(err.to_string()))?;
+        Ok(())
+    }
+
+    /// Copy a local file into the sandbox filesystem.
+    pub async fn copy_local_file(
+        &mut self,
+        local_path: &Path,
+        remote_path: &str,
+        overwrite: bool,
+    ) -> Result<()> {
+        let bytes = tokio_fs::read(local_path)
+            .await
+            .map_err(|err| Error::Config(err.to_string()))?;
+        self.write_file(remote_path, &bytes, overwrite).await
     }
 
     /// Task ID backing this filesystem handle.
