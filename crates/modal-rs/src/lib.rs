@@ -122,12 +122,13 @@ pub use authoring::{Cron, Period, Retries, Schedule, SchedulerPlacement};
 pub use client::{AppOptions, ModalClient};
 pub use cloud_bucket_mount::{CloudBucketMount, CloudBucketMountMetadataTtl};
 pub use cls::{Cls, ClsFromNameOptions, ClsInstance, ClsParameterValue, ClsService};
-pub use cluster::{ClusterInfo, ClusterService};
+pub use cluster::{ClusterInfo, ClusterListOptions, ClusterNodeInfo, ClusterService};
 pub use container::{
-    ContainerExecOptions, ContainerExecOutput, ContainerExecOutputBatch,
-    ContainerExecOutputMessage, ContainerExecOutputOptions, ContainerExecOutputStream,
-    ContainerExecSession, ContainerExecWaitResult, ContainerInfo, ContainerResolveOptions,
-    ContainerService,
+    ContainerExecFileDescriptor, ContainerExecInput, ContainerExecOptions,
+    ContainerExecOutputChunk, ContainerExecOutputMessage, ContainerExecOutputOption,
+    ContainerExecOutputOptions, ContainerExecOutputStream, ContainerExecSession,
+    ContainerExecWaitResult, ContainerInfo, ContainerListOptions, ContainerPtyInfo,
+    ContainerPtyType, ContainerService,
 };
 pub use dict::{
     Dict, DictContentsStream, DictCreateOptions, DictDeleteOptions, DictFromNameOptions, DictInfo,

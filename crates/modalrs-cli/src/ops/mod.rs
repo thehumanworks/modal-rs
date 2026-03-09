@@ -11,14 +11,15 @@ use anyhow::{Context, Result, anyhow};
 use futures_util::StreamExt;
 use modal_rs::app::AppListOptions;
 use modal_rs::{
-    App, AppLogsOptions, AppOptions, AppStopSource, ContainerExecOptions, ContainerExecOutput,
-    ContainerExecOutputOptions, DictCreateOptions, DictDeleteOptions, DictListOptions, Image,
-    ModalClient, QueueClearOptions, QueueCreateOptions, QueueDeleteOptions, QueueGetOptions,
-    QueueIterateOptions, QueueLenOptions, QueueListOptions, QueuePutOptions, SandboxInfo,
-    SandboxListOptions, SandboxLogsOptions, SandboxOptions, SandboxSshInfo, SandboxSshOptions,
-    SecretDeleteOptions, SecretFromNameOptions, SecretInfo, SecretListOptions, VolumeCopyOptions,
-    VolumeDownloadOptions, VolumeFileEntry, VolumeListFilesOptions, VolumeListOptions,
-    VolumeRemoveOptions, VolumeUploadFile, VolumeUploadOptions, WorkspaceBillingReportOptions,
+    App, AppLogsOptions, AppOptions, AppStopSource, ClusterListOptions, ContainerExecOptions,
+    ContainerExecOutputOption, ContainerExecOutputOptions, ContainerListOptions, ContainerPtyInfo,
+    DictCreateOptions, DictDeleteOptions, DictListOptions, Image, ModalClient, QueueClearOptions,
+    QueueCreateOptions, QueueDeleteOptions, QueueGetOptions, QueueIterateOptions, QueueLenOptions,
+    QueueListOptions, QueuePutOptions, SandboxInfo, SandboxListOptions, SandboxLogsOptions,
+    SandboxOptions, SandboxSshInfo, SandboxSshOptions, SecretDeleteOptions, SecretFromNameOptions,
+    SecretInfo, SecretListOptions, VolumeCopyOptions, VolumeDownloadOptions, VolumeFileEntry,
+    VolumeListFilesOptions, VolumeListOptions, VolumeRemoveOptions, VolumeUploadFile,
+    VolumeUploadOptions, WorkspaceBillingReportOptions,
 };
 use prost_types::Timestamp;
 use serde::Serialize;
@@ -599,12 +600,15 @@ pub async fn list_containers(
     client: &mut ModalClient,
     environment: &str,
 ) -> Result<Vec<ContainerSummary>> {
-    let containers = client.containers().list(environment).await?;
+    let containers = client
+        .containers()
+        .list(ContainerListOptions::default().with_environment(environment))
+        .await?;
     Ok(containers
         .into_iter()
         .map(|container| ContainerSummary {
             task_id: container.task_id,
-            app_id: container.app_id,
+            app_id: container.app_id.unwrap_or_default(),
             app_description: container.app_description,
             started_at: container.started_at,
         })
@@ -653,37 +657,39 @@ pub async fn container_exec(
     command: Vec<String>,
     pty: bool,
 ) -> Result<ContainerExecResult> {
-    let mut session = client
+    let mut options = ContainerExecOptions::default()
+        .with_command(command)
+        .with_stdout_output(ContainerExecOutputOption::Pipe)
+        .with_stderr_output(ContainerExecOutputOption::Pipe);
+    if pty {
+        options = options.with_pty(ContainerPtyInfo::shell(24, 80));
+    }
+    let session = client.containers().exec(container_id, options).await?;
+    let mut output = client
         .containers()
-        .exec(
-            container_id,
-            command,
-            ContainerExecOptions::default()
-                .with_pty(pty)
-                .with_stdout_output(ContainerExecOutput::Pipe)
-                .with_stderr_output(ContainerExecOutput::Pipe),
+        .output(
+            &session,
+            ContainerExecOutputOptions::default().with_raw_bytes(true),
         )
-        .await?;
-    let mut output = session
-        .output_stream(ContainerExecOutputOptions::default().with_raw_bytes(true))
         .await?;
     let mut lines = Vec::new();
     let mut exit_code = None;
-    while let Some(batch) = output.next_batch().await? {
-        if batch.exit_code.is_some() {
-            exit_code = batch.exit_code;
+    while let Some(chunk) = output.next_chunk().await? {
+        if chunk.exit_code.is_some() {
+            exit_code = chunk.exit_code;
         }
-        for item in batch.items {
+        for item in chunk.items {
             lines.push(ContainerExecLine {
                 file_descriptor: format!("{:?}", item.file_descriptor),
-                message: output_message_text(item.message, item.message_bytes),
+                message: String::from_utf8_lossy(&item.data).to_string(),
             });
         }
     }
     let exit_code = if let Some(code) = exit_code {
         code
     } else {
-        session.wait_until_complete().await?
+        let wait_result = client.containers().wait(&session, 55.0).await?;
+        wait_result.exit_code.unwrap_or(1)
     };
     Ok(ContainerExecResult { lines, exit_code })
 }
@@ -697,13 +703,16 @@ pub async fn list_clusters(
     client: &mut ModalClient,
     environment: &str,
 ) -> Result<Vec<ClusterSummary>> {
-    let clusters = client.clusters().list(environment).await?;
+    let clusters = client
+        .clusters()
+        .list(ClusterListOptions::default().with_environment(environment))
+        .await?;
     Ok(clusters
         .into_iter()
         .map(|cluster| ClusterSummary {
-            cluster_id: cluster.cluster_id,
-            app_id: cluster.app_id,
-            task_ids: cluster.task_ids,
+            cluster_id: cluster.id,
+            app_id: cluster.app_id.unwrap_or_default(),
+            task_ids: cluster.nodes.into_iter().map(|n| n.task_id).collect(),
             started_at: cluster.started_at,
         })
         .collect())
@@ -717,15 +726,15 @@ pub async fn cluster_exec(
     pty: bool,
 ) -> Result<ContainerExecResult> {
     let cluster = client.clusters().get(cluster_id).await?;
-    if rank >= cluster.task_ids.len() {
+    if rank >= cluster.nodes.len() {
         return Err(anyhow!(
             "cluster '{}' has {} node(s); rank {} is out of bounds",
             cluster_id,
-            cluster.task_ids.len(),
+            cluster.nodes.len(),
             rank
         ));
     }
-    let task_id = cluster.task_ids[rank].clone();
+    let task_id = cluster.nodes[rank].task_id.clone();
     container_exec(client, &task_id, command, pty).await
 }
 
@@ -1321,6 +1330,7 @@ fn decode_pickle_to_json_value(bytes: &[u8]) -> Value {
     ))
 }
 
+#[cfg(test)]
 fn output_message_text(message: String, message_bytes: Vec<u8>) -> String {
     if !message.is_empty() {
         return message;

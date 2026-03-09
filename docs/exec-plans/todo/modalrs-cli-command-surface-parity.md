@@ -87,7 +87,7 @@ Local files:
 
 Related plans:
 
-    docs/exec-plans/todo/modalrs-sdk-container-and-cluster-surface.md
+    docs/exec-plans/completed/modalrs-sdk-container-and-cluster-surface.md
     docs/exec-plans/todo/modalrs-storage-and-sandbox-file-management.md  (covers `nfs` + volume lifecycle)
 
 Python references:
