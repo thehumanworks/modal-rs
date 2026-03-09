@@ -11,6 +11,8 @@ use crate::app::{App, AppService};
 use crate::auth::AuthService;
 use crate::cloud_bucket_mount::CloudBucketMount;
 use crate::cls::ClsService;
+use crate::cluster::ClusterService;
+use crate::container::ContainerService;
 use crate::dict::DictService;
 use crate::domain::DomainService;
 use crate::environment::EnvironmentService;
@@ -300,6 +302,26 @@ impl ModalClient {
     /// Access deployed class operations via a namespaced service (alias of `classes`).
     pub fn cls(&mut self) -> ClsService<'_> {
         ClsService::new(self)
+    }
+
+    /// Access container/task operations via a namespaced service.
+    pub fn containers(&mut self) -> ContainerService<'_> {
+        ContainerService::new(self)
+    }
+
+    /// Access container/task operations via a namespaced service (alias of `containers`).
+    pub fn container(&mut self) -> ContainerService<'_> {
+        ContainerService::new(self)
+    }
+
+    /// Access cluster inspection operations via a namespaced service.
+    pub fn clusters(&mut self) -> ClusterService<'_> {
+        ClusterService::new(self)
+    }
+
+    /// Access cluster inspection operations via a namespaced service (alias of `clusters`).
+    pub fn cluster(&mut self) -> ClusterService<'_> {
+        ClusterService::new(self)
     }
 
     /// Access environment operations via a namespaced service.

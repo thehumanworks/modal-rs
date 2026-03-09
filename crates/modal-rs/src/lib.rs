@@ -79,7 +79,9 @@ pub mod cbor;
 pub mod client;
 pub mod cloud_bucket_mount;
 pub mod cls;
+pub mod cluster;
 pub mod config;
+pub mod container;
 pub mod dict;
 pub mod domain;
 pub mod environment;
@@ -120,6 +122,14 @@ pub use authoring::{Cron, Period, Retries, Schedule, SchedulerPlacement};
 pub use client::{AppOptions, ModalClient};
 pub use cloud_bucket_mount::{CloudBucketMount, CloudBucketMountMetadataTtl};
 pub use cls::{Cls, ClsFromNameOptions, ClsInstance, ClsParameterValue, ClsService};
+pub use cluster::{ClusterInfo, ClusterListOptions, ClusterNodeInfo, ClusterService};
+pub use container::{
+    ContainerExecFileDescriptor, ContainerExecInput, ContainerExecOptions,
+    ContainerExecOutputChunk, ContainerExecOutputMessage, ContainerExecOutputOption,
+    ContainerExecOutputOptions, ContainerExecOutputStream, ContainerExecSession,
+    ContainerExecWaitResult, ContainerInfo, ContainerListOptions, ContainerPtyInfo,
+    ContainerPtyType, ContainerService,
+};
 pub use dict::{
     Dict, DictContentsStream, DictCreateOptions, DictDeleteOptions, DictFromNameOptions, DictInfo,
     DictListOptions, DictService,

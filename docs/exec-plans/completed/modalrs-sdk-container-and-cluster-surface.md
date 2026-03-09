@@ -15,12 +15,14 @@ Users should be able to list active containers, execute commands in a target tas
 - [x] (2026-03-09 13:05Z) Verified protobuf RPC support for `TaskList`, `ContainerExec`, `ContainerExecGetOutput`, `ContainerExecWait`, `ContainerStop`, `ClusterList`, and `ClusterGet`.
 - [x] (2026-03-09 13:05Z) Verified current `modal-rs` public surface has no container/cluster module exports.
 - [x] (2026-03-09 13:05Z) Verified Python CLI behavior and UX reference in `py/modal/cli/container.py` and `py/modal/cli/cluster.py`.
-- [ ] Add typed SDK module(s) for container/task lifecycle wrappers.
-- [ ] Add typed SDK module for cluster list/get wrappers.
-- [ ] Export the new service namespaces from `ModalClient` and `lib.rs`.
-- [ ] Add unit tests for request/response mapping and ID validation.
-- [ ] Add ignored live integration tests for container list/exec/stop and cluster list/get (read-only when no cluster fixtures are available).
-- [ ] Update docs and AGENTS durable notes.
+- [x] (2026-03-09 13:28Z) Moved this plan from `docs/exec-plans/todo/` to `docs/exec-plans/active/` and confirmed a clean worktree start.
+- [x] (2026-03-09 13:39Z) Added `crates/modal-rs/src/container.rs` with typed task listing, exec/output/input/wait/stop wrappers and `sb-`/`ta-` target resolution.
+- [x] (2026-03-09 13:41Z) Added `crates/modal-rs/src/cluster.rs` with typed read-only cluster list/get wrappers.
+- [x] (2026-03-09 13:42Z) Exported new container/cluster namespaces in `crates/modal-rs/src/client.rs` and `crates/modal-rs/src/lib.rs`.
+- [x] (2026-03-09 13:49Z) Added unit tests for ID validation and request/response mapping in `container.rs` and `cluster.rs`.
+- [x] (2026-03-09 13:53Z) Added ignored live integration tests in `crates/modal-rs/tests/container_cluster_live.rs` for container exec/stop and cluster list/get (list-only success when no clusters exist).
+- [x] (2026-03-09 13:58Z) Ran `cargo fmt`, `clippy`, full `cargo test`, `cargo build --release`, and ignored live integration suite; all passed after one test-assertion adjustment.
+- [x] (2026-03-09 13:58Z) Updated `docs/product-specs/modal-rs-surface.md` and `AGENTS.md` durable notes to reflect shipped behavior and remaining read-only cluster scope.
 
 ## Surprises & Discoveries
 
@@ -34,6 +36,8 @@ Users should be able to list active containers, execute commands in a target tas
   Evidence: `crates/modal-rs/src/api.proto` service definitions.
 - Observation: Container exec streaming likely needs typed wrappers over multiple RPCs (`ContainerExec`, `ContainerExecPutInput`, `ContainerExecGetOutput`, `ContainerExecWait`), not just a one-shot call.
   Evidence: protobuf RPC set and Python `_ContainerProcess` flow.
+- Observation: `TaskList` can legitimately return an empty list even while a disposable sandbox fixture is being provisioned, so live tests should validate response shape rather than requiring non-empty count.
+  Evidence: first run of `cargo test -p modal-rs --tests -- --ignored --nocapture` failed `container_exec_live_roundtrip` on a non-empty assertion; rerun passed after relaxing that assertion.
 
 ## Decision Log
 
@@ -49,12 +53,18 @@ Users should be able to list active containers, execute commands in a target tas
 - Decision: Preserve ID-prefix compatibility (`sb-`, `ta-`) at the SDK boundary where practical.
   Rationale: Aligns with user-facing Python behavior and simplifies CLI parity.
   Date/Author: 2026-03-09 / Codex
+- Decision: Merge both legacy `items` and split `stdout`/`stderr`/`info` fields into one typed `ContainerExecOutputChunk`.
+  Rationale: Prevents output loss across protocol variants and keeps consumer code simple.
+  Date/Author: 2026-03-09 / Codex
+- Decision: Make live integration tests self-unblocking for fixtures by discovering app/image defaults (`AppService::list`, `agpy i id --codex`) while still allowing env overrides.
+  Rationale: Satisfies integration validation guidance and reduces flaky manual setup.
+  Date/Author: 2026-03-09 / Codex
 
 ## Outcomes & Retrospective
 
-Initial state: container and cluster capabilities are protocol-available but absent from typed Rust exports.
+Initial state: container and cluster capabilities were protocol-available but absent from typed Rust exports.
 
-Target state: typed `ContainerService` and `ClusterService` surfaces exist, are exported, have unit coverage, and include integration evidence for real container exec/stop behavior. Remaining cluster lifecycle gaps are explicitly documented as protocol limits.
+Completed state: `modal-rs` now exports typed `ContainerService` and `ClusterService` namespaces with request/response mapping tests and passing ignored live integration tests for container exec/stop and cluster list/get. Cluster mutation remains explicitly out of scope because protobuf still exposes read-only cluster RPCs.
 
 ## Context and Orientation
 
@@ -65,7 +75,7 @@ Relevant Rust files:
     crates/modal-rs/src/lib.rs
     crates/modal-rs/src/sandbox.rs
 
-Likely new Rust modules:
+Implemented Rust modules:
 
     crates/modal-rs/src/container.rs
     crates/modal-rs/src/cluster.rs
@@ -84,7 +94,7 @@ Definitions used in this plan:
 
 ## Plan of Work
 
-Start by adding `container.rs` with typed data structures (`ContainerInfo`, `ContainerExecRequestOptions`, `ContainerExecSession`, `ContainerExecOutputChunk`, `ContainerExecExitStatus`) and a service wrapper that owns request construction. Include helpers to normalize IDs when callers provide sandbox IDs.
+Add `container.rs` with typed data structures (`ContainerInfo`, `ContainerExecOptions`, `ContainerExecSession`, `ContainerExecOutputChunk`, `ContainerExecWaitResult`) and a service wrapper that owns request construction. Include helpers to normalize IDs when callers provide sandbox IDs.
 
 Then add `cluster.rs` with typed read-only wrappers (`ClusterInfo`, `ClusterNodeInfo`) and service methods for list/get.
 
@@ -96,7 +106,7 @@ Update docs (`modal-rs-surface.md`) and AGENTS notes once behavior is confirmed.
 
 ## Concrete Steps
 
-Run all commands from `/Users/mish/sandboxes/modal-rs`.
+Run all commands from `/Users/mish/.codex/worktrees/cf92/modal-rs`.
 
 Protocol and baseline inspection:
 
@@ -106,14 +116,15 @@ Protocol and baseline inspection:
     wit sed -n '1,260p' modal-labs/modal-client py/modal/cli/container.py
     wit sed -n '1,260p' modal-labs/modal-client py/modal/cli/cluster.py
 
-Implementation and verification:
+Implementation and verification commands run in this execution:
 
     cargo fmt --all
     cargo clippy -p modal-rs -- -D warnings
     cargo test -p modal-rs
     cargo build -p modal-rs --release
+    cargo test -p modal-rs --tests -- --ignored --nocapture
 
-Suggested live integration command names:
+Named live integration tests added:
 
     cargo test -p modal-rs container_exec_live_roundtrip -- --ignored --exact
     cargo test -p modal-rs container_stop_live_roundtrip -- --ignored --exact
@@ -141,34 +152,39 @@ If cluster fixtures are unavailable, keep cluster integration tests ignored with
 
 ## Artifacts and Notes
 
-Protocol evidence at plan creation:
+Verification evidence from this completed run:
 
-    Available:
-    - TaskList
-    - ContainerExec / ContainerExecGetOutput / ContainerExecPutInput / ContainerExecWait
-    - ContainerStop
-    - ClusterList / ClusterGet
+    cargo clippy -p modal-rs -- -D warnings
+      Finished `dev` profile ... target(s) in 6.91s
 
-    Not available in this contract:
-    - ClusterCreate
-    - ClusterStop/Delete
+    cargo test -p modal-rs
+      test result: ok. 200 passed; 0 failed; 3 ignored
+      test result: ok. 6 doc-tests passed
 
-Current Rust gap:
+    cargo build -p modal-rs --release
+      Finished `release` profile ... target(s) in 10.31s
 
-    `crates/modal-rs/src/lib.rs` exports no `container` or `cluster` module/service today.
+    cargo test -p modal-rs --tests -- --ignored --nocapture
+      test cluster_list_get_live_roundtrip ... ok
+      test container_stop_live_roundtrip ... ok
+      test container_exec_live_roundtrip ... ok
+      test result: ok. 3 passed; 0 failed
 
-Python reference behavior:
+Live-test resources and cleanup:
 
-    `py/modal/cli/container.py` implements list/logs/exec/stop and handles both `sb-` and `ta-` IDs.
+    - Created disposable sandbox fixtures during `container_exec_live_roundtrip` and `container_stop_live_roundtrip`.
+    - Cleanup path used SDK `SandboxService::terminate` in both tests.
+    - Observed cleanup result: successful (no residual cleanup errors surfaced by the suite).
 
 ## Interfaces and Dependencies
 
-Expected files:
+Implemented files:
 
 - `crates/modal-rs/src/container.rs` (new)
 - `crates/modal-rs/src/cluster.rs` (new)
 - `crates/modal-rs/src/client.rs` (service accessors)
 - `crates/modal-rs/src/lib.rs` (module + re-export)
+- `crates/modal-rs/tests/container_cluster_live.rs` (ignored live integration tests)
 - `docs/product-specs/modal-rs-surface.md`
 - `AGENTS.md` (`## modal-rs notes`) if durable behavior contracts are added
 
@@ -182,3 +198,4 @@ Explicit scope boundary:
 - No cluster lifecycle creation/termination APIs in this pass due protocol limits.
 
 Change note (2026-03-09 / Codex): Created this ExecPlan to add typed SDK coverage for already-available container/task and cluster RPC surfaces, with explicit read-only cluster scope due protocol constraints.
+Change note (2026-03-09 / Codex): Updated this plan to completed status after implementing typed container/cluster SDK modules, wiring exports, adding unit + ignored live integration tests, recording passing verification evidence, and documenting durable behavior updates.

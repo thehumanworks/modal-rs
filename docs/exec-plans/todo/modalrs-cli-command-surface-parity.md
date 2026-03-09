@@ -71,7 +71,7 @@ Local files:
 
 Related plans:
 
-    docs/exec-plans/todo/modalrs-sdk-container-and-cluster-surface.md
+    docs/exec-plans/completed/modalrs-sdk-container-and-cluster-surface.md
     docs/exec-plans/todo/modalrs-storage-and-sandbox-file-management.md  (covers `nfs` + volume lifecycle)
 
 Python references:
@@ -191,7 +191,7 @@ Expected files:
 
 Dependencies:
 
-- Hard dependency for `container`/`cluster` commands: `docs/exec-plans/todo/modalrs-sdk-container-and-cluster-surface.md`
+- Hard dependency for `container`/`cluster` commands: `docs/exec-plans/completed/modalrs-sdk-container-and-cluster-surface.md`
 - No dependency for app/dict/billing command additions.
 
 Explicit non-goals:

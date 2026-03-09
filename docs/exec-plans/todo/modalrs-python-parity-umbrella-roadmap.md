@@ -94,7 +94,7 @@ Existing active parity plans already in repo:
 New plans added by this roadmap:
 
     docs/exec-plans/todo/modalrs-sdk-function-authoring-and-map-parity.md
-    docs/exec-plans/todo/modalrs-sdk-container-and-cluster-surface.md
+    docs/exec-plans/completed/modalrs-sdk-container-and-cluster-surface.md
     docs/exec-plans/todo/modalrs-cli-run-deploy-serve-launch-parity.md
     docs/exec-plans/todo/modalrs-cli-command-surface-parity.md
 
@@ -202,7 +202,7 @@ Protocol limitation snapshot:
 Primary parity plan set:
 
 - `docs/exec-plans/todo/modalrs-sdk-function-authoring-and-map-parity.md` (new)
-- `docs/exec-plans/todo/modalrs-sdk-container-and-cluster-surface.md` (new)
+- `docs/exec-plans/completed/modalrs-sdk-container-and-cluster-surface.md` (completed)
 - `docs/exec-plans/todo/modalrs-image-sdk-and-cli-parity.md` (existing)
 - `docs/exec-plans/todo/modalrs-storage-and-sandbox-file-management.md` (existing)
 - `docs/exec-plans/todo/modalrs-shell-flow.md` (existing)

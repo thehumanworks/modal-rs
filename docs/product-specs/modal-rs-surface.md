@@ -16,6 +16,8 @@ coverage matters, `crates/modal-rs/src/lib.rs` is authoritative.
 - Config: low-level profile/config helpers in the public `config` module (`ModalConfig`, `ModalProfile`, `read_modal_config`, profile activation and selection helpers)
 - Domains: `DomainService`, `DomainInfo`, `DomainCreateResult`, DNS/certificate status helpers
 - Functions: `Function`, `FunctionService`, invocation (`FunctionCall`), control-plane helpers (`FunctionCurrentStats`, `FunctionSchedulingParams`, `FunctionCallGraph*`)
+- Containers/tasks: `ContainerService`, `ContainerInfo`, typed exec session (`ContainerExecSession`) with output/input/wait wrappers (`ContainerExecOutput*`, `ContainerExecInput`)
+- Clusters: `ClusterService`, `ClusterInfo`, `ClusterNodeInfo`
 - Images: `Image`, `ImageService`, `ImageDockerfileCommandsOptions`, authenticated registry constructors
 - Mounts: `Mount`, `MountService`, `MountUploadFile`
 - Network file systems: `NetworkFileSystem`, `NetworkFileSystemService`, file/listing helpers
@@ -61,6 +63,8 @@ coverage matters, `crates/modal-rs/src/lib.rs` is authoritative.
 - Environment management now includes create, get-or-create, update, list, and delete helpers.
 - Function calls prefer CBOR when supported by metadata and fall back to Pickle.
 - Function control now includes current stats, scheduling/autoscaler overrides, and server-side function-call graph lookup.
+- Container/task support now wraps `TaskList`, `ContainerExec`, `ContainerExecGetOutput`, `ContainerExecPutInput`, `ContainerExecWait`, and `ContainerStop` through typed `ContainerService` APIs. Task-targeting accepts both `ta-...` task IDs and `sb-...` sandbox IDs (resolved to task IDs internally).
+- Cluster support now wraps read-only `ClusterList` and `ClusterGet` through typed `ClusterService` APIs.
 - Image registry support now includes typed constructors for static credentials, AWS ECR, and GCP Artifact Registry via `ImageRegistryConfig`.
 - Large function payloads move through blob upload (`BlobCreate`) when inline limits are exceeded.
 - Mount file upload and network-file-system file read/write use blob transfer once payloads exceed 4 MiB, matching Modal's large-file split between gRPC and blob storage.
@@ -82,4 +86,5 @@ coverage matters, `crates/modal-rs/src/lib.rs` is authoritative.
 - A Rust equivalent of Python's decorator-based app authoring (`App.function`, ASGI/WSGI/FastAPI/web endpoint helpers, batching decorators) remains out of scope until the crate has a coherent function-definition and packaging story.
 - Raw `MapAwait` / `MapCheckInputs` / `MapStartOrContinue` orchestration RPCs remain unwrapped until the SDK grows a higher-level async-map surface.
 - Proxy create/delete/IP attach-remove RPCs remain intentionally unwrapped pending product-policy alignment with the public Modal SDKs.
+- Cluster lifecycle mutation remains out of scope in this SDK pass because the current proto contract exposes read-only cluster RPCs (`ClusterList`, `ClusterGet`) but not create/stop/delete operations.
 - `crates/agi` behavior and CLI APIs are intentionally out of scope for this spec set.
