@@ -137,11 +137,6 @@ struct ManagedVolume {
     managed: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct InitRepoFromGithubResult {
-    status: String,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct LocalCodexAuth {
     source_path: PathBuf,
@@ -227,12 +222,19 @@ pub async fn codex_up(
     .await?;
 
     if let Some(repo) = repo.as_deref()
-        && let Err(err) =
-            init_repo_from_github(client, environment, sandbox.id(), repo, &branch, &workdir).await
+        && let Err(err) = spawn_repo_bootstrap_from_github(
+            client,
+            environment,
+            sandbox.id(),
+            repo,
+            &branch,
+            &workdir,
+        )
+        .await
     {
         let _ = sandbox.terminate(client).await;
         return Err(err).context(format!(
-            "repository bootstrap failed for sandbox `{}`",
+            "failed to schedule repository bootstrap for sandbox `{}`",
             sandbox.id()
         ));
     }
@@ -607,7 +609,7 @@ fn codex_auth_path_from_roots(codex_home: Option<&Path>, home: Option<&Path>) ->
     Ok(home.join(".codex").join("auth.json"))
 }
 
-async fn init_repo_from_github(
+async fn spawn_repo_bootstrap_from_github(
     client: &mut ModalClient,
     environment: &str,
     sandbox_id: &str,
@@ -623,8 +625,10 @@ async fn init_repo_from_github(
             FunctionFromNameOptions::default().with_environment_name(environment),
         )
         .await?;
-    let response: InitRepoFromGithubResult = function
-        .remote(
+    // Return as soon as Modal accepts the async clone task instead of waiting for the
+    // repo checkout to finish inside the sandbox.
+    let _ = function
+        .spawn(
             client,
             (
                 sandbox_id.to_string(),
@@ -637,12 +641,6 @@ async fn init_repo_from_github(
             ),
         )
         .await?;
-    if response.status != "ok" {
-        bail!(
-            "`{INIT_REPO_FROM_GITHUB_FUNCTION}` returned unexpected status `{}`",
-            response.status
-        );
-    }
     Ok(())
 }
 

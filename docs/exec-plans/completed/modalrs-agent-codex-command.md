@@ -100,8 +100,8 @@ The first iteration is intentionally narrow. It only targets Codex. It uses exis
   Rationale: the request defines lifecycle/default flags only for `up`. Implicit sandbox creation for task commands would introduce another layer of defaults, cleanup policy, and ambiguity that is not specified here. Requiring an explicit target keeps the first iteration predictable.
   Date/Author: 2026-03-10 / Codex
 
-- Decision: Make `agent codex up --repo` perform a synchronous clone in this first iteration, even though the existing ADR for a different agents surface prefers asynchronous bootstrap.
-  Rationale: this CLI does not yet define a bootstrap-status or wait command. A synchronous clone produces a ready workdir immediately, which is the safer contract for the first user-facing iteration. If startup latency becomes a problem, async bootstrap can be added later with explicit status reporting.
+- Decision: Make `agent codex up --repo` schedule repo bootstrap asynchronously via a spawned `agpy-remote.init_repo_from_github` function call.
+  Rationale: startup latency for `agent codex up` matters more than waiting for checkout completion in the CLI path. The CLI can still fail fast when the background bootstrap cannot be enqueued, while returning the sandbox ID immediately after Modal accepts the clone task.
   Date/Author: 2026-03-10 / Codex
 
 - Decision: Use the default Modal app name `modalrs-agent` for CLI-managed Codex sandboxes.
@@ -208,7 +208,7 @@ Implement managed workdir volume behavior next. When `--with-volume` is present,
 
 The exact tag names should use a stable `modalrs-agent-*` prefix, for example `modalrs-agent-kind=codex` and `modalrs-agent-volume-managed=true`. Keep the tag names ASCII and document them in code comments near the helper that writes them.
 
-For `up`, build on the existing sandbox creation APIs instead of inventing a second lifecycle stack. Reuse the current secret-name resolution pattern from `crates/modalrs-cli/src/ops/mod.rs`. Pass `env`, `workdir`, timeout, idle-timeout, and PTY-adjacent settings into `SandboxOptions`. Ensure port 22 is open so future SSH or shell workflows remain compatible with these agent sandboxes. After the sandbox exists, if `--repo` was provided, call the deployed `agpy-remote.init_repo_from_github` helper synchronously and wait for it to complete before returning from `up`.
+For `up`, build on the existing sandbox creation APIs instead of inventing a second lifecycle stack. Reuse the current secret-name resolution pattern from `crates/modalrs-cli/src/ops/mod.rs`. Pass `env`, `workdir`, timeout, idle-timeout, and PTY-adjacent settings into `SandboxOptions`. Ensure port 22 is open so future SSH or shell workflows remain compatible with these agent sandboxes. After the sandbox exists, if `--repo` was provided, call the deployed `agpy-remote.init_repo_from_github` helper asynchronously with `Function::spawn` and return after the clone task has been accepted instead of waiting for checkout completion.
 
 For `down`, list current sandboxes in the active environment and filter them by the `modalrs-agent-kind=codex` tag unless specific `--sandbox-id` values were supplied. Terminate those sandboxes. If `--cleanup-volume` is present, inspect the sandbox tags first and delete the tagged volume only when the tags say it is CLI-managed. If a requested sandbox has no tags, or the tags say the volume is reused rather than managed, terminate the sandbox but skip volume deletion and print that decision.
 
@@ -285,7 +285,7 @@ Acceptance is behavioral, not structural. The implementation is complete only wh
 
 1. Run `modalrs agent codex up` with no `--image-id` and get a Codex-ready sandbox using the default image resolved from the cached `modal_rs::agent_images` Codex image ID without triggering a build.
 2. Run `modalrs agent codex up --with-volume NAME` and get a sandbox whose workdir is backed by that volume.
-3. Run `modalrs agent codex up --repo OWNER/REPO` and observe that the repository has been cloned into the derived workdir before `up` returns.
+3. Run `modalrs agent codex up --repo OWNER/REPO` and observe that `up` returns the sandbox ID promptly while the repository is cloned into the derived workdir shortly afterward.
 4. Run `modalrs agent codex exec --sandbox-id sb-... "..."` and see buffered Codex output returned via sandbox exec.
 5. Run `modalrs agent codex stream --sandbox-id sb-... "..."` and see live output chunks via sandbox exec.
 6. Run `modalrs agent codex spawn --sandbox-id sb-... "..."` and receive a task ID that is a Modal function-call ID.
@@ -403,7 +403,7 @@ Keep helper functions private unless they are reused elsewhere. Private helpers 
 - managed volume ensure/create detection
 - sandbox tag writing and tag-based sandbox filtering
 - Codex auth bootstrap through `agpy-remote.setup_codex_auth`
-- synchronous repo bootstrap through `agpy-remote.init_repo_from_github`
+- asynchronous repo bootstrap dispatch through `agpy-remote.init_repo_from_github`
 - remote function lookup/spawn for `agpy-remote.codex_exec`
 
 If the existing public `agent_images` helpers are too awkward for CLI code, the only SDK addition allowed in this first iteration is one narrow non-building lookup helper, for example:

@@ -219,6 +219,7 @@ with explicit status markers.
 - **modalrs CLI command surface parity**
   - `crates/modalrs-cli/src/cli.rs` now includes `app rollback`, `app dashboard`, `dict`, `container`, `billing report`, and hidden `cluster` command families.
   - `crates/modalrs-cli/src/cli.rs` now includes `agent codex up|down|exec|stream|spawn|poll`; `up` creates sandboxes under the default app name `modalrs-agent`, tags managed sandboxes with stable `modalrs-agent-*` metadata, resolves the default Codex image through the cached `modal_rs::agent_images` lookup without building, uploads Codex auth from the caller’s local `$CODEX_HOME/auth.json` or `~/.codex/auth.json` into `/root/.codex/auth.json`, and auto-attaches the `github` secret when `--repo` bootstrap is requested.
+ - `crates/modalrs-cli/src/ops/agent.rs` schedules `agpy-remote.init_repo_from_github` with `Function::spawn` during `agent codex up --repo ...` and returns after the background clone is accepted; the sandbox ID can be printed before checkout finishes inside the sandbox.
   - `crates/modalrs-cli/src/ops/agent.rs` treats `spawn` task ids as Modal function-call ids (`fc-...`), syncs Codex auth from the caller’s local machine into the target sandbox before `exec`/`stream`/`spawn`, and still uses deployed `agpy-remote` helpers for repo clone bootstrap and remote task execution.
   - `app dashboard` opens object-ID URLs (`https://modal.com/id/<app-id>`), with `--no-open` for automation-friendly URL printing.
   - `dict clear` / `dict delete` require explicit confirmation unless `--yes` is supplied.
