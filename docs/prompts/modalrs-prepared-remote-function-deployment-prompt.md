@@ -5,17 +5,17 @@ Pick up this exact execution plan and complete it end to end in this run:
 
 - Plan file: `docs/exec-plans/todo/modalrs-prepared-remote-function-deployment.md`
 - Plan title: `modal-rs Prepared Remote Function Deployment`
-- Goal: add a coherent Rust-native deployment pipeline for prepared remote-function artifacts so SDK users can deploy a function artifact, publish it, and invoke it without manually orchestrating the low-level control-plane RPC sequence.
+- Goal: add a coherent Rust-native deployment pipeline for prepared remote-function artifacts so SDK users can deploy a function artifact, release it to the workspace, and invoke it without manually orchestrating the low-level control-plane RPC sequence.
 
 Context:
 
 - This plan is explicitly scoped to prepared artifacts, not automatic packaging of local Rust code.
 - The repo already has typed authoring payloads in `function_authoring.rs`, app lifecycle wrappers in `app.rs`, and invocation APIs in `function.rs`; the missing seam is the deployment pipeline.
-- This plan changes the published `modal-rs` crate surface. Treat version bump and publish as part of “done”.
+- This plan changes the published `modal-rs` crate surface. Do not require a `Cargo.toml` version bump as part of this task because agents may work in parallel and version edits can conflict. Treat PR handoff, plus a clear note about any later release coordination, as part of “done”.
 
 Objectives:
 
-1. Move `docs/exec-plans/todo/modalrs-prepared-remote-function-deployment.md` to `docs/exec-plans/active/` immediately when you begin execution.
+1. Create a feature branch from local `main` (for example `feature/<task-name>`), switch to it, then move `docs/exec-plans/todo/modalrs-prepared-remote-function-deployment.md` to `docs/exec-plans/active/` immediately when you begin execution.
 2. Read the full plan and all plausibly affected files before editing. Start with:
    - `crates/modal-rs/src/function_authoring.rs`
    - `crates/modal-rs/src/function.rs`
@@ -37,7 +37,7 @@ Objectives:
    - `python3 scripts/validate-agent-harness.py` if docs or harness guidance changed
 8. Run the tightest meaningful live validation for the new deployment path before finishing. Add an ignored live test if needed, invoke the deployed function, and clean up the app/deployment resources.
 9. Update `docs/product-specs/modal-rs-surface.md`, design docs, architecture/docs, and `AGENTS.md` when the public API or durable behavior changes.
-10. Bump `crates/modal-rs/Cargo.toml`, create a surgical commit, push the branch, and complete the crate publish path once verification passes.
+10. Do not require a `Cargo.toml` version bump in this task. Instead, create a surgical commit, push the feature branch, open a PR once verification passes, and note any later release coordination needed for the published crate surface.
 11. When the plan is fully implemented, verified, released, and documented, move it from `docs/exec-plans/active/` to `docs/exec-plans/completed/` before you finish.
 
 Important constraints:
@@ -63,20 +63,20 @@ Important constraints:
 </output_contract>
 
 <completeness_contract>
-- Treat the task as incomplete until the deployment pipeline is implemented, verified, documented, version-bumped, committed, pushed, and published or explicitly marked [blocked].
-- Keep an internal checklist covering API design, implementation, offline tests, live validation, cleanup, docs, versioning, commit, push, publish, and ExecPlan maintenance.
+- Treat the task as incomplete until the deployment pipeline is implemented, verified, documented, committed, pushed, PR-opened, and release-ready or explicitly marked [blocked].
+- Keep an internal checklist covering API design, implementation, offline tests, live validation, cleanup, docs, commit, push, PR status, and ExecPlan maintenance.
 - If any item cannot be completed, mark it [blocked] and state exactly what was attempted and what remains.
 </completeness_contract>
 
 <tool_persistence_rules>
 - Keep calling tools until the task is complete and verification passes.
 - If a test, live run, or lookup fails, do not stop after the first attempt; inspect the failure, adjust, retry, and keep the plan updated.
-- Do not stop after API code lands; continue through verification, documentation, release, commit, push, and publish.
+- Do not stop after API code lands; continue through verification, documentation, commit, push, and PR handoff.
 </tool_persistence_rules>
 
 <dependency_checks>
 - Before editing, inspect the full plan, relevant code, `git status --porcelain`, the current branch, remotes, current crate version, and any design docs that define scope boundaries.
-- Before publishing, verify that `crates/modal-rs/Cargo.toml` has the intended version bump and that release notes/docs reflect the new public surface.
+- Before PR handoff, verify that docs/release notes reflect the new public surface and call out any later release coordination needed without editing versions in this branch.
 - Before finalizing, confirm the plan file has been updated and moved to `completed/`.
 </dependency_checks>
 
@@ -91,14 +91,14 @@ Before finalizing, check:
 2. Did you run all required offline quality gates?
 3. Did you run the tightest meaningful live deploy-then-invoke validation and clean up created resources?
 4. Did you update design docs, product specs, and AGENTS durable notes where the public API changed?
-5. Did you bump `modal-rs`, commit, push, and publish?
+5. Did you call out any later release coordination needs, commit, push, and open a PR?
 6. Did you move the plan to `completed/` only after all of the above passed?
 </verification_loop>
 
 <action_safety>
-- Pre-flight external side effects in one or two lines before commit, push, and publish.
+- Pre-flight external side effects in one or two lines before commit, push, and PR creation.
 - After each external side effect, confirm the exact outcome.
-- If publish is blocked, record the exact blocking command, error, and any successful fallback verification you performed first.
+- If PR/release is blocked, record the exact blocking command, error, and any successful fallback verification you performed first.
 </action_safety>
 
 Success criteria:
@@ -106,4 +106,4 @@ Success criteria:
 - `docs/exec-plans/completed/modalrs-prepared-remote-function-deployment.md` exists with updated `Progress`, `Decision Log`, `Outcomes`, and validation artifacts.
 - The `modal-rs` public API includes a prepared-artifact deployment helper with tests and docs.
 - At least one ignored live integration test proves deploy-by-name then invoke behavior and records cleanup.
-- `crates/modal-rs/Cargo.toml` is version-bumped, the work is committed and pushed, and the publish flow is complete or explicitly [blocked] with grounded evidence.
+- The work is committed and pushed, the PR handoff is complete or explicitly [blocked] with grounded evidence, and any later release coordination is called out.

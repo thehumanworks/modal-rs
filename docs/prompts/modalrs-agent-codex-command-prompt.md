@@ -11,11 +11,11 @@ Context:
 
 - This is a runtime-changing CLI feature. Treat live validation as mandatory, not optional.
 - The plan already fixes the intended first-iteration scope: tag-based managed cleanup, direct exec/stream through Rust sandbox exec, remote spawn/poll through deployed `agpy-remote` helpers, and default Codex image resolution through `modal_rs::agent_images` without implicit builds.
-- `modalrs-cli` is `publish = false`; do not invent a crates.io release for it. If implementation changes the published `modal-rs` crate surface, bump and publish `modal-rs`. If work remains CLI-only, bump the relevant crate version(s), commit, push, and explicitly report that crates.io publish is not applicable because `modalrs-cli` is not published.
+- `modalrs-cli` is `publish = false`; do not require crates.io release for it. Do not require `Cargo.toml` version bumps as part of this task because agents may work in parallel and version edits can conflict. If implementation changes the published `modal-rs` crate surface, note that release coordination may be needed later, but keep this task focused on code, validation, and feature-branch PR flow.
 
 Objectives:
 
-1. Move `docs/exec-plans/todo/modalrs-agent-codex-command.md` to `docs/exec-plans/active/` immediately when you begin execution.
+1. Create a feature branch from local `main` (for example `feature/<task-name>`), switch to it, then move `docs/exec-plans/todo/modalrs-agent-codex-command.md` to `docs/exec-plans/active/` immediately when you begin execution.
 2. Read the full plan and all plausibly affected files before editing. Start with:
    - `crates/modalrs-cli/src/cli.rs`
    - `crates/modalrs-cli/src/ops/mod.rs`
@@ -39,7 +39,7 @@ Objectives:
    - `python3 scripts/validate-agent-harness.py`
 7. Run the tightest meaningful live validation before finishing. Add ignored tests if they do not exist yet, run them, record resources created, and clean them up.
 8. Update `docs/product-specs/modal-rs-surface.md`, `AGENTS.md`, and any other durable docs when behavior or operator expectations change.
-9. Update crate version(s) appropriately. If `modal-rs` public surface changed, bump `crates/modal-rs/Cargo.toml`, commit, push the branch, and complete the publish path. If `modal-rs` did not change, still bump the relevant non-published crate version if repo conventions require it, commit, push, and explain why crates.io publish does not apply.
+9. Do not treat crate version updates as required in this task. If changed public surface implies later release coordination, note that explicitly, but do not edit `Cargo.toml` solely for version bumps. In all cases: commit changes, push the feature branch, and open a PR for review.
 10. When the plan is fully implemented, verified, released as applicable, and documented, move it from `docs/exec-plans/active/` to `docs/exec-plans/completed/` before you finish.
 
 Important constraints:
@@ -66,8 +66,8 @@ Important constraints:
 </output_contract>
 
 <completeness_contract>
-- Treat the task as incomplete until the plan is implemented, verified, documented, committed, pushed, and release work is completed or explicitly marked [blocked].
-- Keep an internal checklist covering code, tests, live validation, cleanup, docs, versioning, commit, push, and publish applicability.
+- Treat the task as incomplete until the plan is implemented, verified, documented, committed, pushed, PR-opened, and release-readiness is complete or explicitly marked [blocked].
+- Keep an internal checklist covering code, tests, live validation, cleanup, docs, commit, push, PR status, and release applicability.
 - If any item cannot be completed, mark it [blocked] and state exactly what was attempted and what is still missing.
 </completeness_contract>
 
@@ -79,7 +79,7 @@ Important constraints:
 
 <dependency_checks>
 - Before editing, inspect the full plan, the relevant code, `git status --porcelain`, current branch, remotes, affected crate manifests, and publish applicability.
-- Before publishing, determine which crate(s) changed, whether they are published artifacts, and whether version bumps are required.
+- Before branch/PR handoff, determine which crate(s) changed, whether they are published artifacts, and whether any later release coordination should be called out without editing versions in this branch.
 - Before finalizing, confirm the plan file has been updated and moved to `completed/` if the task is truly done.
 </dependency_checks>
 
@@ -94,14 +94,14 @@ Before finalizing, check:
 2. Did you run all applicable offline quality gates?
 3. Did you run the tightest meaningful live validation and clean up all created resources?
 4. Did you update docs and AGENTS durable notes where behavior changed?
-5. Did you update version(s), create a commit, push the branch, and complete publish work if applicable?
+5. Did you call out any later release coordination needs, create a commit, push the branch, and open a PR if release work is applicable?
 6. Did you move the plan to `completed/` only after all of the above passed?
 </verification_loop>
 
 <action_safety>
-- Pre-flight external side effects in one or two lines before commit, push, and publish.
+- Pre-flight external side effects in one or two lines before commit, push, and PR creation.
 - After each external side effect, confirm the exact outcome.
-- If publish is not applicable, say so explicitly and ground it in repo facts such as `publish = false`.
+- If PR/release is not applicable, say so explicitly and ground it in repo facts such as `publish = false`.
 </action_safety>
 
 Success criteria:
@@ -111,4 +111,4 @@ Success criteria:
 - Runtime behavior has meaningful ignored live integration coverage or an explicitly justified manual smoke test.
 - All created Modal resources are cleaned up, or any cleanup failures are precisely reported.
 - Commit and push are complete.
-- Version bump and publish work are complete if applicable; otherwise the response explains precisely why publish does not apply.
+- PR handoff work is complete, and any later release coordination is called out if applicable.
