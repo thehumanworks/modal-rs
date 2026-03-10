@@ -15,16 +15,18 @@ use modal_rs::app::AppListOptions;
 use modal_rs::{
     App, AppLogsOptions, AppOptions, AppStopSource, ClusterListOptions, ContainerExecOptions,
     ContainerExecOutputOption, ContainerExecOutputOptions, ContainerListOptions, ContainerPtyInfo,
-    DictCreateOptions, DictDeleteOptions, DictListOptions, Image, ModalClient, QueueClearOptions,
-    QueueCreateOptions, QueueDeleteOptions, QueueGetOptions, QueueIterateOptions, QueueLenOptions,
-    QueueListOptions, QueuePutOptions, SandboxFilesystem, SandboxInfo, SandboxListOptions,
-    SandboxLogsOptions, SandboxOptions, SandboxSshInfo, SandboxSshOptions, SecretDeleteOptions,
-    SecretFromNameOptions, SecretInfo, SecretListOptions, VolumeCopyOptions, VolumeDownloadOptions,
-    VolumeFileEntry, VolumeListFilesOptions, VolumeListOptions, VolumeRemoveOptions,
-    VolumeUploadFile, VolumeUploadOptions, WorkspaceBillingReportOptions,
+    DictCreateOptions, DictDeleteOptions, DictListOptions, FunctionCall, Image, ModalClient,
+    QueueClearOptions, QueueCreateOptions, QueueDeleteOptions, QueueGetOptions,
+    QueueIterateOptions, QueueLenOptions, QueueListOptions, QueuePutOptions, SandboxFilesystem,
+    SandboxInfo, SandboxListOptions, SandboxLogsOptions, SandboxOptions, SandboxSshInfo,
+    SandboxSshOptions, SandboxTag, SecretDeleteOptions, SecretFromNameOptions, SecretInfo,
+    SecretListOptions, VolumeCopyOptions, VolumeDownloadOptions, VolumeFileEntry,
+    VolumeListFilesOptions, VolumeListOptions, VolumeRemoveOptions, VolumeUploadFile,
+    VolumeUploadOptions, WorkspaceBillingReportOptions,
 };
 use prost_types::Timestamp;
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::ops::files::{
@@ -201,9 +203,10 @@ pub struct EnvironmentSummary {
 }
 
 #[derive(Debug, Clone)]
-pub struct SandboxCreateInput {
+pub struct SandboxUpInput {
     pub app_name: String,
     pub image_id: String,
+    pub agent_name: Option<String>,
     pub name: Option<String>,
     pub encrypted_ports: Vec<u32>,
     pub unencrypted_ports: Vec<u32>,
@@ -219,6 +222,22 @@ pub struct SandboxSshInput {
     pub identity_file: Option<String>,
     pub use_default_pubkey_sources: bool,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum FunctionCallPollStatus {
+    Pending,
+    Completed,
+    Expired,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FunctionCallPollResult<T> {
+    pub function_id: String,
+    pub status: FunctionCallPollStatus,
+    pub result: Option<T>,
+}
+
+const SANDBOX_AGENT_TAG_NAME: &str = "modalrs-agent-kind";
 
 pub async fn list_apps(client: &mut ModalClient, environment: &str) -> Result<Vec<AppSummary>> {
     let apps = client
@@ -345,14 +364,15 @@ pub async fn list_sandboxes(
     Ok(sandboxes.into_iter().map(map_sandbox_info).collect())
 }
 
-pub async fn create_sandbox(
+pub async fn up_sandbox(
     client: &mut ModalClient,
     environment: &str,
-    input: SandboxCreateInput,
+    input: SandboxUpInput,
 ) -> Result<String> {
-    let SandboxCreateInput {
+    let SandboxUpInput {
         app_name,
         image_id,
+        agent_name,
         name,
         encrypted_ports,
         unencrypted_ports,
@@ -395,7 +415,43 @@ pub async fn create_sandbox(
         options = options.with_secrets(secrets);
     }
     let sandbox = client.sandbox().create(&app, &image, options).await?;
+    if let Some(agent_name) = normalize_optional_value(agent_name.as_deref()) {
+        sandbox
+            .set_tags(
+                client,
+                vec![SandboxTag::new(SANDBOX_AGENT_TAG_NAME, agent_name)],
+            )
+            .await?;
+    }
     Ok(sandbox.id().to_string())
+}
+
+pub async fn poll_function_call<Ret>(
+    client: &mut ModalClient,
+    function_id: &str,
+) -> Result<FunctionCallPollResult<Ret>>
+where
+    Ret: DeserializeOwned,
+{
+    let mut call = FunctionCall::from_id(client, function_id).await?;
+    match call.poll::<Ret>(client).await {
+        Ok(Some(result)) => Ok(FunctionCallPollResult {
+            function_id: function_id.to_string(),
+            status: FunctionCallPollStatus::Completed,
+            result: Some(result),
+        }),
+        Ok(None) => Ok(FunctionCallPollResult {
+            function_id: function_id.to_string(),
+            status: FunctionCallPollStatus::Pending,
+            result: None,
+        }),
+        Err(err) if is_output_expired_error(&err) => Ok(FunctionCallPollResult {
+            function_id: function_id.to_string(),
+            status: FunctionCallPollStatus::Expired,
+            result: None,
+        }),
+        Err(err) => Err(err.into()),
+    }
 }
 
 pub async fn terminate_sandbox(client: &mut ModalClient, sandbox_id: &str) -> Result<()> {
@@ -1850,6 +1906,23 @@ fn normalize_secret_names(secret_names: &[String]) -> Vec<String> {
         }
     }
     normalized
+}
+
+fn normalize_optional_value(value: Option<&str>) -> Option<&str> {
+    value.and_then(|item| {
+        let trimmed = item.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed)
+        }
+    })
+}
+
+fn is_output_expired_error(err: &modal_rs::Error) -> bool {
+    err.to_string()
+        .to_ascii_lowercase()
+        .contains("output expired")
 }
 
 fn normalize_send_env_keys(keys: &[String]) -> Vec<String> {
