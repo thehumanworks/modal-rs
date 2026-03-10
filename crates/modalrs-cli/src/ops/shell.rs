@@ -873,23 +873,34 @@ pub fn parse_shell_command(cmd: Option<&str>) -> Result<(Vec<String>, bool)> {
 }
 
 pub async fn run_shell(client: &mut ModalClient, request: ShellRequest) -> Result<()> {
-    let sandbox = client.sandbox().from_id(&request.sandbox_id).await?;
-
     let mut exec_options = SandboxExecOptions::new(request.command)
         .with_task_wait_timeout(request.task_wait_timeout_secs);
     if request.pty {
         exec_options = exec_options.with_pty_info(build_shell_pty_info());
     }
 
+    run_exec_stream(
+        client,
+        &request.sandbox_id,
+        exec_options,
+        request.cmd_provided,
+    )
+    .await
+}
+
+pub async fn run_exec_stream(
+    client: &mut ModalClient,
+    sandbox_id: &str,
+    exec_options: SandboxExecOptions,
+    cmd_provided: bool,
+) -> Result<()> {
+    let sandbox = client.sandbox().from_id(sandbox_id).await?;
+    let flush_output_each_chunk = exec_options.pty_info.is_some();
+
     let mut exec_stream = sandbox
         .exec_stream(client, exec_options)
         .await
-        .with_context(|| {
-            format!(
-                "failed to start shell exec in sandbox '{}'",
-                request.sandbox_id
-            )
-        })?;
+        .with_context(|| format!("failed to start shell exec in sandbox '{sandbox_id}'"))?;
 
     let stdout_stream = exec_stream
         .take_stdout()
@@ -901,16 +912,15 @@ pub async fn run_shell(client: &mut ModalClient, request: ShellRequest) -> Resul
         .take_wait()
         .context("shell exec did not expose wait handle")?;
 
-    let flush_output_each_chunk = request.pty;
     let stdout_task = tokio::spawn(forward_stdout(stdout_stream, flush_output_each_chunk));
     let stderr_task = tokio::spawn(forward_stderr(stderr_stream, flush_output_each_chunk));
 
-    let stdin_task = if request.cmd_provided {
+    let stdin_task = if cmd_provided {
         exec_stream.close_stdin().await?;
         None
     } else {
-        let use_raw_terminal = request.pty && io::stdin().is_terminal();
-        let stdin_batch_config = StdinBatchConfig::for_session(request.pty);
+        let use_raw_terminal = flush_output_each_chunk && io::stdin().is_terminal();
+        let stdin_batch_config = StdinBatchConfig::for_session(flush_output_each_chunk);
         Some(tokio::spawn(pipe_stdin_batched(
             exec_stream,
             use_raw_terminal,

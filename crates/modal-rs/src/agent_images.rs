@@ -320,6 +320,15 @@ pub async fn get_image_id(
     dict.get::<String>(name).await
 }
 
+/// Get the latest stored image ID for the given agent image kind without building.
+pub async fn get_agent_image_id(
+    client: &mut ModalClient,
+    environment: &str,
+    kind: AgentImageKind,
+) -> Result<Option<String>> {
+    get_image_id(client, environment, kind.key()).await
+}
+
 /// Store an image ID for the given name.
 pub async fn set_image_id(
     client: &mut ModalClient,
