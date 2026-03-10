@@ -24,7 +24,7 @@ modal-rs/
 │   │   ├── cloud_bucket_mount.rs  # typed external bucket mount config
 │   │   ├── container.rs           # container/task list/exec/stop APIs
 │   │   ├── domain.rs              # custom-domain management
-│   │   ├── function.rs            # function lookup/invoke/spawn
+│   │   ├── function.rs            # function lookup/invoke/spawn + prepared-artifact deployment
 │   │   ├── image.rs               # image builder abstractions
 │   │   ├── mount.rs               # explicit mount objects + upload flows
 │   │   ├── network_file_system.rs # shared-volume APIs under product-facing naming
@@ -56,6 +56,7 @@ modal-rs/
 
 - Prefer typed option structs with `Default` for additive API evolution.
 - Keep data-only authoring metadata (`Schedule`, `Retries`, `SchedulerPlacement`) separate from RPC service namespaces until the crate has a Rust-native function-definition story.
+- Keep prepared remote-function deployment in `src/function.rs` as a composition layer over `src/function_authoring.rs` and `src/app.rs`; do not blur that boundary into automatic local Rust packaging.
 - Keep protobuf definitions in `src/*.proto`; do not hand-edit generated output.
 - Keep serialization parity for Dict/function payloads explicit (CBOR/Pickle handling).
 - Keep sandbox lifecycle APIs typed in `src/sandbox.rs`; wrap control-plane snapshot/connectivity RPCs and task-router directory helpers without exposing raw protobuf responses.

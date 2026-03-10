@@ -24,11 +24,16 @@ use crate::api::{
     FunctionCallFromIdRequest, FunctionGetCallGraphRequest, FunctionGetCurrentStatsRequest,
     FunctionGetOutputsItem, FunctionGetOutputsRequest, FunctionGetRequest, FunctionInput,
 };
-use crate::client::ModalClient;
+use crate::app::{
+    App, AppDeployOptions, AppDeployResult, AppPublishOptions, AppPublishResult, AppService,
+    AppSetObjectsOptions,
+};
+use crate::client::{AppOptions, ModalClient};
 use crate::error::{Error, Result};
 use crate::function_authoring::{
     ClassCreateResult, ClassCreateSpec, FunctionCreateResult, FunctionCreateSpec,
-    FunctionPrecreateResult, FunctionPrecreateSpec,
+    FunctionCreateWarning, FunctionDefinition, FunctionHandleInfo, FunctionPrecreateResult,
+    FunctionPrecreateSpec,
 };
 use crate::{cbor, pickle};
 
@@ -50,6 +55,91 @@ impl FunctionFromNameOptions {
         self.environment_name = Some(environment_name.into());
         self
     }
+}
+
+/// Release strategy for a prepared function deployment.
+#[derive(Debug, Clone)]
+pub enum PreparedFunctionReleaseMode {
+    /// Publish the function through `AppPublish`.
+    Publish(Box<AppPublishOptions>),
+    /// Deploy the function through `AppSetObjects` + `AppDeploy`.
+    Deploy(Box<AppDeployOptions>),
+}
+
+impl Default for PreparedFunctionReleaseMode {
+    fn default() -> Self {
+        Self::Publish(Box::default())
+    }
+}
+
+/// Input for `FunctionService::deploy_prepared`.
+#[derive(Debug, Clone)]
+pub struct PreparedFunctionDeploymentSpec {
+    pub app_name: String,
+    pub function_tag: String,
+    pub definition: FunctionDefinition,
+    pub environment_name: Option<String>,
+    pub existing_function_id: Option<String>,
+    pub release: PreparedFunctionReleaseMode,
+}
+
+impl PreparedFunctionDeploymentSpec {
+    /// Create a prepared deployment spec for one function tag in one app.
+    pub fn new(
+        app_name: impl Into<String>,
+        function_tag: impl Into<String>,
+        definition: FunctionDefinition,
+    ) -> Self {
+        Self {
+            app_name: app_name.into(),
+            function_tag: function_tag.into(),
+            definition,
+            environment_name: None,
+            existing_function_id: None,
+            release: PreparedFunctionReleaseMode::default(),
+        }
+    }
+
+    /// Override the Modal environment name.
+    pub fn with_environment_name(mut self, environment_name: impl Into<String>) -> Self {
+        self.environment_name = Some(environment_name.into());
+        self
+    }
+
+    /// Reuse an existing function id as the create/update base.
+    pub fn with_existing_function_id(mut self, existing_function_id: impl Into<String>) -> Self {
+        self.existing_function_id = Some(existing_function_id.into());
+        self
+    }
+
+    /// Use `AppPublish` to release the function.
+    pub fn with_publish_options(mut self, options: AppPublishOptions) -> Self {
+        self.release = PreparedFunctionReleaseMode::Publish(Box::new(options));
+        self
+    }
+
+    /// Use `AppDeploy` to release the function after indexing it in the app layout.
+    pub fn with_deploy_options(mut self, options: AppDeployOptions) -> Self {
+        self.release = PreparedFunctionReleaseMode::Deploy(Box::new(options));
+        self
+    }
+}
+
+/// Release metadata returned by `FunctionService::deploy_prepared`.
+#[derive(Debug, Clone)]
+pub enum PreparedFunctionReleaseResult {
+    Publish(AppPublishResult),
+    Deploy(AppDeployResult),
+}
+
+/// Result of deploying a prepared function artifact.
+#[derive(Debug, Clone)]
+pub struct PreparedFunctionDeploymentResult {
+    pub app: App,
+    pub function: Function,
+    pub handle_info: Option<FunctionHandleInfo>,
+    pub create_warnings: Vec<FunctionCreateWarning>,
+    pub release: PreparedFunctionReleaseResult,
 }
 
 /// Current execution statistics for a function.
@@ -1198,6 +1288,75 @@ impl<'a> FunctionService<'a> {
         FunctionCreateResult::from_proto(response)
     }
 
+    /// Deploy a prepared function artifact and return an invocable function handle.
+    pub async fn deploy_prepared(
+        &mut self,
+        spec: PreparedFunctionDeploymentSpec,
+    ) -> Result<PreparedFunctionDeploymentResult> {
+        let environment = prepared_function_environment(self.client.environment(), &spec);
+        let app_name = required_prepared_function_string("app_name", &spec.app_name)?;
+        let app = {
+            let mut apps = AppService::new(self.client);
+            apps.from_name(&app_name, &environment, AppOptions::create_if_missing())
+                .await?
+        };
+
+        let plan = prepared_function_deployment_plan(&app, spec)?;
+        let precreate = self.precreate(plan.precreate).await?;
+        let create = self.create(plan.create).await?;
+        let mut release_plan = plan.release;
+        attach_created_function_id(&mut release_plan, &plan.function_tag, &create.function_id);
+        let release = match release_plan {
+            PreparedFunctionReleasePlan::Publish(options) => {
+                let mut publish_options = *options;
+                publish_options
+                    .function_ids
+                    .insert(plan.function_tag.clone(), create.function_id.clone());
+
+                let definition_id = prepared_function_definition_id(&precreate, &create)?;
+                publish_options
+                    .definition_ids
+                    .insert(create.function_id.clone(), definition_id);
+
+                let result = {
+                    let mut apps = AppService::new(self.client);
+                    apps.publish(&app, publish_options).await?
+                };
+                PreparedFunctionReleaseResult::Publish(result)
+            }
+            PreparedFunctionReleasePlan::Deploy {
+                set_objects,
+                deploy,
+            } => {
+                {
+                    let mut apps = AppService::new(self.client);
+                    apps.set_objects(&app, set_objects).await?;
+                }
+                let result = {
+                    let mut apps = AppService::new(self.client);
+                    apps.deploy(&app, *deploy).await?
+                };
+                PreparedFunctionReleaseResult::Deploy(result)
+            }
+        };
+
+        let function = self
+            .from_name(
+                &app.name,
+                &plan.function_tag,
+                FunctionFromNameOptions::default().with_environment_name(app.environment.clone()),
+            )
+            .await?;
+
+        Ok(PreparedFunctionDeploymentResult {
+            app,
+            function,
+            handle_info: create.handle_info,
+            create_warnings: create.warnings,
+            release,
+        })
+    }
+
     /// Create or update a class object from existing method function ids.
     pub async fn create_class(&mut self, spec: ClassCreateSpec) -> Result<ClassCreateResult> {
         let response = self
@@ -1208,6 +1367,145 @@ impl<'a> FunctionService<'a> {
             .into_inner();
         Ok(ClassCreateResult::from_proto(response))
     }
+}
+
+#[derive(Debug, Clone)]
+enum PreparedFunctionReleasePlan {
+    Publish(Box<AppPublishOptions>),
+    Deploy {
+        set_objects: AppSetObjectsOptions,
+        deploy: Box<AppDeployOptions>,
+    },
+}
+
+#[derive(Debug, Clone)]
+struct PreparedFunctionDeploymentPlan {
+    function_tag: String,
+    precreate: FunctionPrecreateSpec,
+    create: FunctionCreateSpec,
+    release: PreparedFunctionReleasePlan,
+}
+
+fn prepared_function_environment(
+    client_environment: Option<&str>,
+    spec: &PreparedFunctionDeploymentSpec,
+) -> String {
+    spec.environment_name
+        .clone()
+        .or_else(|| client_environment.map(str::to_string))
+        .unwrap_or_else(|| "main".to_string())
+}
+
+fn prepared_function_deployment_plan(
+    app: &App,
+    spec: PreparedFunctionDeploymentSpec,
+) -> Result<PreparedFunctionDeploymentPlan> {
+    let function_tag = required_prepared_function_string("function_tag", &spec.function_tag)?;
+    let existing_function_id =
+        optional_prepared_function_string("existing_function_id", spec.existing_function_id)?;
+    let precreate = spec.definition.to_precreate_spec(
+        app.id.clone(),
+        function_tag.clone(),
+        existing_function_id.as_deref(),
+    );
+
+    let create = if let Some(existing_function_id) = existing_function_id.as_deref() {
+        FunctionCreateSpec::new(app.id.clone(), spec.definition)
+            .with_existing_function_id(existing_function_id.to_string())
+            .with_app_name(app.name.clone())
+    } else {
+        FunctionCreateSpec::new(app.id.clone(), spec.definition).with_app_name(app.name.clone())
+    };
+
+    let release = prepared_function_release_plan(&app.name, &function_tag, spec.release)?;
+
+    Ok(PreparedFunctionDeploymentPlan {
+        function_tag,
+        precreate,
+        create,
+        release,
+    })
+}
+
+fn prepared_function_release_plan(
+    app_name: &str,
+    function_tag: &str,
+    release: PreparedFunctionReleaseMode,
+) -> Result<PreparedFunctionReleasePlan> {
+    match release {
+        PreparedFunctionReleaseMode::Publish(options) => {
+            let mut options = *options;
+            if options.name.trim().is_empty() {
+                options.name = app_name.to_string();
+            }
+            if matches!(options.app_state, api::AppState::Unspecified) {
+                options.app_state = api::AppState::Deployed;
+            }
+            Ok(PreparedFunctionReleasePlan::Publish(Box::new(options)))
+        }
+        PreparedFunctionReleaseMode::Deploy(options) => {
+            let mut deploy = *options;
+            if deploy.name.trim().is_empty() {
+                deploy.name = app_name.to_string();
+            }
+
+            let mut indexed_object_ids = HashMap::new();
+            indexed_object_ids.insert(function_tag.to_string(), String::new());
+
+            Ok(PreparedFunctionReleasePlan::Deploy {
+                set_objects: AppSetObjectsOptions::default()
+                    .with_indexed_object_ids(indexed_object_ids),
+                deploy: Box::new(deploy),
+            })
+        }
+    }
+}
+
+fn attach_created_function_id(
+    release: &mut PreparedFunctionReleasePlan,
+    function_tag: &str,
+    function_id: &str,
+) {
+    if let PreparedFunctionReleasePlan::Deploy { set_objects, .. } = release {
+        set_objects
+            .indexed_object_ids
+            .insert(function_tag.to_string(), function_id.to_string());
+    }
+}
+
+fn prepared_function_definition_id(
+    precreate: &FunctionPrecreateResult,
+    create: &FunctionCreateResult,
+) -> Result<String> {
+    create
+        .handle_info
+        .as_ref()
+        .and_then(|info| info.definition_id.clone())
+        .or_else(|| {
+            precreate
+                .handle_info
+                .as_ref()
+                .and_then(|info| info.definition_id.clone())
+        })
+        .ok_or_else(|| {
+            Error::Remote(
+                "prepared function publish requires a definition_id in handle metadata".to_string(),
+            )
+        })
+}
+
+fn required_prepared_function_string(label: &str, value: &str) -> Result<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err(Error::Invalid(format!("{label} cannot be empty")));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn optional_prepared_function_string(label: &str, value: Option<String>) -> Result<Option<String>> {
+    value
+        .map(|value| required_prepared_function_string(label, &value))
+        .transpose()
 }
 
 fn function_current_stats_from_proto(stats: &api::FunctionStats) -> FunctionCurrentStats {
@@ -1426,12 +1724,18 @@ async fn download_blob(client: &mut ModalClient, blob_id: &str) -> Result<Vec<u8
 #[cfg(test)]
 mod tests {
     use super::{
-        FunctionCallGraphStatus, FunctionSchedulingParams, decode_output_data,
-        encode_invocation_payload, function_call_graph_from_response,
-        function_current_stats_from_proto, function_update_scheduling_request,
-        preferred_input_format,
+        FunctionCallGraphStatus, FunctionSchedulingParams, PreparedFunctionDeploymentSpec,
+        PreparedFunctionReleasePlan, decode_output_data, encode_invocation_payload,
+        function_call_graph_from_response, function_current_stats_from_proto,
+        function_update_scheduling_request, preferred_input_format,
+        prepared_function_definition_id, prepared_function_deployment_plan,
     };
     use crate::api;
+    use crate::app::{App, AppDeployOptions, AppPublishOptions};
+    use crate::function_authoring::{
+        FunctionCreateResult, FunctionDataFormat, FunctionDefinition, FunctionHandleInfo,
+        FunctionPrecreateResult,
+    };
 
     #[test]
     fn current_stats_map_proto_fields() {
@@ -1578,5 +1882,139 @@ mod tests {
             err.to_string(),
             "invalid input: unsupported function output data format: Asgi"
         );
+    }
+
+    #[test]
+    fn deploy_prepared_function_sequences_create_and_publish() {
+        let app = App::new("ap-123", "demo-app", "main");
+        let definition = FunctionDefinition::new("pkg.worker", "double")
+            .with_image_id("im-123")
+            .with_function_serialized(vec![1, 2, 3])
+            .with_supported_input_formats(vec![FunctionDataFormat::Cbor]);
+
+        let plan = prepared_function_deployment_plan(
+            &app,
+            PreparedFunctionDeploymentSpec::new("demo-app", "double", definition)
+                .with_publish_options(AppPublishOptions::default().with_deployment_tag("stable")),
+        )
+        .unwrap();
+
+        assert_eq!(plan.precreate.to_request().unwrap().app_id, "ap-123");
+        assert_eq!(plan.precreate.to_request().unwrap().function_name, "double");
+        assert_eq!(plan.create.to_request().unwrap().app_id, "ap-123");
+        match plan.release {
+            PreparedFunctionReleasePlan::Publish(options) => {
+                assert_eq!(options.name, "demo-app");
+                assert_eq!(options.app_state, api::AppState::Deployed);
+                assert_eq!(options.deployment_tag.as_deref(), Some("stable"));
+            }
+            PreparedFunctionReleasePlan::Deploy { .. } => {
+                panic!("expected publish release plan");
+            }
+        }
+    }
+
+    #[test]
+    fn deploy_prepared_function_rejects_missing_object_tag() {
+        let app = App::new("ap-123", "demo-app", "main");
+        let definition = FunctionDefinition::new("pkg.worker", "double")
+            .with_image_id("im-123")
+            .with_function_serialized(vec![1, 2, 3]);
+
+        let err = prepared_function_deployment_plan(
+            &app,
+            PreparedFunctionDeploymentSpec::new("demo-app", "   ", definition),
+        )
+        .unwrap_err();
+
+        assert_eq!(
+            err.to_string(),
+            "invalid input: function_tag cannot be empty"
+        );
+    }
+
+    #[test]
+    fn deploy_prepared_function_routes_set_objects_and_deploy() {
+        let app = App::new("ap-123", "demo-app", "main");
+        let definition = FunctionDefinition::new("pkg.worker", "double")
+            .with_image_id("im-123")
+            .with_function_serialized(vec![1, 2, 3]);
+
+        let mut plan = prepared_function_deployment_plan(
+            &app,
+            PreparedFunctionDeploymentSpec::new("demo-app", "double", definition)
+                .with_deploy_options(
+                    AppDeployOptions::default().with_visibility(crate::AppDeployVisibility::Public),
+                ),
+        )
+        .unwrap();
+
+        super::attach_created_function_id(&mut plan.release, &plan.function_tag, "fu-123");
+        match plan.release {
+            PreparedFunctionReleasePlan::Deploy {
+                set_objects,
+                deploy,
+            } => {
+                assert_eq!(deploy.name, "demo-app");
+                assert_eq!(
+                    set_objects
+                        .indexed_object_ids
+                        .get("double")
+                        .map(String::as_str),
+                    Some("fu-123")
+                );
+            }
+            PreparedFunctionReleasePlan::Publish(_) => {
+                panic!("expected deploy release plan");
+            }
+        }
+    }
+
+    #[test]
+    fn deploy_prepared_function_requires_definition_id_for_publish() {
+        let err = prepared_function_definition_id(
+            &FunctionPrecreateResult {
+                function_id: "fu-123".to_string(),
+                handle_info: None,
+            },
+            &FunctionCreateResult {
+                function_id: "fu-123".to_string(),
+                handle_info: Some(FunctionHandleInfo {
+                    definition_id: None,
+                    ..FunctionHandleInfo::default()
+                }),
+                warnings: Vec::new(),
+            },
+        )
+        .unwrap_err();
+
+        assert_eq!(
+            err.to_string(),
+            "remote error: prepared function publish requires a definition_id in handle metadata"
+        );
+    }
+
+    #[test]
+    fn deploy_prepared_function_prefers_create_definition_id() {
+        let definition_id = prepared_function_definition_id(
+            &FunctionPrecreateResult {
+                function_id: "fu-123".to_string(),
+                handle_info: Some(FunctionHandleInfo {
+                    definition_id: Some("de-precreate".to_string()),
+                    ..FunctionHandleInfo::default()
+                }),
+            },
+            &FunctionCreateResult {
+                function_id: "fu-123".to_string(),
+                handle_info: Some(FunctionHandleInfo {
+                    definition_id: Some("de-create".to_string()),
+                    ..FunctionHandleInfo::default()
+                }),
+                warnings: Vec::new(),
+            },
+        )
+        .unwrap();
+
+        assert_eq!(definition_id, "de-create");
     }
 }

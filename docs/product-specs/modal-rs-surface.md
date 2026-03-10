@@ -17,7 +17,7 @@ coverage matters, `crates/modal-rs/src/lib.rs` is authoritative.
 - Config: low-level profile/config helpers in the public `config` module (`ModalConfig`, `ModalProfile`, `read_modal_config`, profile activation and selection helpers)
 - Containers/tasks: `ContainerService`, `ContainerInfo`, exec/session helpers (`ContainerExecOptions`, `ContainerExecSession`, `ContainerExecOutputStream`)
 - Domains: `DomainService`, `DomainInfo`, `DomainCreateResult`, DNS/certificate status helpers
-- Functions: `Function`, `FunctionService`, invocation (`FunctionCall`, `FunctionMapOutput`), authoring (`FunctionPrecreateSpec`, `FunctionCreateSpec`, `ClassCreateSpec`, typed create/precreate results), control-plane helpers (`FunctionCurrentStats`, `FunctionSchedulingParams`, `FunctionCallGraph*`)
+- Functions: `Function`, `FunctionService`, invocation (`FunctionCall`, `FunctionMapOutput`), authoring (`FunctionPrecreateSpec`, `FunctionCreateSpec`, `ClassCreateSpec`, typed create/precreate results), prepared deployment (`PreparedFunctionDeploymentSpec`, `PreparedFunctionDeploymentResult`, `PreparedFunctionRelease*`), control-plane helpers (`FunctionCurrentStats`, `FunctionSchedulingParams`, `FunctionCallGraph*`)
 - Containers/tasks: `ContainerService`, `ContainerInfo`, typed exec session (`ContainerExecSession`) with output/input/wait wrappers (`ContainerExecOutput*`, `ContainerExecInput`)
 - Clusters: `ClusterService`, `ClusterInfo`, `ClusterNodeInfo`
 - Images: `Image`, `ImageService`, `ImageDockerfileCommandsOptions`, `ImageFromRegistryOptions`, `ImageRegistryAuth`, Debian slim and authenticated registry constructors, pip/local-copy image helpers
@@ -52,6 +52,7 @@ coverage matters, `crates/modal-rs/src/lib.rs` is authoritative.
 
 ## Behavior notes with explicit parity constraints
 
+- The public `agent_images` module now includes `get_agent_image_id(client, environment, kind)` as the non-building cached lookup path for CLI/runtime code that must reuse the latest stored agent image ID without triggering an implicit rebuild.
 - App lifecycle management now includes environment-scoped listing, deploy/publish flows, deployment history, tag/object reads and writes, stop, and rollback helpers.
 - `AppService::get_objects` defaults `only_class_function = true` to match newer Modal clients that avoid placeholder method functions.
 - Authoring metadata now includes typed wrappers for proto-backed schedule, retry, and scheduler-placement configuration without exposing generated protobufs.
@@ -65,6 +66,8 @@ coverage matters, `crates/modal-rs/src/lib.rs` is authoritative.
 - Environment management now includes create, get-or-create, update, list, and delete helpers.
 - Function calls prefer CBOR when supported by metadata and fall back to Pickle.
 - Function authoring now includes typed wrappers for `FunctionPrecreate`, `FunctionCreate`, and `ClassCreate` via `FunctionService` without exposing raw protobuf request structs.
+- Prepared remote-function deployment now includes `FunctionService::deploy_prepared(...)`, which composes app lookup/creation, function precreate/create, publish or deploy release, and post-release lookup into one typed workflow for artifacts that already provide `image_id` and `function_serialized`.
+- `PreparedFunctionReleaseMode::Publish` maps the created function into `AppPublish.function_ids` and `definition_ids`, while `PreparedFunctionReleaseMode::Deploy` indexes the function through `AppSetObjects` before `AppDeploy`.
 - Function invocation now includes high-level map APIs:
   - `Function::map` and `Function::starmap` return ordered typed results.
   - `Function::spawn_map` and `Function::spawn_starmap` return async `FunctionCall` handles.
@@ -96,6 +99,7 @@ coverage matters, `crates/modal-rs/src/lib.rs` is authoritative.
 ## Out of scope
 
 - A Rust equivalent of Python's decorator-based app authoring (`App.function`, ASGI/WSGI/FastAPI/web endpoint helpers, batching decorators) remains out of scope until the crate has a coherent function-definition and packaging story.
+- Automatic packaging of local Rust functions into prepared Modal artifacts remains out of scope; `deploy_prepared(...)` starts from already prepared `FunctionDefinition` payloads.
 - Raw `MapAwait` / `MapCheckInputs` / `MapStartOrContinue` orchestration RPCs remain unwrapped as direct public APIs; users should use the high-level `map`/`starmap`/`spawn_map` wrappers instead.
 - Proxy create/delete/IP attach-remove RPCs remain intentionally unwrapped pending product-policy alignment with the public Modal SDKs.
 - Cluster lifecycle mutation remains out of scope in this SDK pass because the current proto contract exposes read-only cluster RPCs (`ClusterList`, `ClusterGet`) but not create/stop/delete operations.

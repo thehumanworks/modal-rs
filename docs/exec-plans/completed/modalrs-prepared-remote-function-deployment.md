@@ -25,11 +25,11 @@ Success is visible when a user can write one Rust program that:
 - [x] (2026-03-10 14:10Z) Confirmed the SDK already wraps app lifecycle publish/deploy/object-tag operations in `crates/modal-rs/src/app.rs`.
 - [x] (2026-03-10 14:10Z) Confirmed the SDK still lacks a cohesive deployment pipeline and a Rust-native packaging story; current create APIs are too low-level for end-to-end remote-function deployment.
 - [x] (2026-03-10 14:10Z) Reviewed prior design conclusions in `docs/design-docs/rust-native-authoring-metadata.md` and the shipped authoring plan in `docs/exec-plans/todo/modalrs-sdk-function-authoring-and-map-parity.md`.
-- [ ] Write or update a design doc under `docs/design-docs/` that defines the prepared-artifact deployment model and explicitly defers local code packaging.
-- [ ] Add a typed deployment API that sequences app resolution, function precreate/create, object registration, and publish/deploy into one Rust-native flow.
-- [ ] Add deterministic unit tests for request sequencing, object tagging, and error propagation.
-- [ ] Add ignored live integration tests that deploy a temporary function artifact, invoke it, verify published lookup by name, and clean up the created app/deployment.
-- [ ] Update `docs/product-specs/modal-rs-surface.md`, architecture/docs, and `AGENTS.md` if the public API or durable behavior changes.
+- [x] (2026-03-10 14:35Z) Added `docs/design-docs/prepared-function-deployment.md` and updated design/architecture/spec indexes to document the prepared-artifact deployment boundary.
+- [x] (2026-03-10 15:05Z) Implemented `FunctionService::deploy_prepared(...)` with `PreparedFunctionDeploymentSpec`, `PreparedFunctionDeploymentResult`, `PreparedFunctionReleaseMode`, and `PreparedFunctionReleaseResult`.
+- [x] (2026-03-10 15:20Z) Added deterministic offline tests for release planning, object tagging, definition-id validation, and default authoring-format behavior.
+- [x] (2026-03-10 16:05Z) Added ignored live coverage in `crates/modal-rs/tests/function_live.rs` and validated deploy-by-name then invoke against Modal with cleanup using a Python 3.13 image fixture.
+- [x] (2026-03-10 16:10Z) Updated `docs/product-specs/modal-rs-surface.md`, `docs/product-specs/index.md`, `docs/design-docs/rust-native-authoring-metadata.md`, `docs/architecture/ARCHITECTURE.md`, `AGENTS.md`, and `crates/modal-rs/AGENTS.md` for the new public surface and durable behavior.
 
 ## Surprises & Discoveries
 
@@ -47,6 +47,12 @@ Success is visible when a user can write one Rust program that:
 
 - Observation: live authoring create/update already has one known control-plane sharp edge: sparse update mode can return an internal error in the current environment.
   Evidence: `docs/exec-plans/todo/modalrs-sdk-function-authoring-and-map-parity.md` records a reproducible Modal internal error (`U4VO3Y0E`) when `MODALRS_FUNCTION_TEST_RUN_AUTHORING_CREATE=1` is enabled.
+- Observation: the upstream Python client sends either `FunctionCreateRequest.function` or `FunctionCreateRequest.function_data`, not both, for the normal single-image/single-resource path.
+  Evidence: `modal/_functions.py` asserts XOR semantics before `FunctionCreate`; Rust live validation stopped failing with internal errors after `FunctionCreateSpec::to_request()` stopped populating both fields.
+- Observation: the upstream Python client always fills `implementation_name`, `app_name`, and default Pickle/CBOR supported formats for ordinary serialized functions.
+  Evidence: `modal/_functions.py` populates those fields in the `api_pb2.Function` payload; the Rust builder now mirrors those defaults.
+- Observation: prepared serialized-function fixtures are sensitive to Python-version compatibility between local serialization and the remote image.
+  Evidence: an out-of-band Python control run against `agpy i id --codex` failed with `The 'double' Function (using serialized=True) was defined with Python 3.13, but its Image has 3.12`; a Python 3.13 image (`im-2Qd26LaGAeBXWzCdUkMbG2`) fixed live Rust validation.
 
 ## Decision Log
 
@@ -69,10 +75,25 @@ Success is visible when a user can write one Rust program that:
 - Decision: Treat a design doc as part of the deliverable, not optional documentation.
   Rationale: the line between “prepared artifact deployment” and “local code packaging” needs to stay explicit or future contributors will collapse them back together.
   Date/Author: 2026-03-10 / Codex
+- Decision: Default the high-level release path to publish-style release, but keep an explicit deploy-style variant through `PreparedFunctionReleaseMode`.
+  Rationale: `AppPublish` is the richer “release to workspace” path because it carries function and definition mappings plus warnings, while `AppDeploy` still matters for callers that want explicit `set_objects + deploy` semantics.
+  Date/Author: 2026-03-10 / Codex
+- Decision: Mirror the upstream Python `FunctionCreate` request shape for the common path by sending `function` only, not both `function` and `function_data`.
+  Rationale: direct source inspection plus live failures showed the Rust request shape was invalid for the normal create path; aligning with Python removed the internal create errors.
+  Date/Author: 2026-03-10 / Codex
+- Decision: Keep the ignored live test fixture configurable via `MODALRS_PREPARED_FUNCTION_TEST_IMAGE_ID` and `MODALRS_PREPARED_FUNCTION_TEST_PYTHON`, and document the Python-version requirement through the test behavior.
+  Rationale: the default `agpy` Codex image is Python 3.12 in this environment, while local `python3` is 3.13. Serialized fixtures must match the remote Python version.
+  Date/Author: 2026-03-10 / Codex
 
 ## Outcomes & Retrospective
 
-Pending implementation.
+Initial state: `modal-rs` had the low-level ingredients for prepared function authoring and app lifecycle control, but normal SDK users still had to hand-assemble the RPC sequence and request maps needed to release a function artifact.
+
+Final state: `modal-rs` now exposes a coherent prepared-artifact deployment path on `FunctionService`. Callers can provide a prepared `FunctionDefinition`, choose publish or deploy release semantics, and receive an invocable `Function` handle plus deployment metadata in one typed workflow.
+
+The main implementation lesson was that end-to-end deployment depended on more than new surface area. Live validation exposed request-shape gaps in the earlier authoring layer: `FunctionCreate` needed to follow the Python client's XOR contract (`function` vs `function_data`), and the ordinary serialized-function payload needed `implementation_name`, `app_name`, and default data-format metadata. The live fixture also needed an image whose Python version matched the serializer.
+
+Residual release work: the crate manifest version was intentionally left unchanged. A later release branch or PR merge to `main` still needs the normal crate-version coordination before crates.io publication.
 
 ## Context and Orientation
 
@@ -259,7 +280,42 @@ Direct evidence gathered before implementation:
     - automatic serialization of local Rust functions into `function_serialized`
     - framework-specific authoring helpers (ASGI/WSGI/FastAPI-style equivalents)
 
-When implementation is complete, replace this section with concise verification transcripts and cleanup evidence.
+Implementation and validation evidence:
+
+    New public API:
+    - `FunctionService::deploy_prepared(...)`
+    - `PreparedFunctionDeploymentSpec`
+    - `PreparedFunctionDeploymentResult`
+    - `PreparedFunctionReleaseMode`
+    - `PreparedFunctionReleaseResult`
+
+    Key implementation fixes discovered during live validation:
+    - `FunctionCreateSpec::to_request()` now sends `function` only for the normal path instead of both `function` and `function_data`.
+    - `FunctionDefinition` now defaults supported input/output formats for plain functions to Pickle + CBOR and fills `implementation_name`.
+    - `FunctionCreateSpec` now carries `app_name` into the `Function` payload.
+
+    Offline verification:
+    - `cargo fmt --all` -> success
+    - `cargo clippy -p modal-rs -- -D warnings` -> success
+    - `cargo test -p modal-rs` -> success (`230` unit tests, `6` doc tests, ignored live tests registered)
+    - `cargo build -p modal-rs --release` -> success
+    - `python3 scripts/validate-agent-harness.py` -> `agent harness validation passed`
+
+    Focused offline tests added:
+    - `cargo test -p modal-rs deploy_prepared_function_ -- --nocapture` -> `5` new unit tests passed
+
+    Live integration validation:
+    - `MODALRS_PREPARED_FUNCTION_TEST_IMAGE_ID=im-2Qd26LaGAeBXWzCdUkMbG2 MODALRS_PREPARED_FUNCTION_TEST_PYTHON=python3 cargo test -p modal-rs deploy_prepared_function_live_roundtrip -- --ignored --exact --nocapture` -> passed
+
+    Live resources created:
+    - Temporary Rust validation app created by the ignored test with a unique `modalrs-prepared-fn-live-*` name and stopped during cleanup.
+    - Temporary Python control apps created during fixture discovery and stopped immediately after use.
+    - Compatible Python 3.13 image fixture built during proactive unblocking: `im-2Qd26LaGAeBXWzCdUkMbG2`
+
+    Cleanup result:
+    - Ignored Rust live test cleanup: `client.apps().stop(..., AppStopSource::Cli)` succeeded.
+    - Python control-app cleanup: `modal app stop <app-name>` attempted immediately after each control run.
+    - The reusable image fixture `im-2Qd26LaGAeBXWzCdUkMbG2` was intentionally left in place because the SDK has no image-delete helper and it was needed to complete live validation.
 
 ## Interfaces and Dependencies
 
@@ -296,4 +352,4 @@ The result should contain at least:
 
 This plan depends conceptually on the already-landed authoring metadata and function-authoring work, but it should be independently executable as an additive layer on top of the current main branch.
 
-Change note (2026-03-10 / Codex): Initial ExecPlan created after confirming that the SDK already has typed authoring payloads and app lifecycle wrappers, but still lacks a coherent deployment pipeline. This plan scopes the next stable subset to deployment of prepared function artifacts and explicitly defers local Rust code packaging.
+Change note (2026-03-10 / Codex): Updated at implementation completion to record the shipped deployment API, the upstream-request-shape fixes needed for live `FunctionCreate`, the Python-version/image compatibility discovery for serialized fixtures, the full verification commands, and the remaining release-version coordination note.
