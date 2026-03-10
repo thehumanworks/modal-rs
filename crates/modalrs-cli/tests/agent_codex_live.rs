@@ -5,7 +5,10 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
-use modal_rs::{ModalClient, SandboxListOptions, VolumeDeleteOptions, VolumeFromNameOptions};
+use modal_rs::{
+    ModalClient, SandboxExecExitStatus, SandboxExecOptions, SandboxListOptions,
+    VolumeDeleteOptions, VolumeFromNameOptions,
+};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -54,6 +57,8 @@ async fn agent_codex_up_and_down_live() -> Result<()> {
             "expected tokens in sandbox auth payload, got {:?}",
             auth_json
         );
+        assert_repo_checkout_ready(&created_sandbox_id, "/modal-rs", "thehumanworks/modal-rs")
+            .await?;
 
         let down_output = run_modalrs(
             &modalrs_bin,
@@ -277,6 +282,43 @@ async fn read_sandbox_codex_auth(sandbox_id: &str) -> Result<Value> {
     let mut filesystem = sandbox.filesystem(&mut client).await?;
     let bytes = filesystem.read_file("/root/.codex/auth.json").await?;
     serde_json::from_slice(&bytes).context("failed to parse sandbox Codex auth.json")
+}
+
+async fn assert_repo_checkout_ready(
+    sandbox_id: &str,
+    workdir: &str,
+    expected_repo: &str,
+) -> Result<()> {
+    let expected_remote = format!("https://github.com/{expected_repo}.git");
+    for _ in 0..20 {
+        let mut client = ModalClient::connect().await?;
+        let sandbox = client.sandbox().from_id(sandbox_id).await?;
+        let result = client
+            .sandbox()
+            .exec(
+                &sandbox,
+                SandboxExecOptions::new(vec![
+                    "git",
+                    "-C",
+                    workdir,
+                    "config",
+                    "--get",
+                    "remote.origin.url",
+                ]),
+            )
+            .await?;
+        if matches!(result.exit_status, SandboxExecExitStatus::Code(0)) {
+            let stdout = result.stdout.unwrap_or_default();
+            if String::from_utf8_lossy(&stdout).trim() == expected_remote {
+                return Ok(());
+            }
+        }
+        thread::sleep(Duration::from_secs(2));
+    }
+
+    bail!(
+        "repository checkout for {expected_repo} was not ready in sandbox {sandbox_id} at {workdir}"
+    )
 }
 
 fn test_image_id() -> Result<String> {
