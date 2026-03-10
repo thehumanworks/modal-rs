@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
 use modal_rs::agent_images::{self, AgentImageKind};
@@ -11,6 +12,7 @@ use modal_rs::{
     VolumeFsVersion,
 };
 use serde::{Deserialize, Serialize};
+use tokio::fs as tokio_fs;
 
 use crate::ops::shell;
 
@@ -19,12 +21,13 @@ const DEFAULT_REASONING_EFFORT: &str = "xhigh";
 const DEFAULT_CODEX_MODEL: &str = "gpt-5.3-codex";
 const DEFAULT_WORKDIR: &str = agent_images::DEFAULT_WORKDIR;
 const AGPY_REMOTE_APP_NAME: &str = "agpy-remote";
-const SETUP_CODEX_AUTH_FUNCTION: &str = "setup_codex_auth";
 const INIT_REPO_FROM_GITHUB_FUNCTION: &str = "init_repo_from_github";
 const CODEX_EXEC_FUNCTION: &str = "codex_exec";
 const DEFAULT_REPO_BRANCH: &str = "main";
 const DEFAULT_CODEX_EXEC_TIMEOUT_SECS: u32 = 7_200;
 const DEFAULT_EXEC_ENV: &[(&str, &str)] = &[("HOME", "/root"), ("IS_SANDBOX", "1")];
+const SANDBOX_CODEX_HOME: &str = "/root/.codex";
+const SANDBOX_CODEX_AUTH_PATH: &str = "/root/.codex/auth.json";
 
 const TAG_AGENT_KIND: &str = "modalrs-agent-kind";
 const TAG_WORKDIR: &str = "modalrs-agent-workdir";
@@ -139,6 +142,12 @@ struct InitRepoFromGithubResult {
     status: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LocalCodexAuth {
+    source_path: PathBuf,
+    contents: Vec<u8>,
+}
+
 pub async fn codex_up(
     client: &mut ModalClient,
     environment: &str,
@@ -198,6 +207,14 @@ pub async fn codex_up(
         .with_context(|| {
             format!("failed to create managed Codex sandbox in app `{DEFAULT_AGENT_APP_NAME}`")
         })?;
+
+    if let Err(err) = sync_local_codex_auth_for_sandbox(client, &sandbox).await {
+        let _ = sandbox.terminate(client).await;
+        return Err(err).context(format!(
+            "failed to install local Codex auth into sandbox `{}`",
+            sandbox.id()
+        ));
+    }
 
     write_managed_codex_tags(
         client,
@@ -324,7 +341,7 @@ pub async fn codex_exec(
     environment: &str,
     input: AgentCodexTaskInput,
 ) -> Result<()> {
-    ensure_codex_auth(client, environment, &input.sandbox_id).await?;
+    sync_local_codex_auth(client, &input.sandbox_id).await?;
     let workdir = resolve_task_workdir(client, &input.sandbox_id, input.workdir.as_deref()).await?;
     let secrets = resolve_secrets(client, environment, &input.secret_names).await?;
     let sandbox = client.sandbox().from_id(&input.sandbox_id).await?;
@@ -353,7 +370,7 @@ pub async fn codex_stream(
     environment: &str,
     input: AgentCodexTaskInput,
 ) -> Result<()> {
-    ensure_codex_auth(client, environment, &input.sandbox_id).await?;
+    sync_local_codex_auth(client, &input.sandbox_id).await?;
     let workdir = resolve_task_workdir(client, &input.sandbox_id, input.workdir.as_deref()).await?;
     let secrets = resolve_secrets(client, environment, &input.secret_names).await?;
 
@@ -374,7 +391,7 @@ pub async fn codex_spawn(
     environment: &str,
     input: AgentCodexSpawnInput,
 ) -> Result<AgentCodexSpawnResult> {
-    ensure_codex_auth(client, environment, &input.sandbox_id).await?;
+    sync_local_codex_auth(client, &input.sandbox_id).await?;
     let workdir = resolve_task_workdir(client, &input.sandbox_id, input.workdir.as_deref()).await?;
     let function = client
         .function()
@@ -514,24 +531,80 @@ fn encode_csv(values: &[String]) -> Option<String> {
     }
 }
 
-async fn ensure_codex_auth(
+async fn sync_local_codex_auth(client: &mut ModalClient, sandbox_id: &str) -> Result<()> {
+    let sandbox = client.sandbox().from_id(sandbox_id).await?;
+    sync_local_codex_auth_for_sandbox(client, &sandbox).await
+}
+
+async fn sync_local_codex_auth_for_sandbox(
     client: &mut ModalClient,
-    environment: &str,
-    sandbox_id: &str,
+    sandbox: &Sandbox,
 ) -> Result<()> {
-    let function = client
-        .function()
-        .from_name(
-            AGPY_REMOTE_APP_NAME,
-            SETUP_CODEX_AUTH_FUNCTION,
-            FunctionFromNameOptions::default().with_environment_name(environment),
-        )
-        .await?;
-    let ok: bool = function.remote(client, (sandbox_id.to_string(),)).await?;
-    if !ok {
-        bail!("`{SETUP_CODEX_AUTH_FUNCTION}` returned false for sandbox `{sandbox_id}`");
-    }
+    let auth = load_local_codex_auth().await?;
+    let mut filesystem = sandbox
+        .filesystem(client)
+        .await
+        .with_context(|| format!("failed to open filesystem for sandbox `{}`", sandbox.id()))?;
+    filesystem
+        .mkdir(SANDBOX_CODEX_HOME, true)
+        .await
+        .with_context(|| {
+            format!(
+                "failed to create Codex auth directory `{SANDBOX_CODEX_HOME}` in sandbox `{}`",
+                sandbox.id()
+            )
+        })?;
+    filesystem
+        .write_file(SANDBOX_CODEX_AUTH_PATH, &auth.contents, true)
+        .await
+        .with_context(|| {
+            format!(
+                "failed to write Codex auth file from `{}` to sandbox `{}`",
+                auth.source_path.display(),
+                sandbox.id()
+            )
+        })?;
     Ok(())
+}
+
+async fn load_local_codex_auth() -> Result<LocalCodexAuth> {
+    let source_path = resolve_local_codex_auth_path()?;
+    let contents = tokio_fs::read(&source_path).await.with_context(|| {
+        format!(
+            "failed to read local Codex auth file `{}`",
+            source_path.display()
+        )
+    })?;
+    if contents.is_empty() {
+        bail!("local Codex auth file `{}` is empty", source_path.display());
+    }
+    serde_json::from_slice::<serde_json::Value>(&contents).with_context(|| {
+        format!(
+            "local Codex auth file `{}` does not contain valid JSON",
+            source_path.display()
+        )
+    })?;
+    Ok(LocalCodexAuth {
+        source_path,
+        contents,
+    })
+}
+
+fn resolve_local_codex_auth_path() -> Result<PathBuf> {
+    let codex_home = std::env::var_os("CODEX_HOME").map(PathBuf::from);
+    let home = dirs::home_dir();
+    codex_auth_path_from_roots(codex_home.as_deref(), home.as_deref())
+}
+
+fn codex_auth_path_from_roots(codex_home: Option<&Path>, home: Option<&Path>) -> Result<PathBuf> {
+    if let Some(codex_home) = codex_home.filter(|path| !path.as_os_str().is_empty()) {
+        return Ok(codex_home.join("auth.json"));
+    }
+
+    let home = home.ok_or_else(|| {
+        anyhow!("could not determine Codex auth path; set `CODEX_HOME` or `HOME`")
+    })?;
+    Ok(home.join(".codex").join("auth.json"))
 }
 
 async fn init_repo_from_github(
@@ -857,10 +930,11 @@ fn ensure_exec_success(exit_status: SandboxExecExitStatus) -> Result<()> {
 mod tests {
     use super::{
         AgentCodexPollStatus, TAG_AGENT_KIND, TAG_VOLUME_MANAGED, TAG_VOLUME_NAME,
-        filter_managed_codex_sandboxes, resolve_codex_image_id_choice, resolve_up_workdir,
-        volume_cleanup_action,
+        codex_auth_path_from_roots, filter_managed_codex_sandboxes, resolve_codex_image_id_choice,
+        resolve_up_workdir, volume_cleanup_action,
     };
     use modal_rs::{SandboxInfo, SandboxTag};
+    use std::path::Path;
 
     #[test]
     fn agent_ops_resolve_default_codex_image_id() {
@@ -934,6 +1008,22 @@ mod tests {
     #[test]
     fn agent_ops_poll_status_is_comparable() {
         assert_eq!(AgentCodexPollStatus::Pending, AgentCodexPollStatus::Pending);
+    }
+
+    #[test]
+    fn agent_ops_prefers_codex_home_for_auth_path() {
+        let resolved = codex_auth_path_from_roots(
+            Some(Path::new("/tmp/custom-codex")),
+            Some(Path::new("/Users/tester")),
+        )
+        .unwrap();
+        assert_eq!(resolved, Path::new("/tmp/custom-codex/auth.json"));
+    }
+
+    #[test]
+    fn agent_ops_falls_back_to_home_for_auth_path() {
+        let resolved = codex_auth_path_from_roots(None, Some(Path::new("/Users/tester"))).unwrap();
+        assert_eq!(resolved, Path::new("/Users/tester/.codex/auth.json"));
     }
 
     fn sandbox_info(id: &str, tags: Vec<SandboxTag>) -> SandboxInfo {

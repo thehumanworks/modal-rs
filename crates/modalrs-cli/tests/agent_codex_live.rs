@@ -12,7 +12,7 @@ use uuid::Uuid;
 const TEST_IMAGE_ID_ENV: &str = "MODALRS_CLI_AGENT_CODEX_TEST_IMAGE_ID";
 
 #[tokio::test]
-#[ignore = "requires live Modal credentials, agpy, and Codex auth bootstrap in agpy-remote"]
+#[ignore = "requires live Modal credentials, agpy, and local Codex auth at $CODEX_HOME/auth.json or ~/.codex/auth.json"]
 async fn agent_codex_up_and_down_live() -> Result<()> {
     let modalrs_bin = modalrs_bin()?;
     let image_id = test_image_id()?;
@@ -47,6 +47,12 @@ async fn agent_codex_up_and_down_live() -> Result<()> {
             up_output.contains(&format!("volume {volume_name}")),
             "expected managed volume line, got {:?}",
             up_output
+        );
+        let auth_json = read_sandbox_codex_auth(&created_sandbox_id).await?;
+        assert!(
+            auth_json.get("tokens").is_some(),
+            "expected tokens in sandbox auth payload, got {:?}",
+            auth_json
         );
 
         let down_output = run_modalrs(
@@ -88,7 +94,7 @@ async fn agent_codex_up_and_down_live() -> Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "requires live Modal credentials, agpy, and Codex auth bootstrap in agpy-remote"]
+#[ignore = "requires live Modal credentials, agpy, and local Codex auth at $CODEX_HOME/auth.json or ~/.codex/auth.json"]
 async fn agent_codex_exec_and_stream_live() -> Result<()> {
     let modalrs_bin = modalrs_bin()?;
     let image_id = test_image_id()?;
@@ -164,7 +170,7 @@ async fn agent_codex_exec_and_stream_live() -> Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "requires live Modal credentials, agpy, and Codex auth bootstrap in agpy-remote"]
+#[ignore = "requires live Modal credentials, agpy, and local Codex auth at $CODEX_HOME/auth.json or ~/.codex/auth.json"]
 async fn agent_codex_spawn_and_poll_live() -> Result<()> {
     let modalrs_bin = modalrs_bin()?;
     let image_id = test_image_id()?;
@@ -263,6 +269,14 @@ async fn agent_codex_spawn_and_poll_live() -> Result<()> {
 
 fn modalrs_bin() -> Result<PathBuf> {
     Ok(PathBuf::from(env!("CARGO_BIN_EXE_modalrs")))
+}
+
+async fn read_sandbox_codex_auth(sandbox_id: &str) -> Result<Value> {
+    let mut client = ModalClient::connect().await?;
+    let sandbox = client.sandbox().from_id(sandbox_id).await?;
+    let mut filesystem = sandbox.filesystem(&mut client).await?;
+    let bytes = filesystem.read_file("/root/.codex/auth.json").await?;
+    serde_json::from_slice(&bytes).context("failed to parse sandbox Codex auth.json")
 }
 
 fn test_image_id() -> Result<String> {
