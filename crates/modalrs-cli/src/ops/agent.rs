@@ -6,12 +6,10 @@ use anyhow::{Context, Result, anyhow, bail};
 use modal_rs::agent_images::{self, AgentImageKind};
 use modal_rs::function::FunctionFromNameOptions;
 use modal_rs::{
-    AppOptions, FunctionCall, Image, ModalClient, Sandbox, SandboxExecExitStatus,
-    SandboxExecOptions, SandboxInfo, SandboxListOptions, SandboxOptions, SandboxTag, Secret,
-    SecretFromNameOptions, Volume, VolumeCreateOptions, VolumeDeleteOptions, VolumeFromNameOptions,
-    VolumeFsVersion,
+    AppOptions, Image, ModalClient, Sandbox, SandboxExecExitStatus, SandboxExecOptions,
+    SandboxInfo, SandboxListOptions, SandboxOptions, SandboxTag, Secret, SecretFromNameOptions,
+    Volume, VolumeCreateOptions, VolumeDeleteOptions, VolumeFromNameOptions, VolumeFsVersion,
 };
-use serde::{Deserialize, Serialize};
 use tokio::fs as tokio_fs;
 
 use crate::ops::shell;
@@ -83,11 +81,6 @@ pub struct AgentCodexSpawnInput {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentCodexPollInput {
-    pub task_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentCodexUpResult {
     pub sandbox_id: String,
     pub workdir: String,
@@ -108,26 +101,6 @@ pub struct AgentCodexDownResult {
 pub struct AgentCodexSpawnResult {
     pub sandbox_id: String,
     pub task_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum AgentCodexPollStatus {
-    Pending,
-    Completed,
-    Expired,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentCodexPollResult {
-    pub task_id: String,
-    pub status: AgentCodexPollStatus,
-    pub result: Option<RemoteCodexExecResult>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RemoteCodexExecResult {
-    pub content: String,
-    pub is_error: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -434,31 +407,6 @@ pub async fn codex_spawn(
         sandbox_id: input.sandbox_id,
         task_id: call.id().to_string(),
     })
-}
-
-pub async fn codex_poll(
-    client: &mut ModalClient,
-    input: AgentCodexPollInput,
-) -> Result<AgentCodexPollResult> {
-    let mut call = FunctionCall::from_id(client, &input.task_id).await?;
-    match call.poll::<RemoteCodexExecResult>(client).await {
-        Ok(Some(result)) => Ok(AgentCodexPollResult {
-            task_id: input.task_id,
-            status: AgentCodexPollStatus::Completed,
-            result: Some(result),
-        }),
-        Ok(None) => Ok(AgentCodexPollResult {
-            task_id: input.task_id,
-            status: AgentCodexPollStatus::Pending,
-            result: None,
-        }),
-        Err(err) if is_output_expired_error(&err) => Ok(AgentCodexPollResult {
-            task_id: input.task_id,
-            status: AgentCodexPollStatus::Expired,
-            result: None,
-        }),
-        Err(err) => Err(err.into()),
-    }
 }
 
 fn build_direct_codex_command(input: &AgentCodexTaskInput, output_json: bool) -> Vec<String> {
@@ -894,10 +842,6 @@ fn is_not_found_error(err: &modal_rs::Error) -> bool {
     matches!(err, modal_rs::Error::Status(status) if format!("{:?}", status.code()) == "NotFound")
 }
 
-fn is_output_expired_error(err: &modal_rs::Error) -> bool {
-    err.to_string().to_ascii_lowercase().contains("expired")
-}
-
 fn write_exec_output(buffer: Option<&[u8]>, stderr: bool) -> Result<()> {
     let Some(buffer) = buffer else {
         return Ok(());
@@ -927,9 +871,9 @@ fn ensure_exec_success(exit_status: SandboxExecExitStatus) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        AgentCodexPollStatus, TAG_AGENT_KIND, TAG_VOLUME_MANAGED, TAG_VOLUME_NAME,
-        codex_auth_path_from_roots, filter_managed_codex_sandboxes, resolve_codex_image_id_choice,
-        resolve_up_workdir, volume_cleanup_action,
+        TAG_AGENT_KIND, TAG_VOLUME_MANAGED, TAG_VOLUME_NAME, codex_auth_path_from_roots,
+        filter_managed_codex_sandboxes, resolve_codex_image_id_choice, resolve_up_workdir,
+        volume_cleanup_action,
     };
     use modal_rs::{SandboxInfo, SandboxTag};
     use std::path::Path;
@@ -1001,11 +945,6 @@ mod tests {
     fn agent_ops_resolves_repo_workdir_from_slug() {
         let workdir = resolve_up_workdir(Some("thehumanworks/modal-rs"), None).unwrap();
         assert_eq!(workdir, "/modal-rs");
-    }
-
-    #[test]
-    fn agent_ops_poll_status_is_comparable() {
-        assert_eq!(AgentCodexPollStatus::Pending, AgentCodexPollStatus::Pending);
     }
 
     #[test]

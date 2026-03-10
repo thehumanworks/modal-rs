@@ -3,7 +3,7 @@ use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 
 use anyhow::{Result, anyhow};
-use clap::{ArgAction, ArgGroup, Args, Parser, Subcommand};
+use clap::{ArgAction, ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use colored::Colorize;
 use serde_json::Value;
 
@@ -301,44 +301,9 @@ struct CodexCommand {
 
 #[derive(Debug, Subcommand)]
 enum CodexSubcommand {
-    Up(AgentCodexUpArgs),
-    Down(AgentCodexDownArgs),
     Exec(AgentCodexExecArgs),
     Stream(AgentCodexStreamArgs),
     Spawn(AgentCodexSpawnArgs),
-    Poll(AgentCodexPollArgs),
-}
-
-#[derive(Debug, Args)]
-struct AgentCodexUpArgs {
-    #[arg(long = "with-volume", value_name = "NAME")]
-    with_volume: Option<String>,
-    #[arg(long)]
-    workdir: Option<String>,
-    #[arg(long, value_name = "OWNER/REPO")]
-    repo: Option<String>,
-    #[arg(long, default_value = "main")]
-    branch: String,
-    #[arg(long)]
-    timeout: Option<u32>,
-    #[arg(long = "idle-timeout")]
-    idle_timeout: Option<u32>,
-    #[arg(long = "secret", value_name = "NAME")]
-    secret_names: Vec<String>,
-    #[arg(long = "env", value_name = "KEY=VALUE")]
-    env: Vec<String>,
-    #[arg(long, action = ArgAction::Set, default_value_t = true)]
-    pty: bool,
-    #[arg(long = "image-id")]
-    image_id: Option<String>,
-}
-
-#[derive(Debug, Args)]
-struct AgentCodexDownArgs {
-    #[arg(long = "sandbox-id", value_name = "SB_ID")]
-    sandbox_ids: Vec<String>,
-    #[arg(long = "cleanup-volume")]
-    cleanup_volume: bool,
 }
 
 #[derive(Debug, Args)]
@@ -405,11 +370,6 @@ struct AgentCodexSpawnArgs {
 }
 
 #[derive(Debug, Args)]
-struct AgentCodexPollArgs {
-    task_id: String,
-}
-
-#[derive(Debug, Args)]
 struct SandboxCommand {
     #[command(subcommand)]
     command: SandboxSubcommand,
@@ -418,12 +378,19 @@ struct SandboxCommand {
 #[derive(Debug, Subcommand)]
 enum SandboxSubcommand {
     List(SandboxListArgs),
-    Create(SandboxCreateArgs),
+    #[command(alias = "create")]
+    Up(SandboxUpArgs),
+    Poll(SandboxPollArgs),
     Terminate(SandboxTerminateArgs),
     Tunnels(SandboxTunnelsArgs),
     Shell(SandboxShellArgs),
     Ssh(SshArgs),
     Fs(SandboxFsCommand),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum SandboxAgent {
+    Codex,
 }
 
 #[derive(Debug, Args)]
@@ -435,11 +402,13 @@ struct SandboxListArgs {
 }
 
 #[derive(Debug, Args)]
-struct SandboxCreateArgs {
+struct SandboxUpArgs {
     #[arg(long)]
     app: String,
     #[arg(long)]
     image_id: String,
+    #[arg(short = 'a', long = "agent", value_enum)]
+    agent: Option<SandboxAgent>,
     #[arg(long)]
     name: Option<String>,
     #[arg(
@@ -468,6 +437,12 @@ struct SandboxCreateArgs {
     env_keys: Vec<String>,
     #[arg(long = "identity-file", value_name = "PATH")]
     identity_file: Option<String>,
+}
+
+#[derive(Debug, Args)]
+struct SandboxPollArgs {
+    #[arg(value_name = "FUNCTION_ID")]
+    function_id: String,
 }
 
 #[derive(Debug, Args)]
@@ -1016,50 +991,6 @@ async fn run_agent_codex_command(
     command: CodexCommand,
 ) -> Result<()> {
     match command.command {
-        CodexSubcommand::Up(args) => {
-            let result = ops::agent::codex_up(
-                client,
-                environment,
-                ops::agent::AgentCodexUpInput {
-                    volume_name: args.with_volume,
-                    workdir: args.workdir,
-                    repo: args.repo,
-                    branch: Some(args.branch),
-                    timeout_secs: args.timeout,
-                    idle_timeout_secs: args.idle_timeout,
-                    secret_names: args.secret_names,
-                    env: parse_key_values(&args.env)?,
-                    pty: args.pty,
-                    image_id: args.image_id,
-                },
-            )
-            .await?;
-            println!("{} {}", "created".green().bold(), result.sandbox_id);
-            println!("workdir {}", result.workdir);
-            if let Some(volume_name) = result.volume_name {
-                println!("volume {volume_name}");
-            }
-        }
-        CodexSubcommand::Down(args) => {
-            let result = ops::agent::codex_down(
-                client,
-                environment,
-                ops::agent::AgentCodexDownInput {
-                    sandbox_ids: args.sandbox_ids,
-                    cleanup_volume: args.cleanup_volume,
-                },
-            )
-            .await?;
-            for sandbox_id in result.terminated_sandbox_ids {
-                println!("{} {}", "terminated".yellow().bold(), sandbox_id);
-            }
-            for volume_name in result.deleted_volume_names {
-                println!("{} {}", "deleted volume".yellow().bold(), volume_name);
-            }
-            for message in result.skipped_cleanup_messages {
-                println!("{message}");
-            }
-        }
         CodexSubcommand::Exec(args) => {
             ops::agent::codex_exec(client, environment, build_agent_codex_task_input(args)?)
                 .await?;
@@ -1086,32 +1017,6 @@ async fn run_agent_codex_command(
             )
             .await?;
             println!("task {}", result.task_id);
-        }
-        CodexSubcommand::Poll(args) => {
-            let result = ops::agent::codex_poll(
-                client,
-                ops::agent::AgentCodexPollInput {
-                    task_id: args.task_id,
-                },
-            )
-            .await?;
-            match result.status {
-                ops::agent::AgentCodexPollStatus::Pending => {
-                    println!("status pending");
-                }
-                ops::agent::AgentCodexPollStatus::Expired => {
-                    println!("status expired");
-                }
-                ops::agent::AgentCodexPollStatus::Completed => {
-                    println!("status completed");
-                    if let Some(result) = result.result {
-                        if !result.content.is_empty() {
-                            println!("{}", result.content);
-                        }
-                        println!("is_error {}", result.is_error);
-                    }
-                }
-            }
         }
     }
     Ok(())
@@ -1693,13 +1598,16 @@ async fn run_sandbox_command(global: &GlobalArgs, command: SandboxCommand) -> Re
                 );
             }
         }
-        SandboxSubcommand::Create(args) => {
-            let sandbox_id = ops::create_sandbox(
+        SandboxSubcommand::Up(args) => {
+            let sandbox_id = ops::up_sandbox(
                 &mut client,
                 &runtime.environment,
-                ops::SandboxCreateInput {
+                ops::SandboxUpInput {
                     app_name: args.app,
                     image_id: args.image_id,
+                    agent_name: args.agent.map(|agent| match agent {
+                        SandboxAgent::Codex => "codex".to_string(),
+                    }),
                     name: args.name,
                     encrypted_ports: args.encrypted_ports,
                     unencrypted_ports: args.unencrypted_ports,
@@ -1731,6 +1639,25 @@ async fn run_sandbox_command(global: &GlobalArgs, command: SandboxCommand) -> Re
                     identity_file.as_deref(),
                 );
                 println!("{command}");
+            }
+        }
+        SandboxSubcommand::Poll(args) => {
+            let result =
+                ops::poll_function_call::<serde_json::Value>(&mut client, &args.function_id)
+                    .await?;
+            match result.status {
+                ops::FunctionCallPollStatus::Pending => {
+                    println!("status pending");
+                }
+                ops::FunctionCallPollStatus::Expired => {
+                    println!("status expired");
+                }
+                ops::FunctionCallPollStatus::Completed => {
+                    println!("status completed");
+                    if let Some(result) = result.result {
+                        println!("{}", serde_json::to_string_pretty(&result)?);
+                    }
+                }
             }
         }
         SandboxSubcommand::Terminate(args) => {
@@ -2591,29 +2518,51 @@ fn parse_key_values(items: &[String]) -> Result<HashMap<String, String>> {
 #[cfg(test)]
 mod tests {
     use super::{
-        AppSubcommand, BillingSubcommand, Cli, ClusterSubcommand, CodexSubcommand, Command,
-        ContainerSubcommand, DictSubcommand, ImageSubcommand, NfsSubcommand, QueueSubcommand,
-        SandboxFsSubcommand, SandboxSubcommand, SandboxTerminateArgs, VolumeSubcommand,
+        AppSubcommand, BillingSubcommand, Cli, ClusterSubcommand, Command, ContainerSubcommand,
+        DictSubcommand, ImageSubcommand, NfsSubcommand, QueueSubcommand, SandboxFsSubcommand,
+        SandboxSubcommand, SandboxTerminateArgs, SandboxUpArgs, VolumeSubcommand,
     };
     use clap::Parser;
 
     #[test]
-    fn parses_sandbox_create() {
+    fn parses_sandbox_up() {
         let cli = Cli::parse_from([
             "modalrs",
             "--environment",
             "dev",
             "sandbox",
-            "create",
+            "up",
             "--app",
             "demo",
             "--image-id",
             "im-123",
+            "--agent",
+            "codex",
         ]);
         let Command::Sandbox(command) = cli.command else {
             panic!("expected sandbox command");
         };
-        assert!(matches!(command.command, SandboxSubcommand::Create(_)));
+        let SandboxSubcommand::Up(SandboxUpArgs { agent, .. }) = command.command else {
+            panic!("expected sandbox up command");
+        };
+        assert!(matches!(agent, Some(super::SandboxAgent::Codex)));
+    }
+
+    #[test]
+    fn sandbox_up_rejects_unknown_agent() {
+        let err = Cli::try_parse_from([
+            "modalrs",
+            "sandbox",
+            "up",
+            "--app",
+            "demo",
+            "--image-id",
+            "im-123",
+            "--agent",
+            "unknown",
+        ])
+        .unwrap_err();
+        assert!(err.to_string().contains("codex"));
     }
 
     #[test]
@@ -2815,45 +2764,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_agent_codex_up_defaults() {
-        let cli = Cli::parse_from(["modalrs", "agent", "codex", "up"]);
-        let Command::Agent(command) = cli.command else {
-            panic!("expected agent command");
-        };
-        let super::AgentSubcommand::Codex(command) = command.command;
-        let CodexSubcommand::Up(args) = command.command else {
-            panic!("expected agent codex up command");
-        };
-        assert!(args.with_volume.is_none());
-        assert!(args.repo.is_none());
-        assert_eq!(args.branch, "main");
-        assert!(args.pty);
-        assert!(args.image_id.is_none());
-    }
-
-    #[test]
-    fn parses_agent_codex_down_cleanup_volume() {
-        let cli = Cli::parse_from([
-            "modalrs",
-            "agent",
-            "codex",
-            "down",
-            "--sandbox-id",
-            "sb-123",
-            "--cleanup-volume",
-        ]);
-        let Command::Agent(command) = cli.command else {
-            panic!("expected agent command");
-        };
-        let super::AgentSubcommand::Codex(command) = command.command;
-        let CodexSubcommand::Down(args) = command.command else {
-            panic!("expected agent codex down command");
-        };
-        assert_eq!(args.sandbox_ids, vec!["sb-123"]);
-        assert!(args.cleanup_volume);
-    }
-
-    #[test]
     fn parses_agent_codex_spawn_requires_sandbox() {
         let err = Cli::try_parse_from(["modalrs", "agent", "codex", "spawn", "fix the tests"])
             .unwrap_err();
@@ -2862,16 +2772,23 @@ mod tests {
     }
 
     #[test]
-    fn agent_codex_poll_parses_task_id() {
-        let cli = Cli::parse_from(["modalrs", "agent", "codex", "poll", "fc-123"]);
-        let Command::Agent(command) = cli.command else {
-            panic!("expected agent command");
+    fn agent_codex_rejects_removed_up_subcommand() {
+        let err = Cli::try_parse_from(["modalrs", "agent", "codex", "up"]).unwrap_err();
+        let rendered = err.to_string();
+        assert!(rendered.contains("up"));
+        assert!(rendered.to_ascii_lowercase().contains("subcommand"));
+    }
+
+    #[test]
+    fn sandbox_poll_parses_function_id() {
+        let cli = Cli::parse_from(["modalrs", "sandbox", "poll", "fc-123"]);
+        let Command::Sandbox(command) = cli.command else {
+            panic!("expected sandbox command");
         };
-        let super::AgentSubcommand::Codex(command) = command.command;
-        let CodexSubcommand::Poll(args) = command.command else {
-            panic!("expected agent codex poll command");
+        let SandboxSubcommand::Poll(args) = command.command else {
+            panic!("expected sandbox poll command");
         };
-        assert_eq!(args.task_id, "fc-123");
+        assert_eq!(args.function_id, "fc-123");
     }
 
     #[test]
