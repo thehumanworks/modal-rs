@@ -87,7 +87,12 @@ Future builder-style APIs should depend on this metadata layer rather than redef
 
 ## Follow-On Work
 
-The next authoring milestone, if pursued, should define how Rust code becomes a Modal function or app object at all. That design must answer:
+The next shipped authoring milestone after this metadata layer is the prepared-artifact deployment
+flow documented in `prepared-function-deployment.md`. That work composes existing app/function RPCs
+once a caller already has a prepared artifact.
+
+The remaining packaging milestone, if pursued, should define how Rust code becomes a Modal function
+or app object at all. That design must answer:
 
 - how a Rust function is identified and packaged
 - how authored functions attach images, secrets, mounts, and metadata

@@ -76,6 +76,7 @@ crates/modal-rs/
 - Authoring metadata and lifecycle:
   - `src/authoring.rs` owns stable, data-only authoring metadata (`Schedule`, `Retries`, `SchedulerPlacement`) for future builder APIs.
   - `src/function_authoring.rs` owns typed function/class authoring builders for `FunctionPrecreate`, `FunctionCreate`, and `ClassCreate`.
+  - `src/function.rs` owns the high-level prepared-artifact deployment flow (`deploy_prepared`) that composes function authoring plus app publish/deploy; keep automatic local Rust packaging explicitly out of scope.
   - Keep deprecated scheduler-placement proto fields out of the stable Rust surface even if upstream Python still exposes them experimentally.
   - Retry delays serialize through millisecond protobuf fields, so validation must reject sub-millisecond `Duration` values instead of truncating them silently.
 - Queues and proxies:

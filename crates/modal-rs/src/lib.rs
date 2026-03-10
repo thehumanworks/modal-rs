@@ -146,7 +146,8 @@ pub use error::{Error, Result};
 pub use function::{
     Function, FunctionCall, FunctionCallGraph, FunctionCallGraphCall, FunctionCallGraphInput,
     FunctionCallGraphStatus, FunctionCurrentStats, FunctionFromNameOptions, FunctionMapOutput,
-    FunctionSchedulingParams, FunctionService,
+    FunctionSchedulingParams, FunctionService, PreparedFunctionDeploymentResult,
+    PreparedFunctionDeploymentSpec, PreparedFunctionReleaseMode, PreparedFunctionReleaseResult,
 };
 pub use function_authoring::{
     ClassCreateResult, ClassCreateSpec, ClassHandleInfo, ClassMethodBinding,

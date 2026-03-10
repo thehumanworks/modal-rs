@@ -181,8 +181,10 @@ with explicit status markers.
   - **Why this matters:** mismatching Modal's expected invocation/serialization path can route calls through older compatibility plumbing that may fail before user code runs, surfacing runtime errors such as `grpc.experimental` being missing.
 - **Function authoring lifecycle**
   - `crates/modal-rs/src/function_authoring.rs` owns typed builders/results for `FunctionPrecreate`, `FunctionCreate`, and `ClassCreate` (`FunctionPrecreateSpec`, `FunctionCreateSpec`, `ClassCreateSpec`).
+  - `crates/modal-rs/src/function.rs` now exposes `FunctionService::deploy_prepared` plus typed prepared-deployment spec/result enums for the composed prepared-artifact deployment flow; the helper starts from already prepared `FunctionDefinition` payloads and does not package local Rust code.
   - `FunctionCreateSpec` supports sparse update mode (`with_existing_function_id(...)`) for update flows where image/serialized payload fields are intentionally inherited from an existing function.
 - **Agent image `run_commands` + Dockerfile generation**
+  - `crates/modal-rs/src/agent_images.rs` now exposes `get_agent_image_id(client, environment, kind)` as the non-building cached lookup path for CLI flows that must reuse the latest stored agent image ID instead of implicitly rebuilding.
   - `Image::run_commands` values are rendered into Dockerfile `RUN` lines; literal newlines in Rust command strings can split instructions and cause parse errors.
   - For shell snippets like `printf`, use escaped `\\n` sequences in Rust strings instead of literal `\n`.
 - **Volume upload destination paths**
@@ -216,6 +218,8 @@ with explicit status markers.
   - `crates/modal-rs/src/image.rs` supports registry images, `apt_install`, `run_commands`, `env`, `workdir`, and Docker exec-form entrypoints/commands, and now also covers `pip_install`, requirements-file install, and local file/directory copy embedding, but Python-style deferred mount-layer image composition and `pip_install_from_pyproject` parity remain unimplemented.
 - **modalrs CLI command surface parity**
   - `crates/modalrs-cli/src/cli.rs` now includes `app rollback`, `app dashboard`, `dict`, `container`, `billing report`, and hidden `cluster` command families.
+  - `crates/modalrs-cli/src/cli.rs` now includes `agent codex up|down|exec|stream|spawn|poll`; `up` creates sandboxes under the default app name `modalrs-agent`, tags managed sandboxes with stable `modalrs-agent-*` metadata, resolves the default Codex image through the cached `modal_rs::agent_images` lookup without building, and auto-attaches the `github` secret when `--repo` bootstrap is requested.
+  - `crates/modalrs-cli/src/ops/agent.rs` treats `spawn` task ids as Modal function-call ids (`fc-...`) and uses deployed `agpy-remote` helpers for Codex auth bootstrap, repo clone bootstrap, and remote task execution.
   - `app dashboard` opens object-ID URLs (`https://modal.com/id/<app-id>`), with `--no-open` for automation-friendly URL printing.
   - `dict clear` / `dict delete` require explicit confirmation unless `--yes` is supplied.
   - `container` accepts both `ta-...` and `sb-...` identifiers for exec/log/stop flows through `ContainerService` task resolution.

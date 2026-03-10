@@ -791,6 +791,9 @@ impl FunctionDefinition {
             validate_non_empty("use_method_name", use_method_name)?;
         }
 
+        let supported_input_formats = self.resolved_supported_input_formats();
+        let supported_output_formats = self.resolved_supported_output_formats();
+
         let method_definitions = self
             .method_definitions
             .iter()
@@ -808,6 +811,7 @@ impl FunctionDefinition {
         Ok(api::Function {
             module_name: self.module_name.clone(),
             function_name: self.function_name.clone(),
+            implementation_name: self.function_name.clone(),
             mount_ids: self.mount_ids.clone(),
             image_id: self.image_id.clone().unwrap_or_default(),
             function_serialized: self.function_serialized.clone().unwrap_or_default(),
@@ -862,13 +866,11 @@ impl FunctionDefinition {
                 .transpose()?,
             autoscaler_settings: Some(autoscaler_settings),
             startup_timeout_secs: self.startup_timeout_secs.unwrap_or_default(),
-            supported_input_formats: self
-                .supported_input_formats
+            supported_input_formats: supported_input_formats
                 .iter()
                 .map(|format| format.as_proto())
                 .collect(),
-            supported_output_formats: self
-                .supported_output_formats
+            supported_output_formats: supported_output_formats
                 .iter()
                 .map(|format| format.as_proto())
                 .collect(),
@@ -876,11 +878,14 @@ impl FunctionDefinition {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn to_proto_function_data(
         &self,
         allow_sparse_base: bool,
     ) -> Result<api::FunctionData> {
         let function = self.to_proto_function(allow_sparse_base)?;
+        let supported_input_formats = self.resolved_supported_input_formats();
+        let supported_output_formats = self.resolved_supported_output_formats();
         let method_definitions = self
             .method_definitions
             .iter()
@@ -898,6 +903,7 @@ impl FunctionDefinition {
         Ok(api::FunctionData {
             module_name: self.module_name.clone(),
             function_name: self.function_name.clone(),
+            implementation_name: self.function_name.clone(),
             function_type: self.function_kind.as_proto(),
             warm_pool_size: self.warm_pool_size.unwrap_or_default(),
             concurrency_limit: self.concurrency_limit.unwrap_or_default(),
@@ -926,18 +932,61 @@ impl FunctionDefinition {
                 .transpose()?,
             autoscaler_settings: Some(autoscaler_settings),
             startup_timeout_secs: self.startup_timeout_secs.unwrap_or_default(),
-            supported_input_formats: self
-                .supported_input_formats
+            supported_input_formats: supported_input_formats
                 .iter()
                 .map(|format| format.as_proto())
                 .collect(),
-            supported_output_formats: self
-                .supported_output_formats
+            supported_output_formats: supported_output_formats
                 .iter()
                 .map(|format| format.as_proto())
                 .collect(),
             ..Default::default()
         })
+    }
+
+    pub(crate) fn to_precreate_spec(
+        &self,
+        app_id: impl Into<String>,
+        function_tag: impl Into<String>,
+        existing_function_id: Option<&str>,
+    ) -> FunctionPrecreateSpec {
+        let mut spec = FunctionPrecreateSpec::new(app_id, function_tag, self.function_kind)
+            .with_supported_input_formats(self.resolved_supported_input_formats())
+            .with_supported_output_formats(self.resolved_supported_output_formats());
+
+        if let Some(existing_function_id) = existing_function_id {
+            spec = spec.with_existing_function_id(existing_function_id.to_string());
+        }
+        if let Some(webhook) = self.webhook.clone() {
+            spec = spec.with_webhook(webhook);
+        }
+        if let Some(use_function_id) = self.use_function_id.as_deref() {
+            spec = spec.with_use_function_id(use_function_id.to_string());
+        }
+        if let Some(use_method_name) = self.use_method_name.as_deref() {
+            spec = spec.with_use_method_name(use_method_name.to_string());
+        }
+        for method_definition in self.method_definitions.iter().cloned() {
+            spec = spec.with_method_definition(method_definition);
+        }
+
+        spec
+    }
+
+    fn resolved_supported_input_formats(&self) -> Vec<FunctionDataFormat> {
+        if self.supported_input_formats.is_empty() {
+            vec![FunctionDataFormat::Pickle, FunctionDataFormat::Cbor]
+        } else {
+            self.supported_input_formats.clone()
+        }
+    }
+
+    fn resolved_supported_output_formats(&self) -> Vec<FunctionDataFormat> {
+        if self.supported_output_formats.is_empty() {
+            vec![FunctionDataFormat::Pickle, FunctionDataFormat::Cbor]
+        } else {
+            self.supported_output_formats.clone()
+        }
     }
 }
 
@@ -947,6 +996,7 @@ pub struct FunctionCreateSpec {
     app_id: String,
     definition: FunctionDefinition,
     existing_function_id: Option<String>,
+    app_name: Option<String>,
 }
 
 impl FunctionCreateSpec {
@@ -956,6 +1006,7 @@ impl FunctionCreateSpec {
             app_id: app_id.into(),
             definition,
             existing_function_id: None,
+            app_name: None,
         }
     }
 
@@ -965,20 +1016,33 @@ impl FunctionCreateSpec {
         self
     }
 
+    /// Set the logical app name carried in the function payload.
+    pub fn with_app_name(mut self, app_name: impl Into<String>) -> Self {
+        self.app_name = Some(app_name.into());
+        self
+    }
+
     #[allow(deprecated)]
     pub(crate) fn to_request(&self) -> Result<api::FunctionCreateRequest> {
         validate_non_empty("app_id", &self.app_id)?;
         if let Some(existing_function_id) = self.existing_function_id.as_deref() {
             validate_non_empty("existing_function_id", existing_function_id)?;
         }
+        if let Some(app_name) = self.app_name.as_deref() {
+            validate_non_empty("app_name", app_name)?;
+        }
 
         let allow_sparse_base = self.existing_function_id.is_some();
+        let mut function = self.definition.to_proto_function(allow_sparse_base)?;
+        if let Some(app_name) = self.app_name.as_deref() {
+            function.app_name = app_name.to_string();
+        }
         Ok(api::FunctionCreateRequest {
-            function: Some(self.definition.to_proto_function(allow_sparse_base)?),
+            function: Some(function),
             app_id: self.app_id.clone(),
             schedule: None,
             existing_function_id: self.existing_function_id.clone().unwrap_or_default(),
-            function_data: Some(self.definition.to_proto_function_data(allow_sparse_base)?),
+            function_data: None,
         })
     }
 }
@@ -1337,20 +1401,21 @@ mod tests {
             .with_supported_output_formats(vec![FunctionDataFormat::Pickle]);
 
         let request = FunctionCreateSpec::new("ap-123", definition)
+            .with_app_name("demo-app")
             .to_request()
             .unwrap();
         let function = request.function.unwrap();
-        let function_data = request.function_data.unwrap();
-
         assert_eq!(request.app_id, "ap-123");
         assert_eq!(function.module_name, "pkg.worker");
         assert_eq!(function.function_name, "inference");
+        assert_eq!(function.implementation_name, "inference");
+        assert_eq!(function.app_name, "demo-app");
         assert_eq!(function.image_id, "im-123");
         assert_eq!(function.mount_ids, vec!["mo-1".to_string()]);
         assert_eq!(function.secret_ids, vec!["st-1".to_string()]);
         assert_eq!(function.volume_mounts.len(), 1);
         assert_eq!(function.cloud_bucket_mounts.len(), 1);
-        assert_eq!(function_data.ranked_functions.len(), 1);
+        assert!(request.function_data.is_none());
     }
 
     #[test]
@@ -1365,6 +1430,47 @@ mod tests {
         assert_eq!(request.existing_function_id, "fu-existing");
         assert!(function.image_id.is_empty());
         assert!(function.function_serialized.is_empty());
+    }
+
+    #[test]
+    fn create_request_defaults_supported_formats_for_plain_functions() {
+        let request = FunctionCreateSpec::new(
+            "ap-123",
+            FunctionDefinition::new("pkg.worker", "inference")
+                .with_image_id("im-123")
+                .with_function_serialized(vec![1, 2, 3]),
+        )
+        .to_request()
+        .unwrap();
+
+        let function = request.function.unwrap();
+        let function_data = FunctionDefinition::new("pkg.worker", "inference")
+            .with_image_id("im-123")
+            .with_function_serialized(vec![1, 2, 3])
+            .to_proto_function_data(false)
+            .unwrap();
+        assert_eq!(
+            function.supported_input_formats,
+            vec![
+                crate::api::DataFormat::Pickle as i32,
+                crate::api::DataFormat::Cbor as i32,
+            ]
+        );
+        assert_eq!(
+            function.supported_output_formats,
+            vec![
+                crate::api::DataFormat::Pickle as i32,
+                crate::api::DataFormat::Cbor as i32,
+            ]
+        );
+        assert_eq!(
+            function_data.supported_input_formats,
+            function.supported_input_formats
+        );
+        assert_eq!(
+            function_data.supported_output_formats,
+            function.supported_output_formats
+        );
     }
 
     #[test]
