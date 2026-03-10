@@ -23,10 +23,10 @@ otherwise.**
 
 Common commands:
 
-- `just verify`
-- `just pre-commit`
-- `just integration <existing-app-name>`
-- `just install-hooks`
+- `make verify`
+- `make pre-commit`
+- `make integration APP=<existing-app-name>`
+- `make install-hooks`
 - `cargo build -p modal-rs --release`
 - `cargo test -p modal-rs`
 - `cargo fmt --all`
@@ -52,12 +52,12 @@ For each task, follow this sequence unless the request explicitly says otherwise
    - clean up every resource created during validation before finishing, and if cleanup fails, report the exact resource IDs, attempted cleanup, and what remains.
 7) Update `docs/` indexes/specs/plans and AGENTS guidance when behavior or expectations change.
 
-Prefer the `justfile` entry points for repeatable local verification and hook installation:
+Prefer the `Makefile` entry points for repeatable local verification and hook installation:
 
-- `just verify`: full local verification sweep, including the agent-harness validation script.
-- `just pre-commit`: formatting check, lints, and tests for commit-time verification; this intentionally does **not** run live integration tests.
-- `just integration <existing-app-name>`: full ignored integration-test suite for `modalrs-cli`; the SSH test is the first member of that suite.
-- `just install-hooks`: configure `core.hooksPath` to use the tracked `.githooks/pre-commit` hook.
+- `make verify`: full local verification sweep, including the agent-harness validation script.
+- `make pre-commit`: formatting check, lints, and tests for commit-time verification; this intentionally does **not** run live integration tests.
+- `make integration APP=<existing-app-name>`: full ignored integration-test suite for `modalrs-cli`; the SSH test is the first member of that suite.
+- `make install-hooks`: configure `core.hooksPath` to use the tracked `.githooks/pre-commit` hook.
 
 ## Integration Validation
 
@@ -79,7 +79,7 @@ Treat implementation as incomplete until the tightest meaningful validation has 
 - Before claiming integration validation is not possible, agents must proactively attempt to unblock missing fixtures/credentials using locally discoverable sources and rerun validation once.
 - See `docs/quality/integration-validation.md` for the repo runbook.
 - Validate this harness contract itself with `python3 scripts/validate-agent-harness.py`.
-- Install the tracked Git hook with `just install-hooks`; the hook runs `just pre-commit` and does not run live integration tests.
+- Install the tracked Git hook with `make install-hooks`; the hook runs `make pre-commit` and does not run live integration tests.
 
 ## Worktrees
 

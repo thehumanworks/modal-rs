@@ -8,13 +8,13 @@ Validate that this harness guidance is still wired correctly with:
 python3 scripts/validate-agent-harness.py
 ```
 
-Common workflow shortcuts live in the repo `justfile`:
+Common workflow shortcuts live in the repo `Makefile`:
 
 ```bash
-just verify
-just pre-commit
-just integration <existing-app-name>
-just install-hooks
+make verify
+make pre-commit
+make integration APP=<existing-app-name>
+make install-hooks
 ```
 
 ## When Validation Is Required
@@ -80,10 +80,10 @@ MODALRS_CLI_SSH_TEST_APP=<existing-app-name> \
 cargo test -p modalrs-cli --tests -- --ignored --nocapture
 ```
 
-Equivalent `just` entry point:
+Equivalent `make` entry point:
 
 ```bash
-just integration <existing-app-name>
+make integration APP=<existing-app-name>
 ```
 
 Notes:
@@ -132,13 +132,13 @@ If integration validation could not be run, the final response must say that exp
 Install the tracked Git hook with:
 
 ```bash
-just install-hooks
+make install-hooks
 ```
 
 The `.githooks/pre-commit` hook runs:
 
 ```bash
-just pre-commit
+make pre-commit
 ```
 
 That hook is intentionally limited to harness validation, formatting checks, lints, and tests. It does **not** run live integration tests.

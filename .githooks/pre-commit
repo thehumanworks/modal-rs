@@ -4,9 +4,9 @@ set -euo pipefail
 repo_root="$(git rev-parse --show-toplevel)"
 cd "$repo_root"
 
-if ! command -v just >/dev/null 2>&1; then
-  echo "pre-commit hook requires 'just' on PATH" >&2
+if ! command -v make >/dev/null 2>&1; then
+  echo "pre-commit hook requires 'make' on PATH" >&2
   exit 1
 fi
 
-just pre-commit
+make pre-commit

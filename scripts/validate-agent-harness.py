@@ -31,11 +31,11 @@ def main() -> int:
                 "the cleanup result.",
                 "If meaningful integration validation is not possible, say so explicitly and list the missing validation.",
                 "python3 scripts/validate-agent-harness.py",
-                "just verify",
-                "just pre-commit",
-                "just integration <existing-app-name>",
-                "just install-hooks",
-                "the hook runs `just pre-commit` and does not run live integration tests.",
+                "make verify",
+                "make pre-commit",
+                "make integration APP=<existing-app-name>",
+                "make install-hooks",
+                "the hook runs `make pre-commit` and does not run live integration tests.",
                 "if the change adds a new way to integrate with Modal or a new Modal integration point, add an automated ignored integration test for it and run the full integration suite;",
             ],
         )
@@ -53,7 +53,7 @@ def main() -> int:
             REPO_ROOT / "docs/index.md",
             [
                 "quality/integration-validation.md`: live validation and cleanup runbook for agents.",
-                "../justfile`: repo task runner for verification, integration checks, and hook installation.",
+                "../Makefile`: repo task runner for verification, integration checks, and hook installation.",
             ],
         )
     )
@@ -72,11 +72,11 @@ def main() -> int:
                 "- cleanup result",
                 "If integration validation could not be run, the final response must say that explicitly and list the missing validation.",
                 "python3 scripts/validate-agent-harness.py",
-                "just verify",
-                "just pre-commit",
-                "just integration <existing-app-name>",
+                "make verify",
+                "make pre-commit",
+                "make integration APP=<existing-app-name>",
                 "## Pre-commit Hooks",
-                "just install-hooks",
+                "make install-hooks",
                 "The `.githooks/pre-commit` hook runs:",
                 "It does **not** run live integration tests.",
                 "If the feature adds a new way to integrate with Modal or a new Modal integration point, add an automated ignored integration test for that path.",
@@ -87,11 +87,11 @@ def main() -> int:
 
     failures.extend(
         require_contains(
-            REPO_ROOT / "justfile",
+            REPO_ROOT / "Makefile",
             [
                 "verify:",
                 "pre-commit:",
-                "integration app:",
+                "integration:",
                 "install-hooks:",
                 "cargo test -p modalrs-cli --tests -- --ignored --nocapture",
                 "git config core.hooksPath .githooks",
@@ -103,8 +103,8 @@ def main() -> int:
         require_contains(
             REPO_ROOT / ".githooks/pre-commit",
             [
-                "just pre-commit",
-                "pre-commit hook requires 'just' on PATH",
+                "make pre-commit",
+                "pre-commit hook requires 'make' on PATH",
             ],
         )
     )
