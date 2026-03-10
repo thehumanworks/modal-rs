@@ -36,7 +36,7 @@ The first iteration is intentionally narrow. It only targets Codex. It uses exis
 - [x] (2026-03-10 17:20Z) Ran the full offline verification ladder; `cargo test -p modalrs-cli`, `cargo build -p modalrs-cli --release`, `cargo test -p modal-rs`, `cargo build -p modal-rs --release`, and `python3 scripts/validate-agent-harness.py` passed.
 - [x] (2026-03-10 17:32Z) Confirmed `cargo clippy -p modalrs-cli -- -D warnings` passes on the final branch state; `cargo clippy -p modal-rs -- -D warnings` remains blocked by pre-existing large-enum-variant findings in unrelated `crates/modal-rs/src/function.rs` work already present in the dirty tree.
 - [x] (2026-03-10 17:20Z) Ran real ignored `agent_codex_live` validation: `up/down` now passes end to end; `exec/stream` and `spawn/poll` both reach `agpy-remote.setup_codex_auth` and fail on an external 401 from the deployed Codex auth proxy.
-- [ ] Commit, push, open the PR, and move the plan to `completed/` once the final blocker status is recorded.
+- [x] (2026-03-10 17:48Z) Committed the feature branch state (`f73aa48`), pushed `codex/modalrs-agent-codex-command`, opened PR [#26](https://github.com/thehumanworks/modal-rs/pull/26), and moved this ExecPlan to `docs/exec-plans/completed/`.
 
 ## Surprises & Discoveries
 
@@ -114,7 +114,7 @@ The first iteration is intentionally narrow. It only targets Codex. It uses exis
 
 ## Outcomes & Retrospective
 
-Implementation is complete through offline verification, and the managed lifecycle path is live-validated. Remaining closeout work is limited to branch/PR handoff plus the external auth-bootstrap blocker for `exec/stream` and `spawn/poll`.
+Implementation, offline verification, docs sync, branch push, and PR handoff are complete. The only remaining gap is the external auth-bootstrap blocker for `exec/stream` and `spawn/poll`, which lives in the deployed `agpy-remote` / `codex-auth-proxy` dependency chain rather than this branch.
 
 ## Context and Orientation
 
