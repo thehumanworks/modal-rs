@@ -26,7 +26,7 @@ Success is visible from the CLI. From the repository root, these flows should pa
 - [x] (2026-03-10 18:04Z) Refactored the polling path into `ops::poll_function_call`, tagged `sandbox up --agent codex` sandboxes with `modalrs-agent-kind=codex`, and updated parser/live tests plus durable docs.
 - [x] (2026-03-10 18:04Z) Ran offline verification: `cargo fmt --all`, `cargo clippy -p modalrs-cli -- -D warnings`, `cargo test -p modalrs-cli`, `cargo build -p modalrs-cli --release`, `cargo clippy -p modal-rs -- -D warnings`, `cargo test -p modal-rs`, `cargo build -p modal-rs --release`, and `python3 scripts/validate-agent-harness.py` all passed.
 - [x] (2026-03-10 18:04Z) Attempted live validation with `cargo test -p modalrs-cli --test agent_codex_live -- --ignored --nocapture`; first failure was missing `agpy` image-id lookup, so the harness was updated to use `modal_rs::agent_images::get_agent_image_id`, and the rerun then failed earlier on missing Modal configuration (`/root/.modal.toml` and `MODAL_*` overrides absent).
-- [ ] Commit, push, and move this plan to `docs/exec-plans/completed/` after recording outcomes.
+- [x] (2026-03-10 18:06Z) Committed the code/docs changes (`8fa7144`), pushed the branch to `origin/codex/simplify-codex-abstraction`, and prepared this plan for archival under `docs/exec-plans/completed/`.
 
 ## Surprises & Discoveries
 
@@ -74,4 +74,4 @@ Success is visible from the CLI. From the repository root, these flows should pa
 
 ## Outcomes & Retrospective
 
-Implementation and offline verification are complete. The remaining work is branch handoff (`git commit` / `git push`) plus recording that live validation is blocked in this environment by missing Modal credentials/config rather than by code defects in this branch.
+Implementation, offline verification, and branch handoff are complete. Live validation remains blocked in this environment by missing Modal credentials/config rather than by code defects in this branch; the live harness itself was improved to stop depending on external `agpy` for Codex image-id discovery.
