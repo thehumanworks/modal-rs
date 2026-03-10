@@ -1,3 +1,4 @@
+pub mod agent;
 pub mod auth_config;
 mod files;
 pub mod image;

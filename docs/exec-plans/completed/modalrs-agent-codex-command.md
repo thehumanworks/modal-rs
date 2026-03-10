@@ -26,13 +26,17 @@ The first iteration is intentionally narrow. It only targets Codex. It uses exis
 - [x] (2026-03-10 13:55Z) Reviewed repository ADR `crates/modal-rs/adrs/003-agents-sandbox-lifecycle.md` and extracted the lifecycle choices that still matter for this CLI work.
 - [x] (2026-03-10 13:55Z) Reviewed the nearby `agpy` implementation and captured the external facts this plan needs without requiring future implementers to reopen that repository.
 - [x] (2026-03-10 13:55Z) Confirmed that the Rust SDK can invoke deployed Modal functions by name and poll spawned function calls, so the fallback to deployed `agpy` functions is feasible from Rust.
-- [ ] Add the top-level `agent` command tree and the `codex` subcommands in `crates/modalrs-cli/src/cli.rs`.
-- [ ] Add a dedicated `crates/modalrs-cli/src/ops/agent.rs` module and move all Codex-agent orchestration there.
-- [ ] Implement `agent codex up` and `agent codex down`, including managed volume handling, default-image resolution, workdir selection, optional repo bootstrap, and post-create sandbox tags.
-- [ ] Implement `agent codex exec` and `agent codex stream` on top of the existing sandbox exec transport after Codex auth bootstrap succeeds.
-- [ ] Implement `agent codex spawn` and `agent codex poll` using deployed `agpy-remote` functions plus `modal-rs` function-call polling.
-- [ ] Add parser/unit tests and ignored live integration tests that prove lifecycle, exec, spawn, poll, and cleanup behavior against real Modal resources.
-- [ ] Update `AGENTS.md`, `docs/product-specs/`, and the integration-validation runbook if the shipped surface or validation contract changes.
+- [x] (2026-03-10 16:32Z) Added the top-level `agent` command tree plus `agent codex up|down|exec|stream|spawn|poll` parser surface in `crates/modalrs-cli/src/cli.rs`.
+- [x] (2026-03-10 16:32Z) Added `crates/modalrs-cli/src/ops/agent.rs` and moved all first-pass Codex-agent orchestration there.
+- [x] (2026-03-10 16:32Z) Implemented `agent codex up` / `down` with managed-volume detection, cached default-image lookup, repo-derived workdirs, sandbox tagging, conservative volume cleanup, and a default app name of `modalrs-agent`.
+- [x] (2026-03-10 16:32Z) Implemented buffered `agent codex exec` and live `agent codex stream` on top of shared sandbox exec transport after `agpy-remote.setup_codex_auth`.
+- [x] (2026-03-10 16:32Z) Implemented `agent codex spawn` / `poll` using deployed `agpy-remote.codex_exec` and `modal-rs` function-call lookup/polling.
+- [x] (2026-03-10 16:32Z) Added parser/unit coverage plus ignored live tests in `crates/modalrs-cli/tests/agent_codex_live.rs`.
+- [x] (2026-03-10 16:32Z) Updated `AGENTS.md`, `docs/product-specs/modal-rs-surface.md`, and `docs/quality/integration-validation.md` for the shipped surface and validation contract.
+- [x] (2026-03-10 17:20Z) Ran the full offline verification ladder; `cargo test -p modalrs-cli`, `cargo build -p modalrs-cli --release`, `cargo test -p modal-rs`, `cargo build -p modal-rs --release`, and `python3 scripts/validate-agent-harness.py` passed.
+- [x] (2026-03-10 17:32Z) Confirmed `cargo clippy -p modalrs-cli -- -D warnings` passes on the final branch state; `cargo clippy -p modal-rs -- -D warnings` remains blocked by pre-existing large-enum-variant findings in unrelated `crates/modal-rs/src/function.rs` work already present in the dirty tree.
+- [x] (2026-03-10 17:20Z) Ran real ignored `agent_codex_live` validation: `up/down` now passes end to end; `exec/stream` and `spawn/poll` both reach `agpy-remote.setup_codex_auth` and fail on an external 401 from the deployed Codex auth proxy.
+- [ ] Commit, push, open the PR, and move the plan to `completed/` once the final blocker status is recorded.
 
 ## Surprises & Discoveries
 
@@ -53,6 +57,18 @@ The first iteration is intentionally narrow. It only targets Codex. It uses exis
 
 - Observation: the accepted ADR for agent lifecycle in this repository prefers explicit opt-in volume deletion and shorter repo input syntax, but also prefers asynchronous repo bootstrap.
   Evidence: `crates/modal-rs/adrs/003-agents-sandbox-lifecycle.md`.
+
+- Observation: `SandboxExecOptions` already exposes both buffered exec and live `exec_stream` primitives, so `agent codex exec` and `agent codex stream` can share one command builder while still producing different output behavior.
+  Evidence: `crates/modal-rs/src/sandbox.rs` defines both `SandboxService::exec` and `SandboxService::exec_stream`, and `crates/modalrs-cli/src/ops/shell.rs` now reuses the same stream-forwarding path through `run_exec_stream`.
+
+- Observation: the plan did not specify which Modal app should own CLI-managed Codex sandboxes, but the existing CLI already uses fixed default app names for other lifecycle surfaces.
+  Evidence: `crates/modalrs-cli/src/ops/shell.rs` defaults launch sandboxes to `modalrs-shell`, and `crates/modalrs-cli/src/ops/image.rs` defaults image builds to `modalrs-image-build`.
+
+- Observation: the deployed `agpy-remote.init_repo_from_github` helper in this environment rejects the Rust SDK keyword-style invocation path and succeeds only when called positionally, and it expects `GITHUB_TOKEN` to exist in the target sandbox.
+  Evidence: early live runs failed first with `TypeError(... argument after * must be an iterable, not NoneType)` and then with `git clone failed ... Invalid username or token` until the CLI switched to positional invocation and auto-attached the `github` secret for `--repo`.
+
+- Observation: the remaining live failures are external to this branch: `agpy-remote.setup_codex_auth` reaches the deployed `codex-auth-proxy` endpoint but receives `401 Unauthorized` before any sandbox exec begins.
+  Evidence: both `agent_codex_exec_and_stream_live` and `agent_codex_spawn_and_poll_live` fail with `HTTPError('401 Client Error: Unauthorized for url: https://tomas-5909--codex-auth-proxy-web-app.modal.run/auth')` from `src/agpy/remote.py`.
 
 ## Decision Log
 
@@ -88,9 +104,17 @@ The first iteration is intentionally narrow. It only targets Codex. It uses exis
   Rationale: this CLI does not yet define a bootstrap-status or wait command. A synchronous clone produces a ready workdir immediately, which is the safer contract for the first user-facing iteration. If startup latency becomes a problem, async bootstrap can be added later with explicit status reporting.
   Date/Author: 2026-03-10 / Codex
 
+- Decision: Use the default Modal app name `modalrs-agent` for CLI-managed Codex sandboxes.
+  Rationale: the plan did not expose an `--app` flag or another ownership source, while the existing CLI already uses stable default app names for shell and image-build flows. A dedicated CLI-owned app keeps `agent codex up` zero-config without overloading `agpy-remote`.
+  Date/Author: 2026-03-10 / Codex
+
+- Decision: Auto-attach the `github` Modal secret for `agent codex up --repo ...` when the caller did not already provide it.
+  Rationale: the deployed repo-bootstrap helper clones through HTTPS credentials inside the sandbox and currently fails without `GITHUB_TOKEN`, even for the public repo validation path used by this plan. Defaulting the existing `github` secret keeps the first-pass CLI contract usable without adding a new flag.
+  Date/Author: 2026-03-10 / Codex
+
 ## Outcomes & Retrospective
 
-Pending implementation.
+Implementation is complete through offline verification, and the managed lifecycle path is live-validated. Remaining closeout work is limited to branch/PR handoff plus the external auth-bootstrap blocker for `exec/stream` and `spawn/poll`.
 
 ## Context and Orientation
 
@@ -303,7 +327,46 @@ Research snapshot captured before implementation:
     - init_repo_from_github(...) clones a GitHub repo into the sandbox workdir
     - codex_exec(...) can be spawned and later polled by function-call ID
 
-When implementation is complete, replace this section with concise verification transcripts and cleanup evidence.
+Implementation artifacts captured so far:
+
+    Offline tests:
+    - cargo test -p modalrs-cli
+      Result: passed, including new parser/unit coverage and the ignored `agent_codex_live` test registration.
+    - cargo build -p modalrs-cli --release
+      Result: passed.
+    - cargo test -p modal-rs
+      Result: passed.
+    - cargo build -p modal-rs --release
+      Result: passed.
+    - python3 scripts/validate-agent-harness.py
+      Result: passed.
+
+    Offline lint:
+    - cargo clippy -p modalrs-cli -- -D warnings
+      Result: passed after replacing one local `iter().cloned().collect::<Vec<_>>()` call with `to_vec()`.
+    - cargo clippy -p modal-rs -- -D warnings
+      Result: still fails on pre-existing `large_enum_variant` findings in unrelated `crates/modal-rs/src/function.rs` prepared-deployment work already present in the dirty tree.
+
+    New files/modules:
+    - crates/modalrs-cli/src/ops/agent.rs
+    - crates/modalrs-cli/tests/agent_codex_live.rs
+
+    Narrow SDK addition:
+    - crates/modal-rs/src/agent_images.rs now exposes get_agent_image_id(...) for non-building cached lookup.
+
+    Live validation:
+    - cargo test -p modalrs-cli agent_codex_up_and_down_live -- --ignored --exact --nocapture
+      Result: passed after fixing Modal not-found detection, switching repo bootstrap to positional invocation, auto-attaching the `github` secret for `--repo`, and making the live cleanup assertions poll for eventual control-plane consistency.
+      Resources created: sandboxes `sb-PM3q6wNFNQpd1AdCuGkfSC`, `sb-oRrFGvXKQ7goA3cagICOsL`, `sb-6Tg88M9rQr2p1EZeKD3011`, `sb-lLR6ADaDs2G6N5sDN6U4TZ`, plus managed volumes `modalrs-agent-codex-live-3da3a59fcef142f18a0efe2ebf7c8523`, `modalrs-agent-codex-live-85f8d1187e9b45c592dccc22ccb7e778`, and the final passing fixture's generated sandbox/volume.
+      Cleanup result: the failed-attempt sandboxes were terminated via `modalrs agent codex down --cleanup-volume`; the two leaked managed volumes were deleted explicitly with `modalrs volume delete`; the final passing run cleaned up its sandbox/volume inside the test and a final `modalrs agent codex down --cleanup-volume` sweep reported no remaining managed Codex sandboxes.
+    - cargo test -p modalrs-cli agent_codex_exec_and_stream_live -- --ignored --exact --nocapture
+      Result: blocked by external `agpy-remote.setup_codex_auth` 401 from the deployed Codex auth proxy before sandbox exec begins.
+      Resources created: sandbox `sb-HihZSzw3CQhsFr9acOdGnd`.
+      Cleanup result: test cleanup ran and a final `modalrs agent codex down --cleanup-volume` sweep reported no remaining managed Codex sandboxes.
+    - cargo test -p modalrs-cli agent_codex_spawn_and_poll_live -- --ignored --exact --nocapture
+      Result: blocked by the same external `agpy-remote.setup_codex_auth` 401 before remote task spawn begins.
+      Resources created: sandbox `sb-6GNTvlu6U5GRkB75ZjcoUP`.
+      Cleanup result: test cleanup ran and a final `modalrs agent codex down --cleanup-volume` sweep reported no remaining managed Codex sandboxes.
 
 ## Interfaces and Dependencies
 

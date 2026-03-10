@@ -89,6 +89,7 @@ make integration APP=<existing-app-name>
 Notes:
 
 - Today this suite contains live SSH tests in `crates/modalrs-cli/tests/sandbox_ssh_live.rs` and live shell tests in `crates/modalrs-cli/tests/shell_live.rs`.
+- The `agent codex` live suite lives in `crates/modalrs-cli/tests/agent_codex_live.rs`; it resolves the image id from `MODALRS_CLI_AGENT_CODEX_TEST_IMAGE_ID` or `agpy i id --codex`, creates unique sandbox/volume names, and prefers `modalrs agent codex down --cleanup-volume` before SDK cleanup fallback.
 - Future ignored integration tests for `modalrs-cli` should join this suite automatically through the `cargo test -p modalrs-cli --tests -- --ignored --nocapture` command.
 - When a new `modalrs-cli` feature adds a new way to integrate with Modal, add a corresponding ignored integration test in `crates/modalrs-cli/tests/` and make sure it passes through this suite command.
 - The SSH test shells out to the real `modalrs` binary.

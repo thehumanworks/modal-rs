@@ -49,6 +49,7 @@ enum Command {
     Container(ContainerCommand),
     Billing(BillingCommand),
     Image(ImageCommand),
+    Agent(AgentCommand),
     Sandbox(SandboxCommand),
     Shell(ShellArgs),
     Queue(QueueCommand),
@@ -279,6 +280,133 @@ struct ImageBuildArgs {
     force_build: bool,
     #[arg(long)]
     json: bool,
+}
+
+#[derive(Debug, Args)]
+struct AgentCommand {
+    #[command(subcommand)]
+    command: AgentSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum AgentSubcommand {
+    Codex(CodexCommand),
+}
+
+#[derive(Debug, Args)]
+struct CodexCommand {
+    #[command(subcommand)]
+    command: CodexSubcommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum CodexSubcommand {
+    Up(AgentCodexUpArgs),
+    Down(AgentCodexDownArgs),
+    Exec(AgentCodexExecArgs),
+    Stream(AgentCodexStreamArgs),
+    Spawn(AgentCodexSpawnArgs),
+    Poll(AgentCodexPollArgs),
+}
+
+#[derive(Debug, Args)]
+struct AgentCodexUpArgs {
+    #[arg(long = "with-volume", value_name = "NAME")]
+    with_volume: Option<String>,
+    #[arg(long)]
+    workdir: Option<String>,
+    #[arg(long, value_name = "OWNER/REPO")]
+    repo: Option<String>,
+    #[arg(long, default_value = "main")]
+    branch: String,
+    #[arg(long)]
+    timeout: Option<u32>,
+    #[arg(long = "idle-timeout")]
+    idle_timeout: Option<u32>,
+    #[arg(long = "secret", value_name = "NAME")]
+    secret_names: Vec<String>,
+    #[arg(long = "env", value_name = "KEY=VALUE")]
+    env: Vec<String>,
+    #[arg(long, action = ArgAction::Set, default_value_t = true)]
+    pty: bool,
+    #[arg(long = "image-id")]
+    image_id: Option<String>,
+}
+
+#[derive(Debug, Args)]
+struct AgentCodexDownArgs {
+    #[arg(long = "sandbox-id", value_name = "SB_ID")]
+    sandbox_ids: Vec<String>,
+    #[arg(long = "cleanup-volume")]
+    cleanup_volume: bool,
+}
+
+#[derive(Debug, Args)]
+struct AgentCodexExecArgs {
+    #[arg(long = "sandbox-id")]
+    sandbox_id: String,
+    #[arg(long)]
+    model: Option<String>,
+    #[arg(long = "reasoning-effort")]
+    reasoning_effort: Option<String>,
+    #[arg(long = "developer-instructions")]
+    developer_instructions: Option<String>,
+    #[arg(long = "env", value_name = "KEY=VALUE")]
+    env: Vec<String>,
+    #[arg(long = "secret", value_name = "NAME")]
+    secret_names: Vec<String>,
+    #[arg(long)]
+    timeout: Option<u32>,
+    #[arg(long)]
+    workdir: Option<String>,
+    prompt: String,
+}
+
+#[derive(Debug, Args)]
+struct AgentCodexStreamArgs {
+    #[arg(long = "sandbox-id")]
+    sandbox_id: String,
+    #[arg(long)]
+    model: Option<String>,
+    #[arg(long = "reasoning-effort")]
+    reasoning_effort: Option<String>,
+    #[arg(long = "developer-instructions")]
+    developer_instructions: Option<String>,
+    #[arg(long = "env", value_name = "KEY=VALUE")]
+    env: Vec<String>,
+    #[arg(long = "secret", value_name = "NAME")]
+    secret_names: Vec<String>,
+    #[arg(long)]
+    timeout: Option<u32>,
+    #[arg(long)]
+    workdir: Option<String>,
+    prompt: String,
+}
+
+#[derive(Debug, Args)]
+struct AgentCodexSpawnArgs {
+    #[arg(long = "sandbox-id")]
+    sandbox_id: String,
+    #[arg(long)]
+    model: Option<String>,
+    #[arg(long = "reasoning-effort")]
+    reasoning_effort: Option<String>,
+    #[arg(long = "developer-instructions")]
+    developer_instructions: Option<String>,
+    #[arg(long = "env", value_name = "KEY=VALUE")]
+    env: Vec<String>,
+    #[arg(long = "secret", value_name = "NAME")]
+    secret_names: Vec<String>,
+    #[arg(long)]
+    timeout: Option<u32>,
+    #[arg(long)]
+    workdir: Option<String>,
+    prompt: String,
+}
+
+#[derive(Debug, Args)]
+struct AgentCodexPollArgs {
+    task_id: String,
 }
 
 #[derive(Debug, Args)]
@@ -856,6 +984,7 @@ pub async fn run() -> Result<()> {
         Command::Container(command) => run_container_command(&cli.global, command).await,
         Command::Billing(command) => run_billing_command(&cli.global, command).await,
         Command::Image(command) => run_image_command(&cli.global, command).await,
+        Command::Agent(command) => run_agent_command(&cli.global, command).await,
         Command::Sandbox(command) => run_sandbox_command(&cli.global, command).await,
         Command::Shell(args) => run_shell_command(&cli.global, args).await,
         Command::Queue(command) => run_queue_command(&cli.global, command).await,
@@ -869,6 +998,123 @@ pub async fn run() -> Result<()> {
         Command::Cluster(command) => run_cluster_command(&cli.global, command).await,
         Command::Tui => tui::run(cli.global.profile.clone(), cli.global.environment.clone()).await,
     }
+}
+
+async fn run_agent_command(global: &GlobalArgs, command: AgentCommand) -> Result<()> {
+    let (mut client, runtime) =
+        context::connect(global.profile.as_deref(), global.environment.as_deref()).await?;
+    match command.command {
+        AgentSubcommand::Codex(command) => {
+            run_agent_codex_command(&mut client, &runtime.environment, command).await
+        }
+    }
+}
+
+async fn run_agent_codex_command(
+    client: &mut modal_rs::ModalClient,
+    environment: &str,
+    command: CodexCommand,
+) -> Result<()> {
+    match command.command {
+        CodexSubcommand::Up(args) => {
+            let result = ops::agent::codex_up(
+                client,
+                environment,
+                ops::agent::AgentCodexUpInput {
+                    volume_name: args.with_volume,
+                    workdir: args.workdir,
+                    repo: args.repo,
+                    branch: Some(args.branch),
+                    timeout_secs: args.timeout,
+                    idle_timeout_secs: args.idle_timeout,
+                    secret_names: args.secret_names,
+                    env: parse_key_values(&args.env)?,
+                    pty: args.pty,
+                    image_id: args.image_id,
+                },
+            )
+            .await?;
+            println!("{} {}", "created".green().bold(), result.sandbox_id);
+            println!("workdir {}", result.workdir);
+            if let Some(volume_name) = result.volume_name {
+                println!("volume {volume_name}");
+            }
+        }
+        CodexSubcommand::Down(args) => {
+            let result = ops::agent::codex_down(
+                client,
+                environment,
+                ops::agent::AgentCodexDownInput {
+                    sandbox_ids: args.sandbox_ids,
+                    cleanup_volume: args.cleanup_volume,
+                },
+            )
+            .await?;
+            for sandbox_id in result.terminated_sandbox_ids {
+                println!("{} {}", "terminated".yellow().bold(), sandbox_id);
+            }
+            for volume_name in result.deleted_volume_names {
+                println!("{} {}", "deleted volume".yellow().bold(), volume_name);
+            }
+            for message in result.skipped_cleanup_messages {
+                println!("{message}");
+            }
+        }
+        CodexSubcommand::Exec(args) => {
+            ops::agent::codex_exec(client, environment, build_agent_codex_task_input(args)?)
+                .await?;
+        }
+        CodexSubcommand::Stream(args) => {
+            ops::agent::codex_stream(client, environment, build_agent_codex_stream_input(args)?)
+                .await?;
+        }
+        CodexSubcommand::Spawn(args) => {
+            let result = ops::agent::codex_spawn(
+                client,
+                environment,
+                ops::agent::AgentCodexSpawnInput {
+                    sandbox_id: args.sandbox_id,
+                    prompt: args.prompt,
+                    model: args.model,
+                    reasoning_effort: args.reasoning_effort,
+                    developer_instructions: args.developer_instructions,
+                    env: parse_key_values(&args.env)?,
+                    secret_names: args.secret_names,
+                    timeout_secs: args.timeout,
+                    workdir: args.workdir,
+                },
+            )
+            .await?;
+            println!("task {}", result.task_id);
+        }
+        CodexSubcommand::Poll(args) => {
+            let result = ops::agent::codex_poll(
+                client,
+                ops::agent::AgentCodexPollInput {
+                    task_id: args.task_id,
+                },
+            )
+            .await?;
+            match result.status {
+                ops::agent::AgentCodexPollStatus::Pending => {
+                    println!("status pending");
+                }
+                ops::agent::AgentCodexPollStatus::Expired => {
+                    println!("status expired");
+                }
+                ops::agent::AgentCodexPollStatus::Completed => {
+                    println!("status completed");
+                    if let Some(result) = result.result {
+                        if !result.content.is_empty() {
+                            println!("{}", result.content);
+                        }
+                        println!("is_error {}", result.is_error);
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn run_image_command(global: &GlobalArgs, command: ImageCommand) -> Result<()> {
@@ -1070,6 +1316,38 @@ fn build_shell_flow_request(
         pty,
         task_wait_timeout_secs,
         launch,
+    })
+}
+
+fn build_agent_codex_task_input(
+    args: AgentCodexExecArgs,
+) -> Result<ops::agent::AgentCodexTaskInput> {
+    Ok(ops::agent::AgentCodexTaskInput {
+        sandbox_id: args.sandbox_id,
+        prompt: args.prompt,
+        model: args.model,
+        reasoning_effort: args.reasoning_effort,
+        developer_instructions: args.developer_instructions,
+        env: parse_key_values(&args.env)?,
+        secret_names: args.secret_names,
+        timeout_secs: args.timeout,
+        workdir: args.workdir,
+    })
+}
+
+fn build_agent_codex_stream_input(
+    args: AgentCodexStreamArgs,
+) -> Result<ops::agent::AgentCodexTaskInput> {
+    Ok(ops::agent::AgentCodexTaskInput {
+        sandbox_id: args.sandbox_id,
+        prompt: args.prompt,
+        model: args.model,
+        reasoning_effort: args.reasoning_effort,
+        developer_instructions: args.developer_instructions,
+        env: parse_key_values(&args.env)?,
+        secret_names: args.secret_names,
+        timeout_secs: args.timeout,
+        workdir: args.workdir,
     })
 }
 
@@ -2313,9 +2591,9 @@ fn parse_key_values(items: &[String]) -> Result<HashMap<String, String>> {
 #[cfg(test)]
 mod tests {
     use super::{
-        AppSubcommand, BillingSubcommand, Cli, ClusterSubcommand, Command, ContainerSubcommand,
-        DictSubcommand, ImageSubcommand, NfsSubcommand, QueueSubcommand, SandboxFsSubcommand,
-        SandboxSubcommand, SandboxTerminateArgs, VolumeSubcommand,
+        AppSubcommand, BillingSubcommand, Cli, ClusterSubcommand, CodexSubcommand, Command,
+        ContainerSubcommand, DictSubcommand, ImageSubcommand, NfsSubcommand, QueueSubcommand,
+        SandboxFsSubcommand, SandboxSubcommand, SandboxTerminateArgs, VolumeSubcommand,
     };
     use clap::Parser;
 
@@ -2534,6 +2812,66 @@ mod tests {
         };
         let ImageSubcommand::Build(args) = command.command;
         assert_eq!(args.add_python.as_deref(), Some("3.11"));
+    }
+
+    #[test]
+    fn parses_agent_codex_up_defaults() {
+        let cli = Cli::parse_from(["modalrs", "agent", "codex", "up"]);
+        let Command::Agent(command) = cli.command else {
+            panic!("expected agent command");
+        };
+        let super::AgentSubcommand::Codex(command) = command.command;
+        let CodexSubcommand::Up(args) = command.command else {
+            panic!("expected agent codex up command");
+        };
+        assert!(args.with_volume.is_none());
+        assert!(args.repo.is_none());
+        assert_eq!(args.branch, "main");
+        assert!(args.pty);
+        assert!(args.image_id.is_none());
+    }
+
+    #[test]
+    fn parses_agent_codex_down_cleanup_volume() {
+        let cli = Cli::parse_from([
+            "modalrs",
+            "agent",
+            "codex",
+            "down",
+            "--sandbox-id",
+            "sb-123",
+            "--cleanup-volume",
+        ]);
+        let Command::Agent(command) = cli.command else {
+            panic!("expected agent command");
+        };
+        let super::AgentSubcommand::Codex(command) = command.command;
+        let CodexSubcommand::Down(args) = command.command else {
+            panic!("expected agent codex down command");
+        };
+        assert_eq!(args.sandbox_ids, vec!["sb-123"]);
+        assert!(args.cleanup_volume);
+    }
+
+    #[test]
+    fn parses_agent_codex_spawn_requires_sandbox() {
+        let err = Cli::try_parse_from(["modalrs", "agent", "codex", "spawn", "fix the tests"])
+            .unwrap_err();
+        let rendered = err.to_string();
+        assert!(rendered.contains("--sandbox-id"));
+    }
+
+    #[test]
+    fn agent_codex_poll_parses_task_id() {
+        let cli = Cli::parse_from(["modalrs", "agent", "codex", "poll", "fc-123"]);
+        let Command::Agent(command) = cli.command else {
+            panic!("expected agent command");
+        };
+        let super::AgentSubcommand::Codex(command) = command.command;
+        let CodexSubcommand::Poll(args) = command.command else {
+            panic!("expected agent codex poll command");
+        };
+        assert_eq!(args.task_id, "fc-123");
     }
 
     #[test]
